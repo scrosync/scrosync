@@ -110,3 +110,24 @@ export async function makeResolver(s: Services): Promise<Resolver> {
     l3: token ? tmdbDirect(token) : e2ee ? none : tmdbViaServer(s),
   });
 }
+
+/** IMDb id -> TMDB id for IMDb CSV imports, through the same privacy routing as makeResolver(). */
+export async function makeFindImdb(s: Services): Promise<((imdbId: string, type: 'movie' | 'tv') => Promise<number | null>) | undefined> {
+  const token = await secrets.get(TMDB_TOKEN);
+  if (token) {
+    return async (id, type) => {
+      const res = await fetch(`https://api.themoviedb.org/3/find/${id}?external_source=imdb_id`, { headers: { Authorization: `Bearer ${token}`, Accept: 'application/json' } });
+      if (!res.ok) return null;
+      const r = (await res.json()) as { movie_results?: { id: number }[]; tv_results?: { id: number }[] };
+      return (type === 'movie' ? r.movie_results : r.tv_results)?.[0]?.id ?? null;
+    };
+  }
+  if ((await s.store.getMeta('privacyMode')) === 'E2EE') return undefined;
+  return async (id, type) => {
+    try {
+      return (await s.api.request('GET', `/api/v1/metadata/find/${id}?type=${type}`, undefined, z.object({ tmdbId: z.number() }))).tmdbId;
+    } catch {
+      return null;
+    }
+  };
+}

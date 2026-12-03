@@ -25,6 +25,14 @@ class MetadataController {
         return metadata.get(tmdbId, type).orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "METADATA_NOT_FOUND"));
     }
 
+    /** IMDb id -> TMDB id, for imports (IMDb CSV) that only carry tt ids. */
+    @GetMapping("/find/{imdbId:tt\\d+}")
+    java.util.Map<String, Integer> find(@PathVariable String imdbId, @RequestParam(defaultValue = "movie") String type) {
+        if (!type.matches("movie|tv")) throw new ApiException(HttpStatus.BAD_REQUEST, "INVALID_TYPE");
+        return metadata.findTitle(imdbId, "imdb_id", type).map(id -> java.util.Map.of("tmdbId", id))
+                .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "NOT_FOUND"));
+    }
+
     @GetMapping("/search")
     JsonNode search(@RequestParam String q, @RequestParam(defaultValue = "multi") String type,
                     @RequestParam(required = false) String language, @RequestParam(required = false) Integer year) {

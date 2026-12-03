@@ -69,4 +69,19 @@ class AccountAndMetadataTest extends ApiTest {
         assertThat(call("GET", "/api/v1/metadata/search?q=The%20Matrix&type=movie", access, null).body().get("results").get(0).get("id").asInt()).isEqualTo(603);
         assertThat(call("GET", "/api/v1/metadata/search?q=x&type=movie&language=hindi", access, null).status()).isEqualTo(400);
     }
+
+    @Test
+    void exportReturnsTheAccountInTheBackupFormatAndFindMapsImdbToTmdb() throws Exception {
+        String access = accessToken();
+        push(access, Map.of("deviceId", "d", "mediaStates", List.of(Map.of("canonicalKey", "movie:tmdb:603", "status", "completed",
+                "updatedAt", Instant.now().toString()))));
+        var export = call("GET", "/api/v1/export/json", access, null);
+        assertThat(export.status()).isEqualTo(200);
+        assertThat(export.body().get("format").asString()).isEqualTo("streamsync");
+        assertThat(export.body().get("mediaStates").get(0).get("canonicalKey").asString()).isEqualTo("movie:tmdb:603");
+        assertThat(call("GET", "/api/v1/export/json", null, null).status()).isEqualTo(401);
+
+        assertThat(call("GET", "/api/v1/metadata/find/tt0133093?type=movie", access, null).body().get("tmdbId").asInt()).isEqualTo(603);
+        assertThat(call("GET", "/api/v1/metadata/find/tt0000001?type=movie", access, null).status()).isEqualTo(404);
+    }
 }

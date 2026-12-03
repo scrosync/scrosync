@@ -49,6 +49,13 @@ abstract class ApiTest {
         registry.add("streamsync.stremio.link-url", () -> UpstreamStub.baseUrl() + "/stremio-link");
         registry.add("streamsync.stremio.cinemeta-url", () -> UpstreamStub.baseUrl() + "/cinemeta");
         registry.add("streamsync.plex.tv-url", () -> UpstreamStub.baseUrl() + "/plextv");
+        registry.add("streamsync.trakt.url", () -> UpstreamStub.baseUrl() + "/trakt");
+        registry.add("streamsync.trakt.client-id", () -> "trakt-client");
+        registry.add("streamsync.trakt.client-secret", () -> "trakt-secret");
+        registry.add("streamsync.simkl.url", () -> UpstreamStub.baseUrl() + "/simkl");
+        registry.add("streamsync.simkl.client-id", () -> "simkl-client");
+        registry.add("streamsync.anilist.url", () -> UpstreamStub.baseUrl() + "/anilist");
+        registry.add("streamsync.anilist.client-id", () -> "anilist-client");
     }
 
     /** A non-JSON request (multipart webhooks). */

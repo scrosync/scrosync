@@ -19,6 +19,7 @@ export default function RootLayout() {
           <Stack.Screen name="integrations" options={{ title: 'Integrations' }} />
           <Stack.Screen name="providers" options={{ title: 'Streaming services' }} />
           <Stack.Screen name="review" options={{ title: 'Match review' }} />
+          <Stack.Screen name="import" options={{ title: 'Import and export' }} />
         </Stack>
         <SvodHost />
       </ServicesProvider>

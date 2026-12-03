@@ -60,7 +60,7 @@
         {
           "method": "POST",
           "path": "^/auth/v1/token$",
-          "sensitive": "in-origin ephemeral bearer from the session cookie; the token never leaves the page"
+          "sensitive": "in-origin ephemeral bearer minted from the page's own HttpOnly session cookie; the token stays in page memory and never leaves the page"
         },
         {
           "method": "GET",
@@ -68,7 +68,13 @@
         }
       ],
       "startUrl": "https://www.crunchyroll.com/history",
-      "loginUrl": "https://www.crunchyroll.com/login"
+      "loginUrl": "https://www.crunchyroll.com/login",
+      "endpoints": {
+        "token": "/auth/v1/token",
+        "history": "/content/v2/{account}/watch-history"
+      },
+      "profile": "__CR_CONTEXT__.profile.id",
+      "clientAuth": "__APP_CONFIG__.cxApiParams.accountAuthClientId"
     },
     "youtube": {
       "name": "YouTube",
@@ -79,7 +85,8 @@
       ],
       "allow": [],
       "startUrl": "https://www.youtube.com/feed/history",
-      "loginUrl": "https://accounts.google.com/ServiceLogin?service=youtube"
+      "loginUrl": "https://accounts.google.com/ServiceLogin?service=youtube",
+      "profile": "ytcfg.data_.DELEGATED_SESSION_ID"
     },
     "jiohotstar": {
       "name": "JioHotstar",
@@ -138,9 +145,23 @@
       "hosts": [
         "www.sonyliv.com"
       ],
-      "allow": [],
+      "allow": [
+        {
+          "method": "GET",
+          "path": "^/api/v1/continue-watching$"
+        }
+      ],
       "startUrl": "https://www.sonyliv.com/",
-      "loginUrl": "https://www.sonyliv.com/signin"
+      "loginUrl": "https://www.sonyliv.com/signin",
+      "endpoints": {
+        "rail": "/api/v1/continue-watching"
+      },
+      "profile": "__SONYLIV_CONTEXT__.profile.id",
+      "excludeKinds": [
+        "live",
+        "sport",
+        "clip"
+      ]
     },
     "zee5": {
       "name": "ZEE5",
@@ -149,9 +170,23 @@
       "hosts": [
         "www.zee5.com"
       ],
-      "allow": [],
+      "allow": [
+        {
+          "method": "GET",
+          "path": "^/api/v1/continue-watching$"
+        }
+      ],
       "startUrl": "https://www.zee5.com/",
-      "loginUrl": "https://www.zee5.com/signin"
+      "loginUrl": "https://www.zee5.com/signin",
+      "endpoints": {
+        "rail": "/api/v1/continue-watching"
+      },
+      "profile": "__ZEE5_CONTEXT__.profile.id",
+      "excludeKinds": [
+        "live",
+        "sport",
+        "clip"
+      ]
     },
     "max": {
       "name": "Max",
@@ -160,9 +195,23 @@
       "hosts": [
         "play.max.com"
       ],
-      "allow": [],
+      "allow": [
+        {
+          "method": "GET",
+          "path": "^/api/v1/continue-watching$"
+        }
+      ],
       "startUrl": "https://play.max.com/",
-      "loginUrl": "https://auth.max.com/login"
+      "loginUrl": "https://auth.max.com/login",
+      "endpoints": {
+        "rail": "/api/v1/continue-watching"
+      },
+      "profile": "__MAX_CONTEXT__.profile.id",
+      "excludeKinds": [
+        "live",
+        "sport",
+        "clip"
+      ]
     },
     "appletv": {
       "name": "Apple TV+",
@@ -171,9 +220,23 @@
       "hosts": [
         "tv.apple.com"
       ],
-      "allow": [],
+      "allow": [
+        {
+          "method": "GET",
+          "path": "^/api/v1/continue-watching$"
+        }
+      ],
       "startUrl": "https://tv.apple.com/",
-      "loginUrl": "https://tv.apple.com/"
+      "loginUrl": "https://tv.apple.com/",
+      "endpoints": {
+        "rail": "/api/v1/continue-watching"
+      },
+      "profile": "__APPLETV_CONTEXT__.profile.id",
+      "excludeKinds": [
+        "live",
+        "sport",
+        "clip"
+      ]
     }
   }
 }

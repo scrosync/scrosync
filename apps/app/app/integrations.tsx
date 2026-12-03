@@ -23,6 +23,7 @@ export default function Integrations() {
   const [created, setCreated] = useState<z.infer<typeof Created> | null>(null);
   const [msg, setMsg] = useState<string | null>(null);
   const [form, setForm] = useState({ type: 'JELLYFIN', baseUrl: '', token: '', externalUserId: '', syncDirection: 'INBOUND' as string });
+  const [tracker, setTracker] = useState<{ type: string; userCode?: string | null; verificationUrl: string; deviceCode?: string | null; token: string } | null>(null);
   const [pending, setPending] = useState<{ kind: 'plex'; id: number; authUrl: string } | { kind: 'stremio'; code: string; link: string } | null>(null);
 
   const run = async (fn: () => Promise<void>) => {
@@ -157,6 +158,33 @@ export default function Integrations() {
               const r = await s.api.request<{ status?: string }>('POST', path, body);
               if (r?.status === 'PENDING') return setMsg('Not confirmed yet. Try again in a moment.');
               setPending(null);
+              await load();
+            })} />
+          </Card>
+        ) : null}
+      </Card>
+
+      <Card>
+        <H2>Trackers (push only)</H2>
+        <T muted>Copies your watch history to Trakt, SIMKL or AniList. Off in end-to-end encrypted mode.</T>
+        <Row>
+          {['TRAKT', 'SIMKL', 'ANILIST'].map((type) => (
+            <Button key={type} small kind="plain" label={`Connect ${type[0] + type.slice(1).toLowerCase()}`} onPress={() => void run(async () => {
+              const r = await s.api.request('POST', `/api/v1/integrations/trackers/${type}/start`, undefined, z.object({ userCode: z.string().nullish(), verificationUrl: z.string(), deviceCode: z.string().nullish() }));
+              setTracker({ type, ...r, token: '' });
+              await Linking.openURL(r.verificationUrl);
+            })} />
+          ))}
+        </Row>
+        {tracker ? (
+          <Card>
+            {tracker.userCode ? <T selectable>Enter code {tracker.userCode} at {tracker.verificationUrl}</T> : <T>Approve StreamSync on the AniList page, then paste the token it shows.</T>}
+            {tracker.type === 'ANILIST' ? <Field label="AniList token" value={tracker.token} onChangeText={(token) => setTracker({ ...tracker, token })} autoCapitalize="none" secureTextEntry /> : null}
+            <Button small label="I've approved it" onPress={() => void run(async () => {
+              const body = tracker.type === 'ANILIST' ? { token: tracker.token } : { deviceCode: tracker.deviceCode };
+              const r = await s.api.request<{ status?: string }>('POST', `/api/v1/integrations/trackers/${tracker.type}/complete`, body);
+              if (r?.status === 'PENDING') return setMsg('Not approved yet. Try again in a moment.');
+              setTracker(null);
               await load();
             })} />
           </Card>

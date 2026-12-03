@@ -17,7 +17,7 @@ describe('in-page IIFE bundle', () => {
     runInContext(code, ctx);
     const api = runInContext('StreamSyncAdapters', ctx);
     expect(Object.keys(api).sort()).toEqual(['providers', 'run']);
-    expect(api.providers()).toEqual(['netflix', 'primevideo', 'jiohotstar', 'disneyplus']);
+    expect(api.providers()).toEqual(['netflix', 'primevideo', 'crunchyroll', 'youtube', 'jiohotstar', 'disneyplus', 'sonyliv', 'zee5', 'max', 'appletv']);
     await expect(api.run('nope', { mode: 'incremental', emit: () => {} })).rejects.toThrow(/no adapter/);
     // Running an adapter on another provider's page is refused before any request.
     await expect(api.run('primevideo', { mode: 'incremental', emit: () => {} })).rejects.toThrow(/primevideo adapter on www.netflix.com/);

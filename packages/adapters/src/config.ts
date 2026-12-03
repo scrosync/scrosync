@@ -22,6 +22,8 @@ export const ProviderConfigSchema = z.object({
   endpoints: z.record(z.string(), z.string().startsWith('{').or(z.string().startsWith('/'))).optional(),
   /** Dotted path of the active profile id in the page's globals (Tier 2 and generic adapters). */
   profile: z.string().optional(),
+  /** Dotted page-global path of the provider's own public web client id (Crunchyroll's token call). */
+  clientAuth: z.string().optional(),
   startUrl: z.url({ protocol: /^https$/ }),
   loginUrl: z.url({ protocol: /^https$/ }),
 });
@@ -41,5 +43,5 @@ export function pageValue(path: string | undefined): string | null {
   if (!path) return null;
   let v: unknown = globalThis;
   for (const k of path.split('.')) v = v != null && typeof v === 'object' ? (v as Record<string, unknown>)[k] : undefined;
-  return typeof v === 'string' || typeof v === 'number' ? String(v) : null;
+  return typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean' ? String(v) : null;
 }

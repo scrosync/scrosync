@@ -1,0 +1,262 @@
+import type { SvodItem } from '@stream-sync/adapters';
+import {
+  canonicalKey,
+  scrobbleEventId,
+  type CustomList,
+  type Library,
+  type ListItem,
+  type LocalStore,
+  type MediaState,
+  type Precision,
+  type WatchEvent,
+} from '@stream-sync/core';
+import { parseCsv } from './csv';
+import { ingest } from './ingest';
+import type { Resolver } from './resolver';
+
+export type ImportSource = 'trakt' | 'letterboxd' | 'imdb';
+
+/** One fact from an export file. ids may be partial; titles without ids go through the resolver. */
+export interface ImportRow {
+  kind: 'play' | 'rating' | 'watchlist';
+  mediaType: 'movie' | 'show' | 'episode';
+  title: string | null;
+  year: number | null;
+  tmdbId?: number | null;
+  imdbId?: string | null;
+  tvdbId?: number | null;
+  season?: number | null;
+  episode?: number | null;
+  at: string;
+  precision: Precision;
+  /** 1–10 */
+  rating?: number;
+  /** Stable per-title id for title-only sources (Letterboxd URI). */
+  ref?: string;
+}
+
+/** StreamSync's own lossless backup format (also served by GET /api/v1/export/json). */
+export interface StreamSyncExport {
+  format: 'streamsync';
+  version: 1;
+  exportedAt: string;
+  watchEvents: WatchEvent[];
+  mediaStates: MediaState[];
+  lists: CustomList[];
+  listItems: ListItem[];
+}
+
+const iso = (s: string | undefined | null): string | null => (s && !Number.isNaN(Date.parse(s)) ? new Date(s).toISOString() : null);
+const int = (s: string | undefined): number | null => (s && /^\d+$/.test(s.trim()) ? Number(s) : null);
+
+interface TraktIds { tmdb?: number | null; imdb?: string | null; tvdb?: number | null }
+interface TraktMedia { title?: string; year?: number; ids?: TraktIds }
+interface TraktEntry {
+  type?: string;
+  watched_at?: string;
+  last_watched_at?: string;
+  rated_at?: string;
+  listed_at?: string;
+  rating?: number;
+  movie?: TraktMedia;
+  show?: TraktMedia;
+  episode?: TraktMedia & { season?: number; number?: number };
+}
+
+/** Trakt JSON exports: history, watched, ratings and watchlist arrays (one file at a time). */
+export function parseTrakt(json: unknown): ImportRow[] {
+  if (!Array.isArray(json)) throw new Error('not a Trakt export (expected a JSON array)');
+  const rows: ImportRow[] = [];
+  for (const e of json as TraktEntry[]) {
+    const episode = e.episode && e.show && (e.type === 'episode' || e.episode.season != null);
+    const media = e.movie ?? e.show;
+    if (!media) continue;
+    const base = {
+      mediaType: episode ? ('episode' as const) : e.movie ? ('movie' as const) : ('show' as const),
+      title: media.title ?? null,
+      year: media.year ?? null,
+      tmdbId: media.ids?.tmdb ?? null,
+      imdbId: media.ids?.imdb ?? null,
+      tvdbId: media.ids?.tvdb ?? null,
+      season: episode ? (e.episode!.season ?? null) : null,
+      episode: episode ? (e.episode!.number ?? null) : null,
+    };
+    const watched = iso(e.watched_at ?? e.last_watched_at);
+    if (watched) rows.push({ ...base, kind: 'play', at: watched, precision: 'exact' });
+    if (e.rating != null && iso(e.rated_at)) rows.push({ ...base, kind: 'rating', at: iso(e.rated_at)!, precision: 'exact', rating: Math.round(e.rating) });
+    if (iso(e.listed_at) && !watched && e.rating == null) rows.push({ ...base, kind: 'watchlist', at: iso(e.listed_at)!, precision: 'exact' });
+  }
+  return rows;
+}
+
+/** Letterboxd export CSVs: diary.csv, watched.csv, ratings.csv, watchlist.csv (told apart by file name). Movies only. */
+export function parseLetterboxd(fileName: string, text: string): ImportRow[] {
+  const name = fileName.toLowerCase();
+  const kind = name.includes('watchlist') ? 'watchlist' : name.includes('rating') ? 'rating' : 'play';
+  const rows: ImportRow[] = [];
+  for (const r of parseCsv(text)) {
+    const title = r['Name']?.trim();
+    const at = iso(r['Watched Date'] || r['Date']);
+    if (!title || !at) continue;
+    const base = { mediaType: 'movie' as const, title, year: int(r['Year']), ref: r['Letterboxd URI'] || `${title}|${r['Year']}`, at, precision: 'day_only' as const };
+    const stars = r['Rating'] ? Number(r['Rating']) : NaN;
+    if (kind === 'play') rows.push({ ...base, kind: 'play' });
+    if (kind === 'watchlist') rows.push({ ...base, kind: 'watchlist' });
+    // Letterboxd rates 0.5–5 stars; StreamSync 1–10.
+    if (!Number.isNaN(stars) && stars > 0 && kind !== 'watchlist') rows.push({ ...base, kind: 'rating', rating: Math.max(1, Math.round(stars * 2)) });
+  }
+  return rows;
+}
+
+const IMDB_TYPES: Record<string, 'movie' | 'show'> = { movie: 'movie', tvMovie: 'movie', video: 'movie', tvSeries: 'show', tvMiniSeries: 'show' };
+
+/** IMDb ratings.csv / watchlist.csv. A rating implies a watch of unknown date, which only fills gaps. */
+export function parseImdb(text: string): ImportRow[] {
+  const rows: ImportRow[] = [];
+  for (const r of parseCsv(text)) {
+    const imdbId = /^tt\d+$/.test(r['Const'] ?? '') ? r['Const']! : null;
+    const mediaType = IMDB_TYPES[(r['Title Type'] ?? '').replace(/\s/g, '')] ?? (r['Title Type'] === 'TV Series' || r['Title Type'] === 'TV Mini Series' ? 'show' : r['Title Type'] === 'Movie' ? 'movie' : null);
+    if (!imdbId || !mediaType) continue;
+    const base = { mediaType, title: r['Title'] ?? null, year: int(r['Year']), imdbId };
+    const rating = int(r['Your Rating']);
+    const rated = iso(r['Date Rated']);
+    if (rating != null && rated) {
+      rows.push({ ...base, kind: 'rating', at: rated, precision: 'exact', rating });
+      if (mediaType === 'movie') rows.push({ ...base, kind: 'play', at: rated, precision: 'unknown' });
+    } else if (iso(r['Created'])) rows.push({ ...base, kind: 'watchlist', at: iso(r['Created'])!, precision: 'exact' });
+  }
+  return rows;
+}
+
+/** Picks the parser from the file name and content. */
+export function parseImportFile(fileName: string, text: string): { source: ImportSource; rows: ImportRow[] } | { source: 'streamsync'; backup: StreamSyncExport } {
+  if (fileName.toLowerCase().endsWith('.json')) {
+    const json = JSON.parse(text);
+    if (json?.format === 'streamsync') return { source: 'streamsync', backup: json as StreamSyncExport };
+    return { source: 'trakt', rows: parseTrakt(json) };
+  }
+  const head = text.slice(0, 500);
+  if (head.includes('Const') && head.includes('Title Type')) return { source: 'imdb', rows: parseImdb(text) };
+  if (head.includes('Letterboxd URI') || head.includes('Name,Year')) return { source: 'letterboxd', rows: parseLetterboxd(fileName, text) };
+  throw new Error('unrecognised file: expected a Trakt/StreamSync .json, or a Letterboxd/IMDb .csv');
+}
+
+export interface ImportReport {
+  plays: number;
+  ratings: number;
+  watchlist: number;
+  review: number;
+  unmatched: number;
+}
+
+/**
+ * Writes parsed rows through the normal local paths (outbox -> server), so imports work offline and in Strict E2EE.
+ * IMDb ids are mapped to TMDB when a lookup is available; title-only rows (Letterboxd) go through the resolver and
+ * land in Match Review when unsure. Re-importing a file is idempotent.
+ */
+export async function applyImport(
+  library: Library,
+  store: LocalStore,
+  source: ImportSource,
+  rows: ImportRow[],
+  opts: { resolver: Resolver; findImdb?: (imdbId: string, type: 'movie' | 'tv') => Promise<number | null>; timeZone: string },
+): Promise<ImportReport> {
+  const report: ImportReport = { plays: 0, ratings: 0, watchlist: 0, review: 0, unmatched: 0 };
+  const now = new Date().toISOString();
+  const keyed: { row: ImportRow; key: string }[] = [];
+  const titleOnly: ImportRow[] = [];
+  for (const row of rows) {
+    let tmdbId = row.tmdbId ?? null;
+    if (tmdbId == null && row.imdbId && opts.findImdb && row.mediaType !== 'episode') tmdbId = await opts.findImdb(row.imdbId, row.mediaType === 'movie' ? 'movie' : 'tv');
+    const key = canonicalKey({ mediaType: row.mediaType, tmdbId, imdbId: row.imdbId, tvdbId: row.tvdbId, season: row.season, episode: row.episode });
+    if (key) keyed.push({ row: { ...row, tmdbId }, key });
+    else if (row.title) titleOnly.push(row);
+    else report.unmatched++;
+  }
+
+  const events: WatchEvent[] = keyed
+    .filter(({ row }) => row.kind === 'play')
+    .map(({ row, key }) => ({
+      clientEventId: scrobbleEventId(source, key, row.at),
+      canonicalKey: key,
+      provider: source,
+      mediaType: row.mediaType === 'show' ? 'series' : row.mediaType,
+      title: row.title,
+      season: row.season ?? null,
+      episode: row.episode ?? null,
+      tmdbId: row.tmdbId ?? null,
+      imdbId: row.imdbId ?? null,
+      tvdbId: row.tvdbId ?? null,
+      watchedAt: row.at,
+      timestampPrecision: row.precision,
+      progressPct: 100,
+      status: 'completed',
+      deleted: false,
+      updatedAt: now,
+    }));
+  report.plays += await library.recordEvents(events);
+  for (const { row, key } of keyed) {
+    if (row.kind === 'rating' && row.rating != null) {
+      await library.update(key, { userRating: Math.min(10, Math.max(1, row.rating)) });
+      report.ratings++;
+    } else if (row.kind === 'watchlist' && !(await store.get('canonical_media_state', key))) {
+      await store.write('canonical_media_state', [{ canonicalKey: key, mediaType: row.mediaType === 'show' ? 'series' : 'movie', tmdbId: row.tmdbId ?? null, imdbId: row.imdbId ?? null, status: 'plan_to_watch', playCount: 0, hiddenFromProgress: false, deleted: false, title: row.title, updatedAt: now }]);
+      report.watchlist++;
+    }
+  }
+
+  if (titleOnly.length) {
+    const asItem = (r: ImportRow): SvodItem => ({
+      provider: source,
+      providerItemId: r.ref ?? `${r.title}|${r.year ?? ''}`,
+      profileHash: 'import',
+      kind: r.mediaType === 'movie' ? 'movie' : 'episode',
+      title: r.title!,
+      seriesTitle: r.mediaType === 'movie' ? null : r.title,
+      year: r.year,
+      watchedAt: r.at,
+      precision: r.precision,
+      status: r.kind === 'watchlist' ? 'watchlist' : 'completed',
+    });
+    const playable = titleOnly.filter((r) => r.kind !== 'rating');
+    const resolved = await opts.resolver.resolve(playable.map(asItem));
+    const r = await ingest(library, store, resolved, opts.timeZone);
+    report.plays += r.recorded;
+    report.watchlist += r.watchlisted;
+    report.review += r.review;
+    report.unmatched += r.unmatched;
+    const keys = new Map(resolved.filter((x) => x.canonicalKey).map((x) => [x.item.providerItemId, x.canonicalKey!]));
+    for (const row of titleOnly.filter((x) => x.kind === 'rating')) {
+      const key = keys.get(row.ref ?? `${row.title}|${row.year ?? ''}`) ?? (await opts.resolver.resolve([asItem({ ...row, kind: 'play' })]))[0]?.canonicalKey;
+      if (!key || row.rating == null) continue;
+      await library.update(key, { userRating: row.rating });
+      report.ratings++;
+    }
+  }
+  return report;
+}
+
+/** Lossless local backup. */
+export async function exportStreamSync(store: LocalStore): Promise<StreamSyncExport> {
+  return {
+    format: 'streamsync',
+    version: 1,
+    exportedAt: new Date().toISOString(),
+    watchEvents: await store.all('watch_events'),
+    mediaStates: await store.all('canonical_media_state'),
+    lists: await store.all('custom_lists'),
+    listItems: await store.all('list_items'),
+  };
+}
+
+/** Restores a backup by merging it like a pull would (lattice/LWW), then queues anything newer than the server's copy. */
+export async function importStreamSync(store: LocalStore, backup: StreamSyncExport): Promise<number> {
+  if (backup.format !== 'streamsync' || backup.version !== 1) throw new Error('not a StreamSync v1 backup');
+  const batch = { watch_events: backup.watchEvents, canonical_media_state: backup.mediaStates, custom_lists: backup.lists, list_items: backup.listItems };
+  const before = await store.outboxSize();
+  await store.write('watch_events', batch.watch_events.map((e) => ({ ...e, syncRev: null })));
+  await store.write('canonical_media_state', batch.canonical_media_state.map((s) => ({ ...s, syncRev: null })));
+  await store.write('custom_lists', batch.custom_lists.map((l) => ({ ...l, syncRev: null })));
+  await store.write('list_items', batch.list_items.map((i) => ({ ...i, syncRev: null })));
+  return (await store.outboxSize()) - before;
+}

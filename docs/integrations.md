@@ -69,9 +69,47 @@ Any other player can call `POST /api/v1/scrobble/{start|pause|stop}` with `Autho
 `{"type":"episode","tmdbId":1399,"season":1,"episode":2,"progress":42.5,"source":"myplayer"}` (episodes use the
 **show's** ids). `canonicalKey` or `title` work too.
 
+## Trakt, SIMKL, AniList (push only)
+
+More → Integrations → Trackers. Trakt and SIMKL use a device code (enter it on their site, then *I've approved
+it*); AniList opens its authorize page and you paste the token it shows. The server stores the token encrypted and
+pushes completed plays on *Sync now*: Trakt and SIMKL via `/sync/history` by TMDB id; AniList sets episode progress,
+but only when its title search returns an exact title match. Nothing is read back. Not available in Strict E2EE mode,
+because the server cannot see your history there. Each needs its client id in the server environment.
+
+## Import and export
+
+More → Import and export, on the device:
+
+- Trakt export JSON (`watched-*.json`, `history-*.json`, `watchlist-*.json`, `ratings-*.json`)
+- Letterboxd export CSV (`diary.csv`, `watched.csv`, `ratings.csv`, `watchlist.csv`)
+- IMDb CSV (ratings or a list); needs a TMDB token or the server's TMDB proxy to map `tt` ids
+- StreamSync JSON (round trip of the local library)
+
+Titles are matched with the same resolver as streaming services; weak matches go to the Match Review inbox.
+`GET /api/v1/export/json` returns the server copy (Hybrid mode only).
+
+## Self-hosting with Docker
+
+`docker-compose.yml` runs Postgres 18, the server and Caddy (HTTPS, static web app, `/api` and `/stremio` proxied):
+
+```sh
+pnpm install && pnpm --filter @stream-sync/app build   # writes apps/app/dist
+cp .env.example .env                                    # set STREAMSYNC_DOMAIN, POSTGRES_PASSWORD, STREAMSYNC_MASTER_KEY
+docker compose up -d --build
+```
+
+Caddy gets a public certificate for `STREAMSYNC_DOMAIN`; `localhost` uses its internal CA. The web app is served with
+`Cross-Origin-Opener-Policy: same-origin` and `Cross-Origin-Embedder-Policy: credentialless`, which the web SQLite
+store needs. Back up the `db` volume and keep `STREAMSYNC_MASTER_KEY`: without it stored connector credentials cannot
+be decrypted.
+
 ## Server configuration
 
 | Variable | Purpose |
 | --- | --- |
 | `STREAMSYNC_MASTER_KEY` | base64 of 32 random bytes (`openssl rand -base64 32`); encrypts connector credentials. Required for connectors. |
 | `STREAMSYNC_TMDB_TOKEN` | TMDB read-access token; metadata, Up Next, id mapping. |
+| `STREAMSYNC_TRAKT_CLIENT_ID`, `STREAMSYNC_TRAKT_CLIENT_SECRET` | Trakt app for the push bridge. |
+| `STREAMSYNC_SIMKL_CLIENT_ID` | SIMKL app for the push bridge. |
+| `STREAMSYNC_ANILIST_CLIENT_ID` | AniList app (implicit grant) for the push bridge. |

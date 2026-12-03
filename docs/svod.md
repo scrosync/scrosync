@@ -21,6 +21,9 @@ zero-retry circuit breaker. Results are matched to TMDB/IMDb by `packages/resolv
 | Prime Video | Tier 1: watch history; regional `/region/xx` and Amazon `/gp/video` routing, episode → season → series GTI walk, trailers and unplayed rentals dropped | **No** — `primevideo.synthetic.json`; endpoint and profile global are placeholders. |
 | JioHotstar | Tier 2: Continue Watching rail diff; live, sport and clips ignored | **No** — `jiohotstar.synthetic.json` (three hand-written days); endpoint is a placeholder. |
 | Disney+ | Tier 2: Continue Watching rail diff; live, sport and extras ignored | **No** — `disneyplus.synthetic.json`; endpoint is a placeholder. |
+| Crunchyroll | Tier 1: watch history; in-page token exchange (`/auth/v1/token`, the web client's public Basic credentials from config), absolute episode numbers matched to TMDB seasons | **No** — `crunchyroll.synthetic.json`; client credentials and endpoints are placeholders. |
+| YouTube | Reads `ytInitialData` already on the History page (zero requests); Shorts (≤ 60 s) and previews (< 15 %) dropped; day precision from section headers | **No** — `youtube.synthetic.json`. |
+| SonyLIV, ZEE5, Max, Apple TV+ | Generic Tier 2 rail adapter | **No** — no fixture; endpoints are placeholders. A capture plus a mapper is needed before use. |
 
 Request paths and profile globals live in `packages/adapters/src/provider-config.json` (`endpoints`, `profile`), so a
 capture usually means a config change, not code.
@@ -58,6 +61,12 @@ raw title); below that the play is kept with its raw title.
 In Strict E2EE the server is never asked: add your own TMDB read access token under Settings → Title matching, or
 plays stay unmatched.
 
+YouTube's Data API has not exposed watch history since 2016, so there is no OAuth path; the adapter needs the
+signed-in History page, like the other services.
+
+More → Diagnostics → *Export debug report* saves the last run status and the schema-drift shape for each service: key paths,
+types and validation messages only, no titles, ids, cookies or tokens. Attach it to a bug report about drift.
+
 ## Verifying an adapter against the real service (manual, needs you)
 
 This is never automated. Per `.opencode/AGENTS.md`: one OpenCode Browse session restricted to the provider's domain,
@@ -67,8 +76,8 @@ work runs offline against that fixture.
 
 ## Tests
 
-- `packages/adapters`: guard, FSM, budgets, rail diff, sanitizer, bundle, Netflix (synthetic).
-- `packages/resolver`: scoring, tiers, episode matching, ingest; `STREAMSYNC_E2E_URL=http://localhost:8080`
+- `packages/adapters`: guard, FSM, budgets, rail diff, sanitizer, bundle, every adapter against its synthetic fixture.
+- `packages/resolver`: scoring, tiers, episode matching, ingest, Trakt/Letterboxd/IMDb/JSON importers; `STREAMSYNC_E2E_URL=http://localhost:8080`
   (`./gradlew bootTestRun`) adds the cross-device test: sync on one device → `SKIP_COOLDOWN` + pull on the other →
   Stremio Continue Watching / Watchlist catalogs.
 - `apps/extension`: service worker against a fake `chrome` (tab reuse, muted tab cleanup, nonce relay, watchdog,

@@ -1,6 +1,8 @@
 import { Platform } from 'react-native';
 import { ENTITIES } from '@stream-sync/core';
-import { Card, H2, Loading, Screen, T } from '@/components/ui';
+import { PROVIDERS } from '@stream-sync/adapters';
+import { Button, Card, H2, Loading, Screen, T } from '@/components/ui';
+import { saveTextFile } from '@/storage/files';
 import { useLive, useServices } from '@/storage/ServicesProvider';
 
 export default function Diagnostics() {
@@ -15,6 +17,10 @@ export default function Diagnostics() {
       privacyMode: await store.getMeta('privacyMode'),
       lastSyncAt: await store.getMeta('lastSyncAt'),
       lastSyncError: await store.getMeta('lastSyncError'),
+      // Drift reports hold only key paths, types and zod messages (adapters' shape()), never values.
+      svod: Object.fromEntries(
+        await Promise.all(Object.keys(PROVIDERS).map(async (p) => [p, { last: await store.getMeta(`svod:${p}`), drift: await store.getMeta(`drift:${p}`) }] as const)),
+      ),
     };
   });
   if (!info) return <Loading />;
@@ -41,6 +47,11 @@ export default function Diagnostics() {
             {v ?? '—'}
           </T>
         ))}
+      </Card>
+      <Card>
+        <H2>Streaming services</H2>
+        <T muted>Debug report: last run status and schema-drift shapes per service. No titles, ids, cookies or tokens.</T>
+        <Button small label="Export debug report" onPress={() => void saveTextFile('streamsync-debug.json', JSON.stringify({ platform: Platform.OS, at: new Date().toISOString(), svod: info.svod }, null, 2), 'application/json')} />
       </Card>
     </Screen>
   );

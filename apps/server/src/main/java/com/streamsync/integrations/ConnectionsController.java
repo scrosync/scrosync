@@ -40,17 +40,21 @@ class ConnectionsController {
                         @Size(max = 128) String externalUserId,
                         @Pattern(regexp = DIRECTIONS) String syncDirection) {}
 
+    record CompleteTracker(@Size(max = 500) String deviceCode, @Size(max = 4000) String token) {}
+
     record CompletePlex(@NotBlank @Size(max = 500) String baseUrl, @Pattern(regexp = DIRECTIONS) String syncDirection) {}
 
     private final ConnectionService connections;
     private final MediaServerConnector mediaServers;
     private final PlexConnector plex;
     private final StremioSync stremio;
+    private final TrackerBridge trackers;
     private final Revisions revisions;
     private final JsonMapper json;
 
     ConnectionsController(ConnectionService connections, MediaServerConnector mediaServers, PlexConnector plex, StremioSync stremio,
-                          Revisions revisions, JsonMapper json) {
+                          TrackerBridge trackers, Revisions revisions, JsonMapper json) {
+        this.trackers = trackers;
         this.connections = connections;
         this.mediaServers = mediaServers;
         this.plex = plex;
@@ -86,6 +90,7 @@ class ConnectionsController {
             var report = switch (c.type()) {
                 case "JELLYFIN", "EMBY" -> mediaServers.sync(user, c, creds);
                 case "PLEX" -> plex.sync(user, c, creds);
+                case "TRAKT", "SIMKL", "ANILIST" -> trackers.push(user, c, creds);
                 default -> stremio.sync(user, c, creds);
             };
             connections.finish(id, report.status());
@@ -110,6 +115,24 @@ class ConnectionsController {
         return stremio.readLink(code)
                 .<ResponseEntity<?>>map(authKey -> ResponseEntity.status(HttpStatus.CREATED)
                         .body(connections.create(user, "STREMIO", null, json.valueToTree(Map.of("authKey", authKey)), null, syncDirection)))
+                .orElseGet(() -> ResponseEntity.accepted().body(Map.of("status", "PENDING")));
+    }
+
+    @PostMapping("/trackers/{type:TRAKT|SIMKL|ANILIST}/start")
+    TrackerBridge.Start trackerStart(@AuthenticationPrincipal Jwt jwt, @PathVariable String type) {
+        user(jwt);
+        return trackers.start(type);
+    }
+
+    /** Trakt/SIMKL: poll with the device code (202 while pending). AniList: send the pasted token. */
+    @PostMapping("/trackers/{type:TRAKT|SIMKL|ANILIST}/complete")
+    ResponseEntity<?> trackerComplete(@AuthenticationPrincipal Jwt jwt, @PathVariable String type, @Valid @RequestBody CompleteTracker r) {
+        UUID user = user(jwt);
+        if ("E2EE".equals(revisions.privacyMode(user))) throw new ApiException(HttpStatus.CONFLICT, "E2EE_ENABLED");
+        var token = type.equals("ANILIST") ? java.util.Optional.ofNullable(r.token()).filter(t -> !t.isBlank())
+                : trackers.poll(type, java.util.Objects.requireNonNull(r.deviceCode(), "deviceCode"));
+        return token.<ResponseEntity<?>>map(t -> ResponseEntity.status(HttpStatus.CREATED)
+                        .body(connections.create(user, type, null, json.valueToTree(Map.of("token", t)), null, "OUTBOUND")))
                 .orElseGet(() -> ResponseEntity.accepted().body(Map.of("status", "PENDING")));
     }
 
