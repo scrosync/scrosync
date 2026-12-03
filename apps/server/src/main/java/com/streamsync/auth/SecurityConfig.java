@@ -19,6 +19,8 @@ import org.springframework.security.oauth2.jwt.JwtDecoder;
 import org.springframework.security.oauth2.jwt.JwtEncoder;
 import org.springframework.security.oauth2.jwt.NimbusJwtDecoder;
 import org.springframework.security.oauth2.jwt.NimbusJwtEncoder;
+import org.springframework.security.oauth2.server.resource.web.BearerTokenResolver;
+import org.springframework.security.oauth2.server.resource.web.DefaultBearerTokenResolver;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.web.cors.CorsConfiguration;
 import org.springframework.web.cors.CorsConfigurationSource;
@@ -35,10 +37,17 @@ class SecurityConfig {
                 .cors(Customizer.withDefaults())
                 .sessionManagement(s -> s.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .authorizeHttpRequests(a -> a
-                        .requestMatchers("/api/v1/auth/**", "/error").permitAll()
+                        // Token-in-path or integration-token endpoints authenticate in their controllers.
+                        .requestMatchers("/api/v1/auth/**", "/error", "/api/v1/integrations/webhook/**", "/api/v1/scrobble/**", "/stremio/**").permitAll()
                         .anyRequest().authenticated())
-                .oauth2ResourceServer(o -> o.jwt(Customizer.withDefaults()))
+                .oauth2ResourceServer(o -> o.jwt(Customizer.withDefaults()).bearerTokenResolver(bearerResolver()))
                 .build();
+    }
+
+    /** Scrobble bearer tokens are usually integration tokens, not JWTs; the controller checks both. */
+    private static BearerTokenResolver bearerResolver() {
+        var standard = new DefaultBearerTokenResolver();
+        return request -> request.getRequestURI().startsWith("/api/v1/scrobble/") ? null : standard.resolve(request);
     }
 
     /** Only needed when the web app is served from another origin (Expo dev server). Production serves it same-origin. */
@@ -53,6 +62,12 @@ class SecurityConfig {
             config.setAllowCredentials(true);
             source.registerCorsConfiguration("/api/**", config);
         }
+        // Stremio clients (web.stremio.com, desktop shells) fetch addon resources cross-origin without credentials.
+        var stremio = new CorsConfiguration();
+        stremio.addAllowedOrigin("*");
+        stremio.setAllowedMethods(List.of("GET", "OPTIONS"));
+        stremio.addAllowedHeader("*");
+        source.registerCorsConfiguration("/stremio/**", stremio);
         return source;
     }
 

@@ -44,6 +44,31 @@ abstract class ApiTest {
     static void tmdb(DynamicPropertyRegistry registry) {
         registry.add("streamsync.tmdb.base-url", TmdbStub::baseUrl);
         registry.add("streamsync.tmdb.token", () -> "test-token");
+        registry.add("streamsync.master-key", () -> "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=");
+        registry.add("streamsync.stremio.api-url", () -> UpstreamStub.baseUrl() + "/stremio-api");
+        registry.add("streamsync.stremio.link-url", () -> UpstreamStub.baseUrl() + "/stremio-link");
+        registry.add("streamsync.stremio.cinemeta-url", () -> UpstreamStub.baseUrl() + "/cinemeta");
+        registry.add("streamsync.plex.tv-url", () -> UpstreamStub.baseUrl() + "/plextv");
+    }
+
+    /** A non-JSON request (multipart webhooks). */
+    Res raw(String method, String path, String contentType, String body) throws Exception {
+        var request = HttpRequest.newBuilder(URI.create("http://localhost:" + port + path))
+                .method(method, BodyPublishers.ofString(body)).header("Content-Type", contentType).build();
+        var response = http.send(request, BodyHandlers.ofString());
+        return new Res(response.statusCode(), json.readTree(response.body().isEmpty() ? "null" : response.body()), response.headers());
+    }
+
+    /** Creates a scoped integration token and returns the raw secret. */
+    String integrationToken(String access, String scope) throws Exception {
+        var r = call("POST", "/api/v1/tokens", access, Map.of("scope", scope, "label", "test"));
+        assertThat(r.status()).isEqualTo(201);
+        return r.body().get("token").asString();
+    }
+
+    JsonNode state(String access, String key) throws Exception {
+        for (var s : pullAll(access).get("mediaStates")) if (s.get("canonicalKey").asString().equals(key)) return s;
+        return null;
     }
 
     /** headers: name/value pairs. */

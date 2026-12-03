@@ -1,0 +1,14 @@
+msgid ""
+msgstr ""
+
+msgctxt "#32000"
+msgid "StreamSync"
+msgstr ""
+
+msgctxt "#32001"
+msgid "Server URL"
+msgstr ""
+
+msgctxt "#32002"
+msgid "Scrobble token"
+msgstr ""

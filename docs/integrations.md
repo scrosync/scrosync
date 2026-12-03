@@ -1,0 +1,70 @@
+# Integrations
+
+All integration URLs carry a **scoped integration token** (Settings → Integrations, or `POST /api/v1/tokens`).
+A token works for exactly one scope (`STREMIO_ADDON`, `WEBHOOK_JELLYFIN`, `WEBHOOK_PLEX`, `WEBHOOK_EMBY`,
+`SCROBBLE_API`) and can be revoked without touching your password. In **Strict E2EE** mode the server cannot read
+your library, so the Stremio addon, webhooks, scrobble API and server connectors are disabled.
+
+Plays follow the same rules everywhere: a stop at ≥ 80 % counts as watched, reports of the same title within
+5 minutes are one play, and progress pings that moved < 5 % are dropped.
+
+## Stremio addon
+
+Install `https://<server>/stremio/<STREMIO_ADDON token>/manifest.json` (or open
+`stremio://<server>/stremio/<token>/manifest.json`). Catalogs: Up Next, Airing soon, Watchlist, Recently watched,
+and every list with *Show in Stremio* enabled.
+
+## Stremio library sync
+
+Settings → Integrations → Stremio shows a code; confirm it at link.stremio.com while signed in to Stremio. Imports
+only fill gaps (precision `unknown`): they never add a play to, or move the time of, a title already watched
+elsewhere. Two-way sync only flags titles already in your Stremio library. Series progress uses Stremio's
+watched bitfield; a series whose anchor episode no longer exists in Cinemeta is skipped rather than guessed.
+
+## Jellyfin
+
+Webhook plugin → *Generic Destination*:
+
+- URL: `https://<server>/api/v1/integrations/webhook/jellyfin/<WEBHOOK_JELLYFIN token>?user=<Jellyfin user name>`
+- Notification types: Playback Start, Playback Progress, Playback Stop, User Data Saved
+- Item types: Movies, Episodes; check *Send All Properties*.
+
+`?user=` keeps other household members out. Server connector (Settings → Integrations → Jellyfin): base URL,
+an API key, your Jellyfin user id, and a direction (`INBOUND`, `OUTBOUND`, `TWO_WAY`).
+
+## Emby
+
+Webhooks → add `https://<server>/api/v1/integrations/webhook/emby/<WEBHOOK_EMBY token>?user=<Emby user name>`
+with Playback and *Mark played/unplayed* events.
+
+## Plex
+
+Plex Pass webhooks: `https://<server>/api/v1/integrations/webhook/plex/<WEBHOOK_PLEX token>?user=<Plex account title>`.
+`media.rate` updates your rating.
+
+Without Plex Pass, Tautulli → Notification Agents → Webhook, same URL, JSON data for Playback Start / Pause /
+Resume / Stop / Watched (use the matching `event` value):
+
+```json
+{"source":"tautulli","event":"watched","media_type":"{media_type}","title":"{show_name}",
+ "tmdb_id":"{themoviedb_id}","imdb_id":"{imdb_id}","tvdb_id":"{thetvdb_id}",
+ "season":"{season_num}","episode":"{episode_num}","progress":"{progress_percent}","user":"{username}"}
+```
+
+The server connector signs in with a Plex PIN (Settings → Integrations → Plex) and needs your server's URL.
+
+## mpv and Kodi
+
+- mpv: `extras/mpv/streamsync.lua` (instructions at the top of the file).
+- Kodi: zip `extras/kodi/service.streamsync` and install from zip; set the server URL and a `SCROBBLE_API` token.
+
+Any other player can call `POST /api/v1/scrobble/{start|pause|stop}` with `Authorization: Bearer <token>` and
+`{"type":"episode","tmdbId":1399,"season":1,"episode":2,"progress":42.5,"source":"myplayer"}` (episodes use the
+**show's** ids). `canonicalKey` or `title` work too.
+
+## Server configuration
+
+| Variable | Purpose |
+| --- | --- |
+| `STREAMSYNC_MASTER_KEY` | base64 of 32 random bytes (`openssl rand -base64 32`); encrypts connector credentials. Required for connectors. |
+| `STREAMSYNC_TMDB_TOKEN` | TMDB read-access token; metadata, Up Next, id mapping. |

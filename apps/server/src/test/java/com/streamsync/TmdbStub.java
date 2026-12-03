@@ -14,7 +14,7 @@ final class TmdbStub {
 
     static final AtomicInteger REQUESTS = new AtomicInteger();
 
-    private static final Map<String, String> ROUTES = Map.of(
+    private static final Map<String, String> ROUTES = new java.util.HashMap<>(Map.of(
             "/tv/1399?append_to_response=external_ids", """
                     {"id":1399,"name":"Game of Thrones","poster_path":"/got.jpg","first_air_date":"2011-04-17","episode_run_time":[60],
                      "genres":[{"id":18,"name":"Drama"},{"id":10765,"name":"Sci-Fi & Fantasy"}],
@@ -41,7 +41,23 @@ final class TmdbStub {
             "/find/tt0944947?external_source=imdb_id", """
                     {"movie_results":[],"tv_results":[{"id":1399}],"tv_episode_results":[]}""",
             "/search/movie?query=The Matrix", """
-                    {"results":[{"id":603,"title":"The Matrix","release_date":"1999-03-30"}]}""");
+                    {"results":[{"id":603,"title":"The Matrix","release_date":"1999-03-30"}]}"""));
+
+    static {
+        // Episode-level TVDB id (as Emby/Jellyfin send) and show-level TVDB id.
+        ROUTES.put("/find/3254641?external_source=tvdb_id", """
+                {"movie_results":[],"tv_results":[],"tv_episode_results":[{"id":63057,"show_id":1399,"season_number":1,"episode_number":2}]}""");
+        ROUTES.put("/find/121361?external_source=tvdb_id", """
+                {"movie_results":[],"tv_results":[{"id":1399}],"tv_episode_results":[]}""");
+        // Show 1400 airs its next episode three days from now, for calendar tests.
+        ROUTES.put("/tv/1400?append_to_response=external_ids", """
+                {"id":1400,"name":"Soon Show","poster_path":"/soon.jpg","first_air_date":"2020-01-01","episode_run_time":[30],"genres":[],
+                 "seasons":[{"season_number":1}],"external_ids":{"imdb_id":"tt1400000"}}""");
+        ROUTES.put("/tv/1400?append_to_response=season/1", """
+                {"season/1":{"episodes":[
+                   {"season_number":1,"episode_number":1,"air_date":"2020-01-01","name":"Pilot","runtime":30},
+                   {"season_number":1,"episode_number":2,"air_date":"%s","name":"Soon","runtime":30}]}}""".formatted(java.time.LocalDate.now().plusDays(3)));
+    }
 
     private static String baseUrl;
 

@@ -15,6 +15,7 @@ export default function RootLayout() {
           <Stack.Screen name="search" options={{ title: 'Search' }} />
           <Stack.Screen name="settings" options={{ title: 'Settings' }} />
           <Stack.Screen name="diagnostics" options={{ title: 'Diagnostics' }} />
+          <Stack.Screen name="integrations" options={{ title: 'Integrations' }} />
         </Stack>
       </ServicesProvider>
     </ThemeProvider>

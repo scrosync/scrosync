@@ -41,10 +41,10 @@ export function H2({ children }: { children: ReactNode }) {
   return <Text style={[styles.h2, { color: useTheme().text }]}>{children}</Text>;
 }
 
-export function T({ children, muted, style, numberOfLines }: { children: ReactNode; muted?: boolean; style?: object; numberOfLines?: number }) {
+export function T({ children, muted, style, numberOfLines, selectable }: { children: ReactNode; muted?: boolean; style?: object; numberOfLines?: number; selectable?: boolean }) {
   const t = useTheme();
   return (
-    <Text numberOfLines={numberOfLines} style={[{ color: muted ? t.muted : t.text, fontSize: 15 }, style]}>
+    <Text selectable={selectable} numberOfLines={numberOfLines} style={[{ color: muted ? t.muted : t.text, fontSize: 15 }, style]}>
       {children}
     </Text>
   );

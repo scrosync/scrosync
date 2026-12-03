@@ -200,7 +200,7 @@ public class SyncService {
     }
 
     /** Record fields as named params, plus :user and :rev. */
-    private static SqlParameterSource params(Object record, UUID userId, long rev) {
+    static SqlParameterSource params(Object record, UUID userId, long rev) {
         var extra = new MapSqlParameterSource().addValue("user", userId).addValue("rev", rev);
         var fields = new SimplePropertySqlParameterSource(record);
         return new SqlParameterSource() {
@@ -232,7 +232,7 @@ public class SyncService {
             """;
 
     // Merge rules (spec §7): status lattice, max progress, exact timestamps beat day_only/unknown, LWW tombstones.
-    private static final String UPSERT_EVENT = """
+    static final String UPSERT_EVENT = """
             INSERT INTO watch_events AS w (id, user_id, client_event_id, canonical_key, provider, provider_item_id, profile_hash, media_type,
                 title, series_title, season, episode, watched_at, timestamp_precision, progress_pct, status,
                 tmdb_id, imdb_id, tvdb_id, encrypted_payload, deleted, updated_at, sync_rev)
@@ -269,7 +269,7 @@ public class SyncService {
 
     // shortcut: rating/hidden/notes use row-level LWW on updated_at, so a client pushing a stale row can undo a newer
     // rating from another device. Clients pull before push; move to per-field timestamps if that proves insufficient.
-    private static final String UPSERT_STATE = """
+    static final String UPSERT_STATE = """
             INSERT INTO canonical_media_state AS c (user_id, canonical_key, media_type, tmdb_id, imdb_id, tvdb_id, season, episode,
                 status, play_count, max_progress_pct, first_watched_at, last_watched_at, user_rating, hidden_from_progress,
                 manual_override_at, encrypted_notes, encrypted_payload, deleted, updated_at, sync_rev)
