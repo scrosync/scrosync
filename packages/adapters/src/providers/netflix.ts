@@ -1,5 +1,6 @@
 import * as z from 'zod';
 import { shape } from '../drift';
+import { endpoint } from '../config';
 import { SchemaDriftError } from '../errors';
 import type { AdapterContext, HistoryPage, Tier1Adapter } from '../runner';
 import type { SvodItem } from '../types';
@@ -35,7 +36,7 @@ const models = (): Models | undefined => (globalThis as { netflix?: { reactConte
 function buildId(): string {
   const id = models()?.serverDefs?.data?.BUILD_IDENTIFIER;
   if (!id) throw new SchemaDriftError([{ path: 'netflix.reactContext.models.serverDefs.data.BUILD_IDENTIFIER', message: 'missing' }], shape(models() ?? null));
-  return encodeURIComponent(id);
+  return id;
 }
 
 /** "Season 2" -> 2. "Limited Series", "Part 1" and "Volume 3" are not season numbers. */
@@ -76,14 +77,14 @@ export const netflix: Tier1Adapter = {
     const build = buildId();
     const start = ctx.mode === 'backfill' ? Number(ctx.checkpoint.backfillCursor ?? 0) : 0;
     for (let pg = start; ; pg++) {
-      const r = await ctx.fetchJson(`/api/shakti/${build}/viewingactivity?pg=${pg}&pgSize=${PAGE_SIZE}`, ViewingActivity);
+      const r = await ctx.fetchJson(`${endpoint('netflix', 'viewingActivity', { build })}?pg=${pg}&pgSize=${PAGE_SIZE}`, ViewingActivity);
       const last = r.viewedItems.length < PAGE_SIZE;
       yield { items: r.viewedItems.map((v) => toItem(v, ctx.profileHash)), next: last ? null : String(pg + 1) };
       if (last) return;
     }
   },
   async watchlist(ctx) {
-    const r = await ctx.fetchJson(`/api/shakti/${buildId()}/mylist`, MyList);
+    const r = await ctx.fetchJson(endpoint('netflix', 'myList', { build: buildId() }), MyList);
     const at = ctx.now.toISOString();
     return r.items.map((i): SvodItem => ({
       provider: 'netflix',

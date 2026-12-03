@@ -1,0 +1,16 @@
+{
+  "$comment": "SYNTHETIC: hand-written Continue Watching response. Not captured from disneyplus.com.",
+  "provider": "disneyplus",
+  "capturedAt": "synthetic",
+  "body": {
+    "data": {
+      "continueWatching": {
+        "items": [
+          { "id": "DP-EP-1", "programType": "episode", "title": "Pilot", "seriesId": "DP-S-1", "seriesTitle": "Synthetic Disney Series", "seasonNumber": 1, "episodeNumber": 1, "progress": { "percentageWatched": 92 } },
+          { "id": "DP-MOV-1", "programType": "movie", "title": "Synthetic Disney Movie", "progress": { "percentageWatched": 30 } },
+          { "id": "DP-EXTRA-1", "programType": "extra", "title": "Behind the scenes", "progress": { "percentageWatched": 100 } }
+        ]
+      }
+    }
+  }
+}

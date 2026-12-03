@@ -17,8 +17,10 @@ describe('in-page IIFE bundle', () => {
     runInContext(code, ctx);
     const api = runInContext('StreamSyncAdapters', ctx);
     expect(Object.keys(api).sort()).toEqual(['providers', 'run']);
-    expect(api.providers()).toEqual(['netflix']);
-    await expect(api.run('primevideo', { mode: 'incremental', emit: () => {} })).rejects.toThrow(/no adapter/);
+    expect(api.providers()).toEqual(['netflix', 'primevideo', 'jiohotstar', 'disneyplus']);
+    await expect(api.run('nope', { mode: 'incremental', emit: () => {} })).rejects.toThrow(/no adapter/);
+    // Running an adapter on another provider's page is refused before any request.
+    await expect(api.run('primevideo', { mode: 'incremental', emit: () => {} })).rejects.toThrow(/primevideo adapter on www.netflix.com/);
     // Netflix page without a signed-in profile: NEEDS_REAUTH and not a single request.
     const signedOut = await api.run('netflix', { mode: 'incremental', emit: () => {} });
     expect(signedOut.release.status).toBe('NEEDS_REAUTH');

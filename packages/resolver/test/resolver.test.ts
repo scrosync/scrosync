@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { SvodItem } from '@stream-sync/adapters';
 import { Library, LocalStore, type Mapping } from '@stream-sync/core';
 import { nodeDriver } from '../../core/test/nodeDriver';
-import { AUTO_ACCEPT, REVIEW, Resolver, ingest, matchEpisode, normalize, score, type SearchHit, type TitleDetails, type TmdbSource } from '../src';
+import { AUTO_ACCEPT, REVIEW, Resolver, ingest, matchEpisode, resolveReview, normalize, score, type SearchHit, type TitleDetails, type TmdbSource } from '../src';
 
 // Synthetic TMDB catalogue (ids are real-looking but the data is hand-written).
 const CATALOG: Record<string, SearchHit[]> = {
@@ -177,10 +177,22 @@ describe('ingest', () => {
     const r = new Resolver({ l1: memoryL1().cache, l3: tmdb().source });
     const twins = item({ providerItemId: 't', title: 'Twins' });
     await ingest(library, store, await r.resolve([twins]), 'UTC');
-    await r.confirm(twins, 8002);
-    await ingest(library, store, await r.resolve([twins]), 'UTC');
+    expect(await store.getDoc('match_review', 'netflix|t')).toBeDefined();
+    await resolveReview(r, library, store, 'netflix|t', 8002, 'UTC');
+    expect(await store.getDoc('match_review', 'netflix|t')).toBeUndefined();
     const events = (await store.all('watch_events')).filter((e) => e.providerItemId === 't');
     expect(events).toHaveLength(1);
     expect(events[0]!.tmdbId).toBe(8002);
+    expect((await store.get('canonical_media_state', 'movie:tmdb:8002'))?.playCount).toBe(1);
+  });
+
+  it('keeping a title unmatched just clears it from the inbox', async () => {
+    const store = await new LocalStore(nodeDriver()).init();
+    const library = new Library(store);
+    const r = new Resolver({ l1: memoryL1().cache, l3: tmdb().source });
+    await ingest(library, store, await r.resolve([item({ providerItemId: 't', title: 'Twins' })]), 'UTC');
+    expect(await resolveReview(r, library, store, 'netflix|t', null, 'UTC')).toBeNull();
+    expect(await store.allDocs('match_review')).toEqual([]);
+    expect((await store.all('watch_events'))[0]!.tmdbId ?? null).toBeNull();
   });
 });

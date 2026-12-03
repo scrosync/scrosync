@@ -1,0 +1,39 @@
+{
+  "$comment": "SYNTHETIC: hand-written to the shape the adapter expects. Not captured from primevideo.com; replace with a sanitized one-shot capture to verify.",
+  "provider": "primevideo",
+  "capturedAt": "synthetic",
+  "entries": [
+    {
+      "method": "GET",
+      "url": "https://www.primevideo.com/region/eu/api/getWatchHistory",
+      "status": 200,
+      "body": {
+        "watchHistory": [
+          { "gti": "amzn1.dv.gti.EP-3", "watchedAt": 1764806400000, "progressPct": 100 },
+          { "gti": "amzn1.dv.gti.TRAILER-1", "watchedAt": 1764806400000, "progressPct": 100 },
+          { "gti": "amzn1.dv.gti.MOVIE-1", "watchedAt": 1764720000000, "progressPct": 41 },
+          { "gti": "amzn1.dv.gti.RENTAL-1", "watchedAt": 1764720000000, "progressPct": null }
+        ],
+        "titles": {
+          "amzn1.dv.gti.SERIES-1": { "title": "Synthetic Prime Series", "type": "series", "releaseYear": 2019 },
+          "amzn1.dv.gti.SEASON-2": { "title": "Season 2", "type": "season", "parentGti": "amzn1.dv.gti.SERIES-1", "number": 2 },
+          "amzn1.dv.gti.EP-3": { "title": "The Third Episode", "type": "episode", "parentGti": "amzn1.dv.gti.SEASON-2", "number": 3 },
+          "amzn1.dv.gti.TRAILER-1": { "title": "Synthetic Trailer", "type": "trailer" },
+          "amzn1.dv.gti.MOVIE-1": { "title": "Synthetic Prime Movie", "type": "movie", "releaseYear": 2024 },
+          "amzn1.dv.gti.RENTAL-1": { "title": "Synthetic Rental", "type": "movie", "isRental": true }
+        },
+        "nextToken": "tok-2"
+      }
+    },
+    {
+      "method": "GET",
+      "url": "https://www.primevideo.com/region/eu/api/getWatchHistory?nextToken=tok-2",
+      "status": 200,
+      "body": {
+        "watchHistory": [{ "gti": "amzn1.dv.gti.MOVIE-2", "watchedAt": 1764633600000 }],
+        "titles": { "amzn1.dv.gti.MOVIE-2": { "title": "Older Synthetic Movie", "type": "movie", "releaseYear": 2001 } },
+        "nextToken": null
+      }
+    }
+  ]
+}

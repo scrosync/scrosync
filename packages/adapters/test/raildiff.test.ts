@@ -35,6 +35,13 @@ describe('Tier 2 rail diff', () => {
     expect(diffRails(snap([ep('e3', 1, 3, 50)]), [ep('s3e1', 3, 1, 5)], opts(2)).items.map((i) => i.providerItemId)).toEqual(['s3e1']);
   });
 
+  it('a tile that stays at >= 85 % or then vanishes completes exactly once', () => {
+    const d1 = diffRails(null, [movie('m1', 95)], opts(1));
+    const d2 = diffRails(d1.snapshot, [movie('m1', 97)], opts(2));
+    const d3 = diffRails(d2.snapshot, [], opts(3));
+    expect([...d1.items, ...d2.items, ...d3.items].filter((i) => i.status === 'completed')).toHaveLength(1);
+  });
+
   it('rule 4: vanished below 20 % was dismissed; 20–70 % is unknowable; both emit nothing', () => {
     expect(diffRails(snap([movie('m1', 10), movie('m2', 50)]), [], opts(2)).items).toEqual([]);
   });
@@ -50,8 +57,8 @@ describe('Tier 2 rail diff', () => {
     const d2 = diffRails(d1.snapshot, [ep('e1', 1, 1, 88), movie('m1', 72)], opts(2));
     const d3 = diffRails(d2.snapshot, [ep('e2', 1, 2, 5)], opts(3));
     const done = [...d1.items, ...d2.items, ...d3.items].filter((i) => i.status === 'completed');
-    // e1 completes on day 2 (88 %, high) and again on day 3 via rule 3: same title, so the server dedupes by canonical key.
-    expect(done.map((i) => `${i.providerItemId}@${i.watchedAt.slice(0, 10)}:${i.confidence}`)).toEqual(['e1@2026-12-02:high', 'e1@2026-12-03:inferred', 'm1@2026-12-03:inferred']);
+    // e1 completes once on day 2 (88 %, high); moving on to e2 on day 3 must not complete it again (no phantom rewatch).
+    expect(done.map((i) => `${i.providerItemId}@${i.watchedAt.slice(0, 10)}:${i.confidence}`)).toEqual(['e1@2026-12-02:high', 'm1@2026-12-03:inferred']);
     const again = diffRails(d1.snapshot, [ep('e1', 1, 1, 88), movie('m1', 72)], { ...opts(2), now: new Date('2026-12-02T23:00:00Z') });
     expect(railEventId(again.items[0]!, 'UTC')).toBe(railEventId(d2.items[0]!, 'UTC'));
   });

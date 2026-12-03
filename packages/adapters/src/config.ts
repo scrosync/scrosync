@@ -18,9 +18,28 @@ export const ProviderConfigSchema = z.object({
   hosts: z.array(z.string()).min(1),
   allow: z.array(RuleSchema),
   excludeKinds: z.array(z.enum(['live', 'sport', 'clip'])).optional(),
+  /** Mutable request paths with {placeholders}; see endpoint(). */
+  endpoints: z.record(z.string(), z.string().startsWith('{').or(z.string().startsWith('/'))).optional(),
+  /** Dotted path of the active profile id in the page's globals (Tier 2 and generic adapters). */
+  profile: z.string().optional(),
   startUrl: z.url({ protocol: /^https$/ }),
   loginUrl: z.url({ protocol: /^https$/ }),
 });
 export type ProviderConfig = z.infer<typeof ProviderConfigSchema>;
 
 export const PROVIDERS: Record<string, ProviderConfig> = z.record(z.string(), ProviderConfigSchema).parse(raw.providers);
+
+/** A provider's configured path with {placeholders} filled in (values URL-encoded). */
+export function endpoint(provider: string, name: string, vars: Record<string, string> = {}): string {
+  const path = PROVIDERS[provider]?.endpoints?.[name];
+  if (!path) throw new Error(`${provider} has no "${name}" endpoint configured`);
+  return path.replace(/\{(\w+)\}/g, (_, k: string) => (k === 'prefix' ? (vars[k] ?? '') : encodeURIComponent(vars[k] ?? '')));
+}
+
+/** Reads a dotted path (e.g. "a.b.c") from the page's globals; null if any step is missing or not a string/number. */
+export function pageValue(path: string | undefined): string | null {
+  if (!path) return null;
+  let v: unknown = globalThis;
+  for (const k of path.split('.')) v = v != null && typeof v === 'object' ? (v as Record<string, unknown>)[k] : undefined;
+  return typeof v === 'string' || typeof v === 'number' ? String(v) : null;
+}

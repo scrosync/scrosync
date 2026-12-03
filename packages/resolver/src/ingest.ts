@@ -1,6 +1,6 @@
 import type { SvodItem } from '@stream-sync/adapters';
 import { svodEventId, type Library, type LocalStore, type MediaState, type WatchEvent } from '@stream-sync/core';
-import { titleKey, type Candidate, type Resolution } from './resolver';
+import { titleKey, type Candidate, type Resolution, type Resolver } from './resolver';
 
 /** One Match Review inbox entry per provider title, holding every unresolved play of it. */
 export interface ReviewEntry {
@@ -66,4 +66,20 @@ export async function ingest(library: Library, store: LocalStore, results: Resol
     review++;
   }
   return { recorded, watchlisted, review, unmatched: results.filter((r) => r.decision === 'unmatched').length };
+}
+
+/**
+ * Match Review decision. With a TMDB id: the mapping is saved (and shared in Hybrid), every pending play of the title is
+ * re-keyed in place (same deterministic ids, so no duplicates). Without one: the plays keep their raw title.
+ */
+export async function resolveReview(resolver: Resolver, library: Library, store: LocalStore, key: string, tmdbId: number | null, timeZone: string) {
+  const entry = await store.getDoc<ReviewEntry>('match_review', key);
+  if (!entry) return null;
+  let report = null;
+  if (tmdbId != null) {
+    await resolver.confirm(entry.items[0]!, tmdbId);
+    report = await ingest(library, store, await resolver.resolve(entry.items), timeZone);
+  }
+  await store.deleteDoc('match_review', key);
+  return report;
 }

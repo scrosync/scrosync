@@ -11,7 +11,8 @@ export default function More() {
       <Card>
         <Button kind="plain" label="Search titles" onPress={() => router.push('/search')} />
         <Button kind="plain" label="Settings and privacy" onPress={() => router.push('/settings')} />
-        <Button kind="plain" label="Streaming services (Netflix, …)" onPress={() => router.push('/providers')} />
+        <Button kind="plain" label="Streaming services (Netflix, Prime Video, JioHotstar, Disney+)" onPress={() => router.push('/providers')} />
+        <Button kind="plain" label="Match review" onPress={() => router.push('/review')} />
         <Button kind="plain" label="Integrations (Stremio, Jellyfin, Plex, Emby, Kodi)" onPress={() => router.push('/integrations')} />
         <Button kind="plain" label="Diagnostics" onPress={() => router.push('/diagnostics')} />
       </Card>

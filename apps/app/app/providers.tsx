@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Platform } from 'react-native';
+import { router } from 'expo-router';
 import * as z from 'zod';
 import { PROVIDERS, registry } from '@stream-sync/adapters';
 import { transport } from '@/bridge/transport';
@@ -60,7 +61,7 @@ export default function Providers() {
           <T muted>Load apps/extension/dist as an unpacked extension in Chrome, then reload this page. ({bridge.detail})</T>
         </Card>
       ) : null}
-      {review ? <T>{review} title(s) need a match review.</T> : null}
+      {review ? <Button kind="plain" label={`${review} title(s) need a match review`} onPress={() => router.push('/review')} /> : null}
       {error ? <T muted>{error}</T> : null}
       {report ? (
         <Card>

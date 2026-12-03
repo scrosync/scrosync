@@ -18,6 +18,7 @@ export default function RootLayout() {
           <Stack.Screen name="diagnostics" options={{ title: 'Diagnostics' }} />
           <Stack.Screen name="integrations" options={{ title: 'Integrations' }} />
           <Stack.Screen name="providers" options={{ title: 'Streaming services' }} />
+          <Stack.Screen name="review" options={{ title: 'Match review' }} />
         </Stack>
         <SvodHost />
       </ServicesProvider>

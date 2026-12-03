@@ -58,13 +58,16 @@ export function diffRails(prev: RailSnapshot | null, railNow: RailItem[], opts: 
     const id = identity(cur);
     seen.add(id);
     const old = before.get(id);
-    if (old && old.id !== cur.id && advancedByOne(old, cur)) emit(old, 'completed', 'inferred', 100); // rule 3
-    if (cur.progressPct >= PRESENT_COMPLETE_PCT) emit(cur, 'completed', 'high', 100); // rule 1
-    else if (cur.progressPct > 0) emit(cur, 'in_progress', null, cur.progressPct);
+    // An item already seen at >= 85 % was completed then (rule 1); inferring it again would invent a rewatch.
+    const oldDone = old != null && old.progressPct >= PRESENT_COMPLETE_PCT;
+    if (old && old.id !== cur.id && !oldDone && advancedByOne(old, cur)) emit(old, 'completed', 'inferred', 100); // rule 3
+    if (cur.progressPct >= PRESENT_COMPLETE_PCT) {
+      if (!(oldDone && old!.id === cur.id)) emit(cur, 'completed', 'high', 100); // rule 1, once per tile
+    } else if (cur.progressPct > 0) emit(cur, 'in_progress', null, cur.progressPct);
   }
   for (const [id, old] of before) {
     if (seen.has(id)) continue;
-    if (old.progressPct >= VANISHED_COMPLETE_PCT) emit(old, 'completed', 'inferred', 100); // rule 2
+    if (old.progressPct >= VANISHED_COMPLETE_PCT && old.progressPct < PRESENT_COMPLETE_PCT) emit(old, 'completed', 'inferred', 100); // rule 2
     // rule 4 (< 20 %) and the 20–70 % middle: dismissed or unknowable; emit nothing.
   }
   return { items, snapshot: { takenAt: watchedAt, items: current } };

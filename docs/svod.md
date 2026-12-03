@@ -17,7 +17,17 @@ zero-retry circuit breaker. Results are matched to TMDB/IMDb by `packages/resolv
 
 | Provider | Adapter | Verified |
 | --- | --- | --- |
-| Netflix | Viewing activity (day precision) + My List | **No** — built against `packages/adapters/__fixtures__/netflix.synthetic.json`, a hand-written fixture. The My List endpoint is a placeholder until a capture shows the real one. |
+| Netflix | Tier 1: viewing activity (day precision) + My List | **No** — `netflix.synthetic.json` (hand-written). My List endpoint is a placeholder. |
+| Prime Video | Tier 1: watch history; regional `/region/xx` and Amazon `/gp/video` routing, episode → season → series GTI walk, trailers and unplayed rentals dropped | **No** — `primevideo.synthetic.json`; endpoint and profile global are placeholders. |
+| JioHotstar | Tier 2: Continue Watching rail diff; live, sport and clips ignored | **No** — `jiohotstar.synthetic.json` (three hand-written days); endpoint is a placeholder. |
+| Disney+ | Tier 2: Continue Watching rail diff; live, sport and extras ignored | **No** — `disneyplus.synthetic.json`; endpoint is a placeholder. |
+
+Request paths and profile globals live in `packages/adapters/src/provider-config.json` (`endpoints`, `profile`), so a
+capture usually means a config change, not code.
+
+Tier 2 rules (rails carry no timestamps, so plays are dated the day of the sync): present at ≥ 85 % → completed (once);
+vanished after 70–84 % → completed (inferred); series moved to the next episode → the previous one completed
+(inferred) unless it was already completed; vanished below 20 % → dismissed.
 
 An unverified adapter shows an “Unverified” chip in the app. If the real response differs, the run stops with
 `SCHEMA_DRIFT_PAUSED` instead of guessing.
@@ -42,7 +52,8 @@ tab and closes it when the run ends.
 
 `packages/resolver`: local mappings → the server's shared catalog → TMDB search (en-US, then en-IN, hi-IN, kn-IN,
 ta-IN). Score = title 0.5 + year ±1 0.3 + type 0.2 (renormalised when the provider gives no year).
-≥ 0.85 is accepted; 0.60–0.84 goes to the Match Review inbox; below that the play is kept with its raw title.
+≥ 0.85 is accepted; 0.60–0.84 goes to the Match Review inbox (More → Match review: pick one of the top 3, or keep the
+raw title); below that the play is kept with its raw title.
 
 In Strict E2EE the server is never asked: add your own TMDB read access token under Settings → Title matching, or
 plays stay unmatched.
