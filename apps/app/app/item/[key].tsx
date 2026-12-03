@@ -123,7 +123,13 @@ export default function Item() {
         return (
           <Card key={season}>
             <Row style={{ justifyContent: 'space-between' }}>
-              <H2>{season === 0 ? 'Specials' : `Season ${season}`}</H2>
+              <H2>
+                {season === 0 ? 'Specials' : `Season ${season}`}
+                {(() => {
+                  const sp = progress?.seasons.find((x) => x.season === season);
+                  return sp ? ` · ${sp.watched}/${sp.aired} (${sp.pct}%)` : '';
+                })()}
+              </H2>
               <Button small kind="plain" label="Mark season watched" onPress={() => void markSeason(season)} />
             </Row>
             {eps.map((e) => {
