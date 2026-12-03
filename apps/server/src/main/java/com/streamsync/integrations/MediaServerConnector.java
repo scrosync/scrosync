@@ -23,7 +23,7 @@ import tools.jackson.databind.JsonNode;
 /**
  * Jellyfin and Emby REST (both official, self-hosted APIs). Pull: played movies and episodes become plays at
  * LastPlayedDate. Push: titles completed in StreamSync but unplayed on the server get marked played and their resume
- * point cleared; an echo suppression stops the server's own webhook from bouncing that back as a new play.
+ * point cleared, and titles explicitly unwatched in StreamSync since the server's last play get unmarked; an echo suppression stops the server's own webhook from bouncing that back as a new play.
  */
 @Component
 class MediaServerConnector {
@@ -74,6 +74,9 @@ class MediaServerConnector {
 
         List<Scrobble> plays = new ArrayList<>();
         Map<String, String> unplayed = new HashMap<>();
+        // Unwatched in StreamSync after the server's last play: push "unplayed" instead of importing the old play.
+        Map<String, OffsetDateTime> unwatchedHere = c.exports() ? scrobbles.manuallyUnwatched(user) : Map.of();
+        Map<String, String> toUnplay = new HashMap<>();
         int skipped = 0;
         for (var item : items) {
             boolean episode = "Episode".equals(item.path("Type").asString());
@@ -88,6 +91,11 @@ class MediaServerConnector {
             var userData = item.path("UserData");
             if (userData.path("Played").asBoolean(false)) {
                 String last = Webhooks.str(userData.path("LastPlayedDate"));
+                var override = unwatchedHere.get(key.get());
+                if (override != null && (last == null || override.isAfter(OffsetDateTime.parse(last)))) {
+                    toUnplay.put(key.get(), item.path("Id").asString());
+                    continue;
+                }
                 plays.add(new Scrobble(source, key.get(), Action.WATCHED, 100.0, last == null ? null : OffsetDateTime.parse(last),
                         Webhooks.str(item.path("Name")), last == null ? "unknown" : "exact"));
             } else {
@@ -108,6 +116,12 @@ class MediaServerConnector {
                 http.post().uri(b -> b.path(played).queryParam("userId", uid).build()).retrieve().toBodilessEntity();
                 http.post().uri(b -> b.path(userDataPath).queryParam("userId", uid).build())
                         .body(Map.of("PlaybackPositionTicks", 0)).retrieve().toBodilessEntity();
+                exported++;
+            }
+            for (var e : toUnplay.entrySet()) {
+                scrobbles.suppressEcho(user, source, e.getKey());
+                String played = jellyfin ? "/UserPlayedItems/" + e.getValue() : "/Users/" + uid + "/PlayedItems/" + e.getValue();
+                http.delete().uri(b -> b.path(played).queryParam("userId", uid).build()).retrieve().toBodilessEntity();
                 exported++;
             }
         }

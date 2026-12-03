@@ -31,27 +31,56 @@ class StremioAddonTest extends ApiTest {
         var manifest = call("GET", base + "/manifest.json", null, null, "Origin", "https://web.stremio.com");
         assertThat(manifest.status()).isEqualTo(200);
         assertThat(manifest.headers().firstValue("Access-Control-Allow-Origin")).contains("*");
+        assertThat(manifest.headers().firstValue("Access-Control-Allow-Headers")).contains("*");
         assertThat(manifest.headers().firstValue("Cache-Control").orElse("")).contains("max-age=60").contains("stale-while-revalidate=300");
+        assertThat(manifest.body().get("idPrefixes").toString()).contains("tt").contains("streamsync:");
+        assertThat(manifest.body().get("resources").toString()).contains("player").contains("library");
         List<String> ids = new ArrayList<>();
         manifest.body().get("catalogs").forEach(c -> ids.add(c.get("type").asString() + "/" + c.get("id").asString()));
-        assertThat(ids).contains("series/ss-upnext", "series/ss-calendar", "movie/ss-watchlist", "movie/ss-list-" + list);
+        assertThat(ids).contains("movie/streamsync-continue", "series/streamsync-continue", "series/streamsync-upnext",
+                "movie/streamsync-watchlist-movies", "series/streamsync-watchlist-series", "movie/streamsync-list-" + list);
+        var preflight = call("OPTIONS", base + "/catalog/movie/streamsync-continue.json", null, null, "Origin", "https://web.stremio.com");
+        assertThat(preflight.status()).isEqualTo(204);
+        assertThat(preflight.headers().firstValue("Access-Control-Allow-Headers")).contains("*");
 
-        var upNext = metas(base + "/catalog/series/ss-upnext.json");
+        var upNext = metas(base + "/catalog/series/streamsync-upnext.json");
         assertThat(upNext.get(0).get("id").asString()).isEqualTo("tt0944947");
         assertThat(upNext.get(0).get("description").asString()).isEqualTo("Next: S1E2 · The Kingsroad");
-        assertThat(metas(base + "/catalog/series/ss-calendar.json").get(0).get("id").asString()).isEqualTo("tt1400000");
-        assertThat(metas(base + "/catalog/movie/ss-watchlist.json").get(0).get("name").asString()).isEqualTo("The Matrix");
-        assertThat(metas(base + "/catalog/movie/ss-list-" + list + "/skip=0.json").get(0).get("id").asString()).isEqualTo("tt0133093");
-        assertThat(metas(base + "/catalog/movie/ss-list-" + list + "/skip=100.json").size()).isZero();
-        assertThat(metas(base + "/catalog/series/ss-history.json").size()).isEqualTo(2);
+        assertThat(metas(base + "/catalog/movie/streamsync-watchlist-movies.json").get(0).get("name").asString()).isEqualTo("The Matrix");
+        assertThat(metas(base + "/catalog/movie/streamsync-list-" + list + "/skip=0.json").get(0).get("id").asString()).isEqualTo("tt0133093");
+        assertThat(metas(base + "/catalog/movie/streamsync-list-" + list + "/skip=100.json").size()).isZero();
 
-        var meta = call("GET", base + "/meta/series/streamsync:tv:1399.json", null, null).body().get("meta");
+        var meta = call("GET", base + "/meta/series/streamsync:tmdb:1399.json", null, null).body().get("meta");
         assertThat(meta.get("videos").size()).isEqualTo(7);
-        assertThat(meta.get("videos").get(1).get("id").asString()).isEqualTo("streamsync:tv:1399:1:1");
+        assertThat(meta.get("videos").get(1).get("id").asString()).isEqualTo("streamsync:tmdb:1399:1:1");
 
         assertThat(call("GET", "/stremio/wrong/manifest.json", null, null).status()).isEqualTo(404);
         String jellyfinToken = integrationToken(access, "WEBHOOK_JELLYFIN");
         assertThat(call("GET", "/stremio/" + jellyfinToken + "/manifest.json", null, null).status()).isEqualTo(404);
+    }
+
+    @Test
+    void playerHookScrobblesAndLibraryHookMirrorsTheWatchlist() throws Exception {
+        String access = accessToken();
+        String base = "/stremio/" + integrationToken(access, "STREMIO_ADDON");
+
+        var start = call("GET", base + "/player/movie/tt0133093/action=start&currentTime=600000&duration=8160000.json", null, null).body();
+        assertThat(start.get("canonicalKey").asString()).isEqualTo("movie:tmdb:603");
+        assertThat(metas(base + "/catalog/movie/streamsync-continue.json").get(0).get("id").asString()).isEqualTo("tt0133093");
+        var stop = call("GET", base + "/player/movie/tt0133093/action=stop&currentTime=7000000&duration=8160000.json", null, null).body();
+        assertThat(stop.get("status").asString()).isEqualTo("RECORDED");
+        assertThat(state(access, "movie:tmdb:603").get("status").asString()).isEqualTo("completed");
+        assertThat(metas(base + "/catalog/movie/streamsync-continue.json").size()).isZero();
+
+        var episode = call("GET", base + "/player/series/tt0944947:1:2/action=stop&currentTime=3000000&duration=3240000.json", null, null).body();
+        assertThat(episode.get("canonicalKey").asString()).isEqualTo("show:tmdb:1399:s1:e2");
+
+        assertThat(call("GET", base + "/library/series/tt0944947/action=libraryAdd.json", null, null).body().get("canonicalKey").asString())
+                .isEqualTo("show:tmdb:1399");
+        assertThat(metas(base + "/catalog/series/streamsync-watchlist-series.json").get(0).get("id").asString()).isEqualTo("tt0944947");
+        call("GET", base + "/library/series/tt0944947/action=libraryRemove.json", null, null);
+        assertThat(metas(base + "/catalog/series/streamsync-watchlist-series.json").size()).isZero();
+        assertThat(call("GET", base + "/player/movie/tt0133093/action=rewind.json", null, null).status()).isEqualTo(400);
     }
 
     @Test
@@ -80,7 +109,9 @@ class StremioAddonTest extends ApiTest {
         String token = integrationToken(access, "STREMIO_ADDON");
         call("PUT", "/api/v1/account/privacy", access, Map.of("privacyMode", "E2EE", "e2eeSalt", Base64.getEncoder().encodeToString(new byte[16])));
         assertThat(call("GET", "/stremio/" + token + "/manifest.json", null, null).body().get("catalogs").size()).isZero();
-        assertThat(metas("/stremio/" + token + "/catalog/series/ss-upnext.json").size()).isZero();
+        assertThat(metas("/stremio/" + token + "/catalog/series/streamsync-upnext.json").size()).isZero();
+        var hook = call("GET", "/stremio/" + token + "/player/movie/tt0133093/action=stop&currentTime=1&duration=1.json", null, null).body();
+        assertThat(hook.get("status").asString()).isEqualTo("IGNORED_E2EE");
         assertThat(call("GET", "/api/v1/library/up-next", access, null).status()).isEqualTo(409);
     }
 

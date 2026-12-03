@@ -62,12 +62,6 @@ class SecurityConfig {
             config.setAllowCredentials(true);
             source.registerCorsConfiguration("/api/**", config);
         }
-        // Stremio clients (web.stremio.com, desktop shells) fetch addon resources cross-origin without credentials.
-        var stremio = new CorsConfiguration();
-        stremio.addAllowedOrigin("*");
-        stremio.setAllowedMethods(List.of("GET", "OPTIONS"));
-        stremio.addAllowedHeader("*");
-        source.registerCorsConfiguration("/stremio/**", stremio);
         return source;
     }
 

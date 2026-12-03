@@ -53,6 +53,15 @@ class ConnectorsTest extends ApiTest {
 
         // A second sync is idempotent.
         assertThat(call("POST", "/api/v1/integrations/servers/" + id + "/sync", access, null).body().get("imported").asInt()).isZero();
+
+        // Unwatched in StreamSync after Jellyfin's last play: Jellyfin gets unmarked and the old play is not re-imported.
+        String later = Instant.now().plusSeconds(1).toString();
+        push(access, Map.of("deviceId", "d", "mediaStates", List.of(Map.of("canonicalKey", "movie:tmdb:603", "playCount", 0,
+                "manualOverrideAt", later, "updatedAt", later))));
+        UpstreamStub.route("DELETE /jf/UserPlayedItems/m1", "{}");
+        call("POST", "/api/v1/integrations/servers/" + id + "/sync", access, null);
+        assertThat(UpstreamStub.sent("DELETE", "/jf/UserPlayedItems/m1")).hasSize(1);
+        assertThat(state(access, "movie:tmdb:603").get("status").isNull()).isTrue();
     }
 
     @Test
@@ -102,7 +111,8 @@ class ConnectorsTest extends ApiTest {
         UpstreamStub.route("POST /stremio-api/api/datastoreGet", """
                 {"result":[
                   {"_id":"tt0133093","type":"movie","name":"The Matrix","state":{"timesWatched":1,"lastWatched":"2026-11-05T10:00:00.000Z"}},
-                  {"_id":"%s","type":"series","name":"Game of Thrones","state":{"watched":"%s","lastWatched":"2026-11-06T10:00:00.000Z"}}
+                  {"_id":"%s","type":"series","name":"Game of Thrones","state":{"watched":"%s","lastWatched":"2026-11-06T10:00:00.000Z",
+                   "video_id":"tt0944947:1:2","timeOffset":600000,"duration":3600000}}
                 ]}""".formatted(ttg, watched));
         UpstreamStub.route("GET /cinemeta/meta/series/" + ttg + ".json", """
                 {"meta":{"videos":[{"id":"%1$s:1:1","season":1,"episode":1},{"id":"%1$s:1:2","season":1,"episode":2},{"id":"%1$s:1:3","season":1,"episode":3}]}}"""
@@ -114,7 +124,10 @@ class ConnectorsTest extends ApiTest {
         assertThat(conn.status()).isEqualTo(201);
 
         var report = call("POST", "/api/v1/integrations/servers/" + conn.body().get("id").asString() + "/sync", access, null).body();
-        assertThat(report.get("imported").asInt()).isEqualTo(1);
+        assertThat(report.get("imported").asInt()).isEqualTo(2);
+        var resume = state(access, "show:tmdb:1399:s1:e2");
+        assertThat(resume.get("status").asString()).isEqualTo("in_progress");
+        assertThat(resume.get("maxProgressPct").asDouble()).isBetween(16.0, 17.0);
         var movie = state(access, "movie:tmdb:603");
         assertThat(movie.get("playCount").asInt()).isEqualTo(1);
         assertThat(movie.get("lastWatchedAt").asString()).startsWith("2026-10-01T20:00");

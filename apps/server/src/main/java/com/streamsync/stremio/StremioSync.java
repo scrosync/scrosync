@@ -89,7 +89,8 @@ public class StremioSync {
                 if (key.isEmpty()) { skipped++; continue; }
                 boolean watched = state.path("timesWatched").asInt(0) > 0 || state.path("flaggedWatched").asInt(0) > 0;
                 if (watched) imports.add(new Scrobble("stremio", key.get(), Action.WATCHED, 100.0, last, item.path("name").asString(), "unknown"));
-                else if (completed.containsKey(key.get())) {
+                else if (progress(state) != null) imports.add(new Scrobble("stremio", key.get(), Action.PAUSE, progress(state), last, item.path("name").asString(), "unknown"));
+                if (!watched && completed.containsKey(key.get())) {
                     var copy = (ObjectNode) item.deepCopy();
                     var s = (ObjectNode) copy.path("state");
                     s.put("timesWatched", Math.max(1, s.path("timesWatched").asInt(0)));
@@ -122,6 +123,9 @@ public class StremioSync {
                     String key = show.get() + ":s" + se[0] + ":e" + se[1];
                     if (bits.watched(videoId)) imports.add(new Scrobble("stremio", key, Action.WATCHED, 100.0, last, item.path("name").asString(), "unknown"));
                     else if (completed.containsKey(key)) updated = updated.with(videoId);
+                    else if (videoId.equals(state.path("video_id").asString(null)) && progress(state) != null) {
+                        imports.add(new Scrobble("stremio", key, Action.PAUSE, progress(state), last, item.path("name").asString(), "unknown"));
+                    }
                 }
                 if (updated != bits) {
                     var copy = (ObjectNode) item.deepCopy();
@@ -138,6 +142,12 @@ public class StremioSync {
                     .retrieve().toBodilessEntity();
         }
         return new SyncReport(imported, changes.size(), skipped, "OK");
+    }
+
+    /** Resume point of the item's current video (timeOffset / duration, both ms); null when not started. */
+    private static Double progress(JsonNode state) {
+        double offset = state.path("timeOffset").asDouble(0), duration = state.path("duration").asDouble(0);
+        return offset > 0 && duration > 0 ? Math.min(100, offset / duration * 100) : null;
     }
 
     private static OffsetDateTime time(JsonNode n) {

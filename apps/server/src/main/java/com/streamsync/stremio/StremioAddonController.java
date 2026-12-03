@@ -6,11 +6,16 @@ import com.streamsync.auth.IntegrationTokenService.Scope;
 import com.streamsync.catalog.MetadataService;
 import com.streamsync.library.LibraryService;
 import com.streamsync.library.LibraryService.Item;
+import com.streamsync.integrations.KeyResolver;
+import com.streamsync.integrations.KeyResolver.Ids;
+import com.streamsync.sync.CanonicalKeys;
 import com.streamsync.sync.Revisions;
+import com.streamsync.sync.ScrobbleService;
+import com.streamsync.sync.ScrobbleService.Action;
+import com.streamsync.sync.ScrobbleService.Scrobble;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -25,10 +30,10 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
- * Stremio addon at /stremio/{token}/manifest.json (token scope STREMIO_ADDON). Catalogs: Up Next, upcoming
- * episodes, watchlists, recently watched, and every list marked "expose in Stremio". Items use IMDb ids when known
- * so Cinemeta and stream addons work; otherwise streamsync:{movie|tv}:{tmdbId}, served by this addon's meta resource.
- * Disabled (no catalogs) in Strict E2EE.
+ * Stremio addon at /stremio/{token}/manifest.json (token scope STREMIO_ADDON). Catalogs: Continue Watching, Up Next,
+ * watchlists, and every list marked "expose in Stremio"; player (scrobble) and library (watchlist) hooks. Items use
+ * IMDb ids when known so Cinemeta and stream addons work; otherwise streamsync:tmdb:{id}, served by the meta resource.
+ * Disabled (no catalogs, hooks ignored) in Strict E2EE.
  */
 @RestController
 @RequestMapping("/stremio/{token}")
@@ -45,8 +50,13 @@ class StremioAddonController {
     private final MetadataService metadata;
     private final Revisions revisions;
     private final JdbcClient db;
+    private final ScrobbleService scrobbles;
+    private final KeyResolver resolver;
 
-    StremioAddonController(IntegrationTokenService tokens, LibraryService library, MetadataService metadata, Revisions revisions, JdbcClient db) {
+    StremioAddonController(IntegrationTokenService tokens, LibraryService library, MetadataService metadata, Revisions revisions, JdbcClient db,
+                           ScrobbleService scrobbles, KeyResolver resolver) {
+        this.scrobbles = scrobbles;
+        this.resolver = resolver;
         this.tokens = tokens;
         this.library = library;
         this.metadata = metadata;
@@ -59,15 +69,14 @@ class StremioAddonController {
         UUID user = user(token);
         List<Map<String, Object>> catalogs = new ArrayList<>();
         if (!e2ee(user)) {
-            catalogs.add(entry("series", "ss-upnext", "StreamSync: Up Next"));
-            catalogs.add(entry("series", "ss-calendar", "StreamSync: Airing soon"));
-            catalogs.add(entry("movie", "ss-watchlist", "StreamSync: Watchlist"));
-            catalogs.add(entry("series", "ss-watchlist", "StreamSync: Watchlist"));
-            catalogs.add(entry("movie", "ss-history", "StreamSync: Recently watched"));
-            catalogs.add(entry("series", "ss-history", "StreamSync: Recently watched"));
+            catalogs.add(entry("movie", "streamsync-continue", "StreamSync: Continue Watching"));
+            catalogs.add(entry("series", "streamsync-continue", "StreamSync: Continue Watching"));
+            catalogs.add(entry("series", "streamsync-upnext", "StreamSync: Up Next"));
+            catalogs.add(entry("movie", "streamsync-watchlist-movies", "StreamSync: Watchlist"));
+            catalogs.add(entry("series", "streamsync-watchlist-series", "StreamSync: Watchlist"));
             for (var l : exposedLists(user)) {
-                catalogs.add(entry("movie", "ss-list-" + l.id(), "StreamSync: " + l.name()));
-                catalogs.add(entry("series", "ss-list-" + l.id(), "StreamSync: " + l.name()));
+                catalogs.add(entry("movie", "streamsync-list-" + l.id(), "StreamSync: " + l.name()));
+                catalogs.add(entry("series", "streamsync-list-" + l.id(), "StreamSync: " + l.name()));
             }
         }
         var manifest = new LinkedHashMap<String, Object>();
@@ -75,9 +84,10 @@ class StremioAddonController {
         manifest.put("version", "1.0.0");
         manifest.put("name", "StreamSync");
         manifest.put("description", "Up Next, watchlists and lists from your StreamSync server.");
-        manifest.put("resources", List.of("catalog", Map.of("name", "meta", "types", List.of("movie", "series"), "idPrefixes", List.of("streamsync:"))));
+        manifest.put("resources", List.of("catalog", "player", "library",
+                Map.of("name", "meta", "types", List.of("movie", "series"), "idPrefixes", List.of("streamsync:"))));
         manifest.put("types", List.of("movie", "series"));
-        manifest.put("idPrefixes", List.of("streamsync:"));
+        manifest.put("idPrefixes", List.of("tt", "streamsync:"));
         manifest.put("catalogs", catalogs);
         manifest.put("behaviorHints", Map.of("configurable", false));
         return ok(manifest);
@@ -98,24 +108,20 @@ class StremioAddonController {
         String kind = type.equals("movie") ? "movie" : "show";
         LocalDate today = LocalDate.now();
         List<Map<String, Object>> metas;
-        if (id.equals("ss-upnext") && type.equals("series")) {
+        if (id.equals("streamsync-continue")) {
+            metas = library.continueWatching(user, kind).stream().skip(skip).limit(PAGE).map(i -> preview(i, type)).toList();
+        } else if (id.equals("streamsync-upnext") && type.equals("series")) {
             metas = library.upNext(user, today).stream().skip(skip).limit(PAGE).map(u -> {
                 var m = preview(library.item(u.showKey()), "series");
                 m.put("description", "Next: S" + u.season() + "E" + u.episode() + (u.episodeName() == null ? "" : " · " + u.episodeName()));
                 return m;
             }).toList();
-        } else if (id.equals("ss-calendar") && type.equals("series")) {
-            var shows = new LinkedHashSet<String>();
-            library.calendar(user, today, 30).stream().filter(c -> c.kind().equals("episode")).forEach(c -> shows.add(c.key().replaceAll(":s\\d+:e\\d+$", "")));
-            metas = shows.stream().skip(skip).limit(PAGE).map(k -> preview(library.item(k), "series")).toList();
-        } else if (id.equals("ss-watchlist")) {
+        } else if (id.equals("streamsync-watchlist-" + (type.equals("movie") ? "movies" : "series"))) {
             metas = library.watchlist(user, kind).stream().skip(skip).limit(PAGE).map(i -> preview(i, type)).toList();
-        } else if (id.equals("ss-history")) {
-            metas = library.history(user, kind, skip + PAGE).stream().skip(skip).map(i -> preview(i, type)).toList();
-        } else if (id.startsWith("ss-list-")) {
+        } else if (id.startsWith("streamsync-list-")) {
             UUID listId;
             try {
-                listId = UUID.fromString(id.substring("ss-list-".length()));
+                listId = UUID.fromString(id.substring("streamsync-list-".length()));
             } catch (IllegalArgumentException e) {
                 throw new ApiException(HttpStatus.NOT_FOUND, "NOT_FOUND");
             }
@@ -127,30 +133,23 @@ class StremioAddonController {
         return ok(Map.of("metas", metas));
     }
 
-    /** Only for streamsync: ids (titles without an IMDb id); tt ids are left to Cinemeta. */
+    /** Only for streamsync:tmdb:{id} ids (titles without an IMDb id); tt ids are left to Cinemeta. */
     @GetMapping("/meta/{type}/{id}.json")
     ResponseEntity<Map<String, Object>> meta(@PathVariable String token, @PathVariable String type, @PathVariable String id) {
         user(token);
-        var parts = id.split(":");
-        if (parts.length != 3 || !parts[0].equals("streamsync") || !(parts[1].equals("movie") || parts[1].equals("tv"))) {
-            throw new ApiException(HttpStatus.NOT_FOUND, "NOT_FOUND");
-        }
-        int tmdbId;
-        try {
-            tmdbId = Integer.parseInt(parts[2]);
-        } catch (NumberFormatException e) {
-            throw new ApiException(HttpStatus.NOT_FOUND, "NOT_FOUND");
-        }
-        var m = metadata.get(tmdbId, parts[1]).orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "NOT_FOUND"));
+        Integer tmdbId = fallbackId(id);
+        if (tmdbId == null || !(type.equals("movie") || type.equals("series"))) throw new ApiException(HttpStatus.NOT_FOUND, "NOT_FOUND");
+        String tmdbType = type.equals("movie") ? "movie" : "tv";
+        var m = metadata.get(tmdbId, tmdbType).orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "NOT_FOUND"));
         var meta = new LinkedHashMap<String, Object>();
         meta.put("id", id);
-        meta.put("type", parts[1].equals("movie") ? "movie" : "series");
+        meta.put("type", type);
         meta.put("name", m.title());
         if (m.posterPath() != null) meta.put("poster", POSTER + m.posterPath());
         if (m.releaseDate() != null && m.releaseDate().length() >= 4) meta.put("releaseInfo", m.releaseDate().substring(0, 4));
         meta.put("genres", m.genres());
         if (m.runtimeMins() != null) meta.put("runtime", m.runtimeMins() + " min");
-        if (parts[1].equals("tv")) {
+        if (tmdbType.equals("tv")) {
             meta.put("videos", m.episodes().stream().map(e -> {
                 var v = new LinkedHashMap<String, Object>();
                 v.put("id", id + ":" + e.season() + ":" + e.episode());
@@ -164,9 +163,83 @@ class StremioAddonController {
         return ok(Map.of("meta", meta));
     }
 
+    /** Stremio's player hook: action=start|pause|stop&currentTime={ms}&duration={ms}. Same engine as every other scrobbler. */
+    @GetMapping("/player/{type}/{id}/{extra}.json")
+    ResponseEntity<Map<String, Object>> player(@PathVariable String token, @PathVariable String type, @PathVariable String id, @PathVariable String extra) {
+        UUID user = user(token);
+        var args = args(extra);
+        Action action = switch (args.getOrDefault("action", "")) {
+            case "start" -> Action.START;
+            case "pause" -> Action.PAUSE;
+            case "stop" -> Action.STOP;
+            default -> throw new ApiException(HttpStatus.BAD_REQUEST, "INVALID_ACTION");
+        };
+        String key = key(type, id, true).orElse(null);
+        if (key == null) return ok(Map.of("status", "UNRESOLVED"));
+        Double pct = null;
+        try {
+            double current = Double.parseDouble(args.getOrDefault("currentTime", "0"));
+            double duration = Double.parseDouble(args.getOrDefault("duration", "0"));
+            if (duration > 0) pct = Math.min(100, current / duration * 100);
+        } catch (NumberFormatException e) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "INVALID_PROGRESS");
+        }
+        var r = scrobbles.scrobble(user, Scrobble.live("stremio", key, action, pct, null));
+        return ok(Map.of("status", r.status(), "canonicalKey", r.canonicalKey()));
+    }
+
+    /** Stremio library hook: action=libraryAdd|libraryRemove mirrors into the watchlist. */
+    @GetMapping("/library/{type}/{id}/{extra}.json")
+    ResponseEntity<Map<String, Object>> library(@PathVariable String token, @PathVariable String type, @PathVariable String id, @PathVariable String extra) {
+        UUID user = user(token);
+        String action = args(extra).getOrDefault("action", "");
+        if (!action.equals("libraryAdd") && !action.equals("libraryRemove")) throw new ApiException(HttpStatus.BAD_REQUEST, "INVALID_ACTION");
+        String key = key(type, id, false).orElse(null);
+        if (key == null) return ok(Map.of("status", "UNRESOLVED"));
+        var r = scrobbles.watchlist(user, key, action.equals("libraryAdd"));
+        return ok(Map.of("status", r.status(), "canonicalKey", r.canonicalKey()));
+    }
+
+    /** tt0133093, tt0944947:1:2, streamsync:tmdb:603, streamsync:tmdb:1399:1:2. episodes=false keeps only the title. */
+    private java.util.Optional<String> key(String type, String id, boolean episodes) {
+        String[] parts = id.split(":");
+        boolean series = type.equals("series");
+        Integer season = null, episode = null;
+        int base = id.startsWith("streamsync:") ? 3 : 1;
+        if (series && episodes && parts.length == base + 2) {
+            try {
+                season = Integer.valueOf(parts[base]);
+                episode = Integer.valueOf(parts[base + 1]);
+            } catch (NumberFormatException e) {
+                return java.util.Optional.empty();
+            }
+        }
+        String kind = !series ? "movie" : season != null ? "episode" : "show";
+        if (id.startsWith("streamsync:")) {
+            Integer tmdb = fallbackId(String.join(":", java.util.Arrays.copyOf(parts, Math.min(3, parts.length))));
+            return java.util.Optional.ofNullable(tmdb == null ? null : CanonicalKeys.of(kind, tmdb, null, null, season, episode));
+        }
+        if (!parts[0].matches("tt\\d+")) return java.util.Optional.empty();
+        return resolver.resolve(new Ids(kind, null, parts[0], null, season, episode, false, null));
+    }
+
+    private static Integer fallbackId(String id) {
+        var m = java.util.regex.Pattern.compile("^streamsync:tmdb:(\\d+)$").matcher(id);
+        return m.matches() ? Integer.valueOf(m.group(1)) : null;
+    }
+
+    private static Map<String, String> args(String extra) {
+        var out = new java.util.HashMap<String, String>();
+        for (String part : java.net.URLDecoder.decode(extra, java.nio.charset.StandardCharsets.UTF_8).split("&")) {
+            int eq = part.indexOf('=');
+            if (eq > 0) out.put(part.substring(0, eq), part.substring(eq + 1));
+        }
+        return out;
+    }
+
     private Map<String, Object> preview(Item i, String type) {
         var m = new LinkedHashMap<String, Object>();
-        m.put("id", i.imdbId() != null ? i.imdbId() : i.tmdbId() != null ? "streamsync:" + (type.equals("movie") ? "movie" : "tv") + ":" + i.tmdbId() : i.key());
+        m.put("id", i.imdbId() != null ? i.imdbId() : i.tmdbId() != null ? "streamsync:tmdb:" + i.tmdbId() : i.key());
         m.put("type", type);
         m.put("name", i.title() == null ? i.key() : i.title());
         if (i.posterPath() != null) m.put("poster", POSTER + i.posterPath());
@@ -181,16 +254,11 @@ class StremioAddonController {
 
     /** "skip=100" or "skip=100&genre=x". */
     private static int skip(String extra) {
-        for (String part : extra.split("&")) {
-            if (part.startsWith("skip=")) {
-                try {
-                    return Math.max(0, Integer.parseInt(part.substring(5)));
-                } catch (NumberFormatException e) {
-                    return 0;
-                }
-            }
+        try {
+            return Math.max(0, Integer.parseInt(args(extra).getOrDefault("skip", "0")));
+        } catch (NumberFormatException e) {
+            return 0;
         }
-        return 0;
     }
 
     private List<ListRow> exposedLists(UUID user) {

@@ -11,14 +11,20 @@ Plays follow the same rules everywhere: a stop at ≥ 80 % counts as watched, re
 ## Stremio addon
 
 Install `https://<server>/stremio/<STREMIO_ADDON token>/manifest.json` (or open
-`stremio://<server>/stremio/<token>/manifest.json`). Catalogs: Up Next, Airing soon, Watchlist, Recently watched,
-and every list with *Show in Stremio* enabled.
+`stremio://<server>/stremio/<token>/manifest.json`). Catalogs: Continue Watching, Up Next, Watchlist (movies and
+series), and every list with *Show in Stremio* enabled. Items use IMDb ids so Cinemeta fills in details; titles
+without one use `streamsync:tmdb:<id>` served by the addon's own meta resource.
+
+Hooks: `GET /stremio/<token>/player/<type>/<id>/action=start|pause|stop&currentTime=<ms>&duration=<ms>.json` scrobbles
+through the same engine as every other player, and `/library/<type>/<id>/action=libraryAdd|libraryRemove.json`
+mirrors Stremio library changes into the watchlist.
 
 ## Stremio library sync
 
 Settings → Integrations → Stremio shows a code; confirm it at link.stremio.com while signed in to Stremio. Imports
 only fill gaps (precision `unknown`): they never add a play to, or move the time of, a title already watched
-elsewhere. Two-way sync only flags titles already in your Stremio library. Series progress uses Stremio's
+elsewhere. Resume points (`timeOffset`/`duration`) import as in-progress. Two-way sync only flags titles already in your
+Stremio library. Series progress uses Stremio's
 watched bitfield; a series whose anchor episode no longer exists in Cinemeta is skipped rather than guessed.
 
 ## Jellyfin
@@ -30,7 +36,8 @@ Webhook plugin → *Generic Destination*:
 - Item types: Movies, Episodes; check *Send All Properties*.
 
 `?user=` keeps other household members out. Server connector (Settings → Integrations → Jellyfin): base URL,
-an API key, your Jellyfin user id, and a direction (`INBOUND`, `OUTBOUND`, `TWO_WAY`).
+an API key, your Jellyfin user id, and a direction (`INBOUND`, `OUTBOUND`, `TWO_WAY`). Outbound sync marks
+played (and clears the resume point) or unplayed; Jellyfin's webhook echo of those changes is ignored for 2 minutes.
 
 ## Emby
 

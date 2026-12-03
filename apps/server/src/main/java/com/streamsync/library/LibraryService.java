@@ -108,15 +108,15 @@ public class LibraryService {
         return keys.stream().map(this::item).toList();
     }
 
-    /** Recently completed titles (episodes folded into their show), newest first. */
-    public List<Item> history(UUID user, String kind, int limit) {
+    /** In-progress titles (episodes folded into their show), most recently watched first. */
+    public List<Item> continueWatching(UUID user, String kind) {
         var keys = db.sql("""
                 SELECT k FROM (
                     SELECT regexp_replace(canonical_key, ':s\\d+:e\\d+$', '') AS k, max(last_watched_at) AS at
-                    FROM canonical_media_state WHERE user_id = :user AND NOT deleted AND status = 'completed' AND canonical_key LIKE :prefix
+                    FROM canonical_media_state WHERE user_id = :user AND NOT deleted AND status = 'in_progress' AND canonical_key LIKE :prefix
                     GROUP BY 1) t
-                ORDER BY at DESC NULLS LAST LIMIT :limit
-                """).param("user", user).param("prefix", kind + ":%").param("limit", limit).query(String.class).list();
+                ORDER BY at DESC NULLS LAST
+                """).param("user", user).param("prefix", kind + ":%").query(String.class).list();
         return keys.stream().map(this::item).toList();
     }
 

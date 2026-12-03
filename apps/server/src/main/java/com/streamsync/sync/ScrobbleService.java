@@ -100,6 +100,35 @@ public class ScrobbleService {
         return new Result("RECORDED", key);
     }
 
+    /** Stremio library add/remove mirrors the watchlist. Removing only clears a watchlist status, never a watched one. */
+    @Transactional
+    public Result watchlist(UUID user, String key, boolean add) {
+        long rev = revisions.next(user);
+        if ("E2EE".equals(revisions.privacyMode(user))) return new Result("IGNORED_E2EE", key);
+        var cur = state(user, key);
+        if (!add && (cur == null || !"plan_to_watch".equals(cur.status()))) return new Result("UNCHANGED", key);
+        if (add && cur != null && cur.status() != null && !cur.deleted()) return new Result("UNCHANGED", key);
+        var p = CanonicalKeys.parse(key);
+        var now = OffsetDateTime.now();
+        var next = new MediaState(key, mediaType(p), tmdb(p), imdb(p), tvdb(p), p.season(), p.episode(), add ? "plan_to_watch" : null,
+                cur == null ? 0 : cur.playCount(), cur == null ? null : cur.maxProgressPct(), cur == null ? null : cur.firstWatchedAt(),
+                cur == null ? null : cur.lastWatchedAt(), cur == null ? null : cur.userRating(), cur != null && cur.hiddenFromProgress(), now,
+                cur == null ? null : cur.encryptedNotes(), null, false, now, null);
+        db.sql(SyncService.UPSERT_STATE).paramSource(SyncService.params(next, user, rev)).update();
+        revisions.commit(user, rev);
+        return new Result("RECORDED", key);
+    }
+
+    /** Titles the user explicitly marked unwatched (manual override, no plays), for pushing "unplayed" outward. */
+    public java.util.Map<String, OffsetDateTime> manuallyUnwatched(UUID user) {
+        var out = new java.util.HashMap<String, OffsetDateTime>();
+        db.sql("""
+                SELECT canonical_key, manual_override_at FROM canonical_media_state
+                WHERE user_id = :user AND NOT deleted AND status IS NULL AND play_count = 0 AND manual_override_at IS NOT NULL
+                """).param("user", user).query((rs, i) -> out.put(rs.getString(1), rs.getObject(2, OffsetDateTime.class))).list();
+        return out;
+    }
+
     /** Called right before StreamSync marks an item played on a media server, whose webhook will echo it back. */
     public void suppressEcho(UUID user, String source, String key) {
         db.sql("DELETE FROM echo_suppressions WHERE user_id = :user AND expires_at < now()").param("user", user).update();
@@ -113,7 +142,7 @@ public class ScrobbleService {
     private Outcome one(UUID user, long rev, Scrobble s) {
         boolean echo = db.sql("SELECT EXISTS (SELECT 1 FROM echo_suppressions WHERE user_id = :user AND source = :source AND canonical_key = :key AND expires_at > now())")
                 .param("user", user).param("source", s.source()).param("key", s.key()).query(Boolean.class).single();
-        if (echo && s.action() != Action.UNWATCHED) return new Outcome("IGNORED_ECHO", false);
+        if (echo) return new Outcome("IGNORED_ECHO", false);
 
         boolean completes = s.action() == Action.WATCHED
                 || (s.action() == Action.STOP && s.progressPct() != null && s.progressPct() >= COMPLETION_THRESHOLD_PCT);

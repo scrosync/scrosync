@@ -21,7 +21,8 @@ import tools.jackson.databind.JsonNode;
 
 /**
  * Plex Media Server (official, self-hosted) plus plex.tv PIN sign-in. Pull: items with viewCount > 0 become plays at
- * lastViewedAt. Push: completed-in-StreamSync but unwatched items are scrobbled via /:/scrobble.
+ * lastViewedAt. Push: completed-in-StreamSync but unwatched items are scrobbled via /:/scrobble, and titles unwatched in
+ * StreamSync since Plex's last view are /:/unscrobble'd.
  */
 @Component
 class PlexConnector {
@@ -65,6 +66,8 @@ class PlexConnector {
         RestClient http = Http.client(c.baseUrl(), Map.of("X-Plex-Token", creds.path("token").asString()));
         List<Scrobble> plays = new ArrayList<>();
         Map<String, String> unwatched = new HashMap<>();
+        Map<String, OffsetDateTime> unwatchedHere = c.exports() ? scrobbles.manuallyUnwatched(user) : Map.of();
+        Map<String, String> toUnscrobble = new HashMap<>();
         int skipped = 0;
         for (var section : http.get().uri("/library/sections").retrieve().body(JsonNode.class).path("MediaContainer").path("Directory")) {
             String sectionKey = section.path("key").asString();
@@ -74,7 +77,7 @@ class PlexConnector {
                     var g = guids(m);
                     var key = resolver.resolve(new Ids("movie", g.tmdb, g.imdb, g.tvdb, null, null, false, null));
                     if (key.isEmpty()) skipped++;
-                    else track(m, key.get(), plays, unwatched);
+                    else track(m, key.get(), plays, unwatched, unwatchedHere, toUnscrobble);
                 }
             } else if (type.equals("show")) {
                 Map<String, Guids> shows = new HashMap<>();
@@ -84,7 +87,7 @@ class PlexConnector {
                     var key = g == null ? java.util.Optional.<String>empty()
                             : resolver.resolve(new Ids("episode", g.tmdb, g.imdb, g.tvdb, Webhooks.integer(e.path("parentIndex")), Webhooks.integer(e.path("index")), false, null));
                     if (key.isEmpty()) skipped++;
-                    else track(e, key.get(), plays, unwatched);
+                    else track(e, key.get(), plays, unwatched, unwatchedHere, toUnscrobble);
                 }
             }
         }
@@ -100,13 +103,25 @@ class PlexConnector {
                         .retrieve().toBodilessEntity();
                 exported++;
             }
+            for (var e : toUnscrobble.entrySet()) {
+                scrobbles.suppressEcho(user, "plex", e.getKey());
+                http.get().uri(b -> b.path("/:/unscrobble").queryParam("identifier", "com.plexapp.plugins.library").queryParam("key", e.getValue()).build())
+                        .retrieve().toBodilessEntity();
+                exported++;
+            }
         }
         return new SyncReport(imported, exported, skipped, "OK");
     }
 
-    private static void track(JsonNode item, String key, List<Scrobble> plays, Map<String, String> unwatched) {
+    private static void track(JsonNode item, String key, List<Scrobble> plays, Map<String, String> unwatched,
+                              Map<String, OffsetDateTime> unwatchedHere, Map<String, String> toUnscrobble) {
         if (item.path("viewCount").asInt(0) > 0) {
             long at = item.path("lastViewedAt").asLong(0);
+            var override = unwatchedHere.get(key);
+            if (override != null && override.toEpochSecond() > at) {
+                toUnscrobble.put(key, item.path("ratingKey").asString());
+                return;
+            }
             plays.add(new Scrobble("plex", key, Action.WATCHED, 100.0,
                     at > 0 ? OffsetDateTime.ofInstant(Instant.ofEpochSecond(at), ZoneOffset.UTC) : null, Webhooks.str(item.path("title")),
                     at > 0 ? "exact" : "unknown"));

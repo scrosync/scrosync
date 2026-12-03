@@ -94,7 +94,7 @@ final class Webhooks {
         if (!"Movie".equalsIgnoreCase(itemType) && !"Episode".equalsIgnoreCase(itemType)) return Optional.empty();
         Action action = switch (String.valueOf(str(ci(n, "Event")))) {
             case "playback.start", "playback.unpause" -> Action.START;
-            case "playback.pause" -> Action.PAUSE;
+            case "playback.pause", "playback.progress" -> Action.PAUSE;
             case "playback.stop" -> Action.STOP;
             case "item.markplayed" -> Action.WATCHED;
             case "item.markunplayed" -> Action.UNWATCHED;
