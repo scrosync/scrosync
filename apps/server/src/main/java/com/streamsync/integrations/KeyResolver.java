@@ -41,7 +41,7 @@ public class KeyResolver {
     private Optional<String> byTitle(Ids ids) {
         if (ids.title() == null || ids.title().isBlank()) return Optional.empty();
         boolean movie = "movie".equals(ids.type());
-        return metadata.search(ids.title(), movie ? "movie" : "tv")
+        return metadata.search(ids.title(), movie ? "movie" : "tv", null, null)
                 .map(r -> r.path("results"))
                 .filter(r -> !r.isEmpty())
                 .map(r -> CanonicalKeys.of(ids.type(), r.get(0).get("id").asInt(), null, null, ids.season(), ids.episode()));

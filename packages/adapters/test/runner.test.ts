@@ -29,7 +29,16 @@ describe('budgets and paging', () => {
     expect(result.emitted).toBe(300);
     expect(Math.max(...chunks.map((c) => c.length))).toBe(50);
     expect(result.release.status).toBe('COOLDOWN');
-    expect(JSON.parse(result.release.checkpointJson)).toMatchObject({ profileHash: 'p1', lastWatchedAt: '2026-11-30', strikes: 0 });
+    expect(JSON.parse(result.release.checkpointJson)).toMatchObject({ profileHash: 'p1', lastWatchedAt: '2026-11-30', strikes: 0, backfillCursor: '5', backfillDone: false });
+  });
+
+  it('the next backfill session resumes at the stored cursor instead of re-reading pages 0–4', async () => {
+    const { fetch, calls } = pager();
+    const checkpointJson = JSON.stringify({ profileHash: 'p1', lastWatchedAt: '2026-11-30', backfillCursor: '5', strikes: 0 });
+    const result = await runAdapter(fakeHistory, { ...base, mode: 'backfill', fetch, emit: () => {}, checkpointJson });
+    expect(calls.map((u) => new URL(u).searchParams.get('pg'))).toEqual(['5', '6', '7', '8', '9']);
+    // The newest-seen checkpoint is untouched by reading older pages.
+    expect(JSON.parse(result.release.checkpointJson)).toMatchObject({ lastWatchedAt: '2026-11-30', backfillCursor: '10' });
   });
 
   it('incremental uses at most 2 requests', async () => {

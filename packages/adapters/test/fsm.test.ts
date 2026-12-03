@@ -85,7 +85,7 @@ describe('circuit breaker', () => {
 
   it('items from another profile abort the run', async () => {
     const s = scripted(json({ items: [{ id: 'a', title: 'A', date: '2026-12-01' }] }));
-    const otherProfile = { ...fakeHistory, async *history() { yield [{ provider: 'netflix', providerItemId: 'a', profileHash: 'someone-else', kind: 'movie' as const, title: 'A', watchedAt: '2026-12-01', precision: 'day_only' as const, status: 'completed' as const }]; } };
+    const otherProfile = { ...fakeHistory, async *history() { yield { next: null, items: [{ provider: 'netflix', providerItemId: 'a', profileHash: 'someone-else', kind: 'movie' as const, title: 'A', watchedAt: '2026-12-01', precision: 'day_only' as const, status: 'completed' as const }] }; } };
     await expect(runAdapter(otherProfile, { ...base, mode: 'incremental', emit: () => {}, fetch: s.fetch })).rejects.toThrow(/another profile/);
   });
 });

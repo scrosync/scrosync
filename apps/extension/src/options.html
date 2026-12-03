@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>StreamSync Companion</title>
+    <style>
+      :root { color-scheme: light dark; font-family: system-ui, sans-serif; }
+      body { max-width: 40rem; margin: 2rem auto; padding: 0 1rem; line-height: 1.5; }
+      li { display: flex; justify-content: space-between; align-items: center; gap: 1rem; padding: 0.5rem 0; border-bottom: 1px solid #8884; }
+      li.focus { font-weight: 600; }
+      button { font: inherit; padding: 0.35rem 0.8rem; }
+    </style>
+  </head>
+  <body>
+    <h1>StreamSync Companion</h1>
+    <p>
+      Allow access to a streaming service to let StreamSync read your watch history from your own signed-in tab. Reads
+      only, at most every 6–12 hours, never your password or payment pages. Sign in to the service in a normal tab
+      first.
+    </p>
+    <ul id="providers"></ul>
+    <script type="module" src="options.js"></script>
+  </body>
+</html>

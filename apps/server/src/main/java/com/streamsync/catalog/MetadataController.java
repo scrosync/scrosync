@@ -26,8 +26,11 @@ class MetadataController {
     }
 
     @GetMapping("/search")
-    JsonNode search(@RequestParam String q, @RequestParam(defaultValue = "multi") String type) {
+    JsonNode search(@RequestParam String q, @RequestParam(defaultValue = "multi") String type,
+                    @RequestParam(required = false) String language, @RequestParam(required = false) Integer year) {
         if (!type.matches("movie|tv|multi")) throw new ApiException(HttpStatus.BAD_REQUEST, "INVALID_TYPE");
-        return metadata.search(q, type).orElseThrow(() -> new ApiException(HttpStatus.SERVICE_UNAVAILABLE, "TMDB_NOT_CONFIGURED"));
+        // Regional fallbacks (en-IN, hi-IN, kn-IN, ta-IN) come from the client resolver.
+        if (language != null && !language.matches("[a-z]{2}-[A-Z]{2}")) throw new ApiException(HttpStatus.BAD_REQUEST, "INVALID_LANGUAGE");
+        return metadata.search(q, type, language, year).orElseThrow(() -> new ApiException(HttpStatus.SERVICE_UNAVAILABLE, "TMDB_NOT_CONFIGURED"));
     }
 }

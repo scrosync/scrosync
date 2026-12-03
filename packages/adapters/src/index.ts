@@ -8,3 +8,5 @@ export * from './types';
 export * from './raildiff';
 export * from './runner';
 export * from './sanitize';
+export { registry } from './registry';
+export * from './providers/netflix';

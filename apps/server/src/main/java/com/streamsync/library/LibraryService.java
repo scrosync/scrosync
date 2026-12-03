@@ -160,7 +160,9 @@ public class LibraryService {
         Optional<Metadata> meta = p != null && p.scheme().equals("tmdb") ? metadata.get(Integer.parseInt(p.id()), p.kind().equals("movie") ? "movie" : "tv") : Optional.empty();
         String kind = p == null ? "movie" : p.kind();
         return meta.map(m -> new Item(key, kind, m.tmdbId(), m.imdbId(), m.title(), m.posterPath(), m.releaseDate(), m.genres()))
-                .orElseGet(() -> new Item(key, kind, null, p != null && p.scheme().equals("imdb") ? p.id() : null, null, null, null, List.of()));
+                // No TMDB metadata (server without a TMDB key): the ids in the key still give Stremio a usable id.
+                .orElseGet(() -> new Item(key, kind, p != null && p.scheme().equals("tmdb") ? Integer.valueOf(p.id()) : null,
+                        p != null && p.scheme().equals("imdb") ? p.id() : null, null, null, null, List.of()));
     }
 
     private static final Comparator<Episode> EPISODE_ORDER = Comparator.comparingInt(Episode::season).thenComparingInt(Episode::episode);

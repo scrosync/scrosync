@@ -17,7 +17,8 @@ export const SvodItemSchema = z.object({
   year: z.number().int().nullish(),
   watchedAt: z.string(),
   precision: z.enum(['exact', 'day_only', 'unknown']),
-  status: z.enum(['completed', 'in_progress']),
+  /** watchlist: on the provider's My List / Watchlist, not watched. */
+  status: z.enum(['completed', 'in_progress', 'watchlist']),
   progressPct: z.number().min(0).max(100).nullish(),
   /** Tier 2: high = seen at >= 85 %, inferred = deduced from the rail changing. */
   confidence: z.enum(['high', 'inferred']).nullish(),
@@ -49,6 +50,9 @@ export const CheckpointSchema = z.object({
   profileHash: z.string().nullish(),
   lastWatchedAt: z.string().nullish(),
   lastItemId: z.string().nullish(),
+  /** Backfill resumes here next session (adapter-defined, e.g. a page number); null once history is exhausted. */
+  backfillCursor: z.string().nullish(),
+  backfillDone: z.boolean().default(false),
   strikes: z.number().int().min(0).default(0),
 });
 export type Checkpoint = z.infer<typeof CheckpointSchema>;

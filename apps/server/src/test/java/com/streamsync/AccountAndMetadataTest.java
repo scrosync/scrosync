@@ -62,4 +62,11 @@ class AccountAndMetadataTest extends ApiTest {
 
         assertThat(call("GET", "/api/v1/metadata/tv/999999", access, null).status()).isEqualTo(404);
     }
+
+    @Test
+    void searchPassesARegionalLanguageAndRejectsAMalformedOne() throws Exception {
+        String access = accessToken();
+        assertThat(call("GET", "/api/v1/metadata/search?q=The%20Matrix&type=movie", access, null).body().get("results").get(0).get("id").asInt()).isEqualTo(603);
+        assertThat(call("GET", "/api/v1/metadata/search?q=x&type=movie&language=hindi", access, null).status()).isEqualTo(400);
+    }
 }

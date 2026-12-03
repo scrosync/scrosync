@@ -1,0 +1,5 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": { "types": ["chrome", "node"], "lib": ["ES2023", "DOM"], "resolveJsonModule": true },
+  "include": ["src", "test", "build.mjs"]
+}

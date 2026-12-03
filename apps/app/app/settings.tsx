@@ -4,6 +4,8 @@ import { ApiError, deriveMaster, fromBase64, keysFromMaster, newSalt, toBase64, 
 import { Button, Card, Field, H2, Loading, Row, Screen, T } from '@/components/ui';
 import { confirm } from '@/components/media';
 import { useServices } from '@/storage/ServicesProvider';
+import { secrets } from '@/storage/secrets';
+import { TMDB_TOKEN } from '@/svod/sources';
 
 export default function Settings() {
   const s = useServices();
@@ -12,6 +14,9 @@ export default function Settings() {
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
   const [, rerender] = useState(0);
+  const [tmdb, setTmdb] = useState('');
+  const [hasTmdb, setHasTmdb] = useState(false);
+  useEffect(() => void secrets.get(TMDB_TOKEN).then((t) => setHasTmdb(!!t)), []);
 
   const load = () => s.engine.account().then(setAccount, (e) => setMsg(e instanceof ApiError ? e.code : 'Server unreachable'));
   useEffect(() => void load(), []); // eslint-disable-line react-hooks/exhaustive-deps
@@ -95,6 +100,17 @@ export default function Settings() {
           </Card>
         </>
       ) : null}
+      <Card>
+        <H2>Title matching</H2>
+        <T muted>
+          Streaming history is matched to TMDB titles. With your own TMDB read access token, matching runs from this device and titles never reach your server; in Strict E2EE it is the only way titles get matched.
+        </T>
+        <Field label={hasTmdb ? 'TMDB token (saved)' : 'TMDB read access token'} value={tmdb} onChangeText={setTmdb} secureTextEntry autoCapitalize="none" />
+        <Row>
+          <Button small label="Save token" disabled={!tmdb.trim()} onPress={async () => (await secrets.set(TMDB_TOKEN, tmdb.trim()), setTmdb(''), setHasTmdb(true))} />
+          {hasTmdb ? <Button small kind="plain" label="Remove token" onPress={async () => (await secrets.set(TMDB_TOKEN, null), setHasTmdb(false))} /> : null}
+        </Row>
+      </Card>
       <Card>
         <H2>Account</H2>
         <T muted>{account?.email}</T>

@@ -20,15 +20,27 @@ export interface AdapterContext {
   fetchJson<T>(url: string, schema: z.ZodType<T>, init?: { method?: 'GET' | 'POST'; body?: string; headers?: Record<string, string> }): Promise<T>;
 }
 
-export interface Tier1Adapter {
+interface AdapterBase {
   provider: string;
-  tier: 1;
-  /** Newest first, one array per page. The runner stops at the checkpoint and at the budget. */
-  history(ctx: AdapterContext): AsyncIterable<SvodItem[]>;
+  /** The active profile's id as the page itself knows it; null when signed out or on the profile picker. */
+  profile(): string | null;
 }
 
-export interface Tier2Adapter {
-  provider: string;
+/** One page of history, newest first. next is the cursor of the following (older) page, null at the end. */
+export interface HistoryPage {
+  items: SvodItem[];
+  next: string | null;
+}
+
+export interface Tier1Adapter extends AdapterBase {
+  tier: 1;
+  /** Starts at ctx.checkpoint.backfillCursor in backfill mode. The runner stops at the checkpoint and at the budget. */
+  history(ctx: AdapterContext): AsyncIterable<HistoryPage>;
+  /** Optional My List / Watchlist read, made only if the budget still allows after history. */
+  watchlist?(ctx: AdapterContext): Promise<SvodItem[]>;
+}
+
+export interface Tier2Adapter extends AdapterBase {
   tier: 2;
   rail(ctx: AdapterContext): Promise<RailItem[]>;
 }
@@ -73,7 +85,7 @@ export async function runAdapter(adapter: Adapter, opts: RunOptions): Promise<Ru
   const random = opts.random ?? Math.random;
   const checkpoint = CheckpointSchema.parse(opts.checkpointJson ? JSON.parse(opts.checkpointJson) : {});
   // A checkpoint belongs to one profile; another profile starts fresh rather than mixing histories.
-  const base: Checkpoint = checkpoint.profileHash && checkpoint.profileHash !== opts.profileHash ? { profileHash: opts.profileHash, strikes: checkpoint.strikes } : checkpoint;
+  const base: Checkpoint = checkpoint.profileHash && checkpoint.profileHash !== opts.profileHash ? { profileHash: opts.profileHash, strikes: checkpoint.strikes, backfillDone: false } : checkpoint;
   const budget = makeBudget(opts.mode, opts.sleep ?? ((ms) => new Promise((r) => setTimeout(r, ms))), random);
   const raw = guardedFetch(config, budget, opts.origin, opts.fetch);
   const ctx: AdapterContext = {
@@ -88,6 +100,7 @@ export async function runAdapter(adapter: Adapter, opts: RunOptions): Promise<Ru
   let newest = base.lastWatchedAt ?? null;
   let buffer: SvodItem[] = [];
   let snapshot: RailSnapshot | null = null;
+  let cursor = { backfillCursor: base.backfillCursor ?? null, backfillDone: base.backfillDone };
   const flush = async () => {
     while (buffer.length) {
       const chunk = buffer.splice(0, CHUNK);
@@ -100,7 +113,7 @@ export async function runAdapter(adapter: Adapter, opts: RunOptions): Promise<Ru
       const valid = SvodItemSchema.parse(item);
       if (valid.profileHash !== opts.profileHash || valid.provider !== adapter.provider) throw new SecurityViolationError('item from another profile or provider');
       buffer.push(valid);
-      if (!newest || valid.watchedAt > newest) newest = valid.watchedAt;
+      if (valid.status !== 'watchlist' && (!newest || valid.watchedAt > newest)) newest = valid.watchedAt;
     }
   };
 
@@ -109,14 +122,19 @@ export async function runAdapter(adapter: Adapter, opts: RunOptions): Promise<Ru
   let drift: RunResult['drift'] = null;
   try {
     if (adapter.tier === 1) {
-      for await (const page of adapter.history(ctx)) {
+      for await (const { items: page, next } of adapter.history(ctx)) {
         // Incremental: stop once a page reaches past the checkpoint (pages are newest first). The checkpoint's own
         // timestamp is re-read because day_only rows share it; deterministic event ids make the overlap harmless.
         const cut = opts.mode === 'incremental' ? base.lastWatchedAt : null;
         const fresh = cut ? page.filter((i) => i.watchedAt >= cut) : page;
         accept(fresh);
         await flush();
+        if (opts.mode === 'backfill') cursor = { backfillCursor: next, backfillDone: next == null };
         if (fresh.length < page.length) break;
+      }
+      if (adapter.watchlist) {
+        accept(await adapter.watchlist(ctx));
+        await flush();
       }
     } else {
       const diff = diffRails(opts.prevSnapshot ?? null, await adapter.rail(ctx), { provider: adapter.provider, profileHash: opts.profileHash, now, excludeKinds: config.excludeKinds ?? [] });
@@ -145,7 +163,7 @@ export async function runAdapter(adapter: Adapter, opts: RunOptions): Promise<Ru
   }
   const outcome = transition(event, base.strikes, now, random);
   const ok = event.type === 'success' || event.type === 'budget_exhausted';
-  const next: Checkpoint = { ...base, profileHash: opts.profileHash, strikes: outcome.strikes, ...(ok && newest ? { lastWatchedAt: newest } : {}) };
+  const next: Checkpoint = { ...base, profileHash: opts.profileHash, strikes: outcome.strikes, ...(ok ? cursor : {}), ...(ok && newest ? { lastWatchedAt: newest } : {}) };
   return {
     release: { provider: adapter.provider, status: outcome.status, cooldownUntil: outcome.cooldownUntil, checkpointJson: JSON.stringify(next) },
     emitted,

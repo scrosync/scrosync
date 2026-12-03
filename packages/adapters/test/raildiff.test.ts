@@ -57,7 +57,7 @@ describe('Tier 2 rail diff', () => {
   });
 
   it('runs through runAdapter with the provider config exclusions and returns the new snapshot', async () => {
-    const adapter: Tier2Adapter = { provider: 'jiohotstar', tier: 2, rail: async () => [movie('m9', 95), { id: 'news', kind: 'live', title: 'News', progressPct: 100 }] };
+    const adapter: Tier2Adapter = { provider: 'jiohotstar', tier: 2, profile: () => 'p', rail: async () => [movie('m9', 95), { id: 'news', kind: 'live', title: 'News', progressPct: 100 }] };
     const emitted: string[] = [];
     const r = await runAdapter(adapter, { ...base, origin: 'https://www.hotstar.com', mode: 'incremental', fetch: (() => { throw new Error('no network'); }) as unknown as typeof fetch, emit: (c) => void emitted.push(...c.map((i) => i.providerItemId)) });
     expect(emitted).toEqual(['m9']);

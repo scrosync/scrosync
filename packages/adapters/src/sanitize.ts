@@ -75,7 +75,7 @@ export function sanitizeHar(har: unknown, opts: { provider: string; hosts: strin
     }
     const content = e.response?.content ?? {};
     if (!onHost(url) || !(content.mimeType ?? '').includes('json') || !content.text) continue;
-    const text = content.encoding === 'base64' ? Buffer.from(content.text, 'base64').toString('utf8') : content.text;
+    const text = content.encoding === 'base64' ? new TextDecoder().decode(Uint8Array.from(atob(content.text), (c) => c.charCodeAt(0))) : content.text;
     let body: unknown;
     try {
       body = JSON.parse(text);

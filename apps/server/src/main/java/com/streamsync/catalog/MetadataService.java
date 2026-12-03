@@ -67,9 +67,12 @@ public class MetadataService {
         }
     }
 
-    public Optional<JsonNode> search(String query, String type) {
+    public Optional<JsonNode> search(String query, String type, String language, Integer year) {
         if (!tmdb.enabled()) return Optional.empty();
-        return Optional.of(tmdb.get("/search/" + type, Map.of("query", query)));
+        var params = new java.util.HashMap<String, String>(Map.of("query", query));
+        if (language != null) params.put("language", language);
+        if (year != null && !type.equals("multi")) params.put(type.equals("movie") ? "year" : "first_air_date_year", year.toString());
+        return Optional.of(tmdb.get("/search/" + type, params));
     }
 
     /** Maps an episode-level IMDb/TVDB id (as Plex and Emby send) to its show and S/E. */

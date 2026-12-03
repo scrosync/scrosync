@@ -5,7 +5,7 @@ import { guardedFetch } from '../src/guard';
 import { json, scripted } from './helpers';
 
 const unlimited = { take: async () => {} };
-const gql: ProviderConfig = { tier: 2, verified: false, hosts: ['play.max.com'], allow: [{ method: 'POST', path: '^/graphql$', graphql: true }] };
+const gql: ProviderConfig = { name: 'Max', startUrl: 'https://play.max.com/', loginUrl: 'https://play.max.com/', tier: 2, verified: false, hosts: ['play.max.com'], allow: [{ method: 'POST', path: '^/graphql$', graphql: true }] };
 
 describe('read-only fetch guard', () => {
   const netflix = PROVIDERS.netflix!;

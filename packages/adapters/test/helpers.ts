@@ -8,16 +8,30 @@ export const PAGE = z.object({ items: z.array(z.object({ id: z.string(), title: 
 export const fakeHistory: Tier1Adapter = {
   provider: 'netflix',
   tier: 1,
+  profile: () => 'guid',
   async *history(ctx) {
-    for (let pg = 0; ; pg++) {
+    for (let pg = ctx.mode === 'backfill' ? Number(ctx.checkpoint.backfillCursor ?? 0) : 0; ; pg++) {
       const r = await ctx.fetchJson(`/api/shakti/b1/viewingactivity?pg=${pg}`, PAGE);
       if (!r.items.length) return;
-      yield r.items.map(
-        (i): SvodItem => ({ provider: 'netflix', providerItemId: i.id, profileHash: ctx.profileHash, kind: 'movie', title: i.title, watchedAt: i.date, precision: 'day_only', status: 'completed' }),
-      );
+      yield {
+        items: r.items.map((i): SvodItem => ({ provider: 'netflix', providerItemId: i.id, profileHash: ctx.profileHash, kind: 'movie', title: i.title, watchedAt: i.date, precision: 'day_only', status: 'completed' })),
+        next: String(pg + 1),
+      };
     }
   },
 };
+
+/** Serves a committed fixture's entries by method + path + query; anything else is a 404 the test will see. */
+export function replay(fixture: { entries: { method: string; url: string; status: number; body: unknown }[] }) {
+  const calls: string[] = [];
+  const fetchImpl = (async (url: string, init?: RequestInit) => {
+    calls.push(url);
+    const u = new URL(url);
+    const hit = fixture.entries.find((e) => e.method === (init?.method ?? 'GET') && new URL(e.url).pathname === u.pathname && new URL(e.url).search === u.search);
+    return hit ? json(hit.body, hit.status) : json({ error: 'not in fixture' }, 404);
+  }) as unknown as typeof fetch;
+  return { fetch: fetchImpl, calls };
+}
 
 export const json = (body: unknown, status = 200, headers: Record<string, string> = {}) =>
   new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json', ...headers } });

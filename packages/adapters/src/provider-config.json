@@ -1,36 +1,153 @@
 {
-  "$comment": "Mutable provider paths and GraphQL ids live here, not in adapter code. verified=false means no real capture has confirmed the entry yet. Every rule is read-only; 'sensitive' rules are the only way past the global auth/account deny-list and must say why.",
+  "$comment": "Mutable provider paths and GraphQL ids live here, not in adapter code. verified=false means no real capture has confirmed the entry yet. Every rule is read-only; 'sensitive' rules are the only way past the global auth/account deny-list and must say why. startUrl is the genuine page the hidden WebView / provider tab opens before running the adapter; loginUrl is shown in the interactive login modal.",
   "providers": {
     "netflix": {
+      "name": "Netflix",
       "tier": 1,
       "verified": false,
-      "hosts": ["www.netflix.com"],
+      "hosts": [
+        "www.netflix.com"
+      ],
       "allow": [
-        { "method": "GET", "path": "^/api/shakti/[^/]+/viewingactivity$" },
-        { "method": "GET", "path": "^/api/shakti/[^/]+/mylist$" }
-      ]
+        {
+          "method": "GET",
+          "path": "^/api/shakti/[^/]+/viewingactivity$"
+        },
+        {
+          "method": "GET",
+          "path": "^/api/shakti/[^/]+/mylist$"
+        }
+      ],
+      "startUrl": "https://www.netflix.com/viewingactivity",
+      "loginUrl": "https://www.netflix.com/login"
     },
     "primevideo": {
+      "name": "Prime Video",
       "tier": 1,
       "verified": false,
-      "hosts": ["www.primevideo.com", "www.amazon.com", "www.amazon.co.uk", "www.amazon.de", "www.amazon.in"],
-      "allow": [{ "method": "GET", "path": "^/(region/[a-z]+/)?api/getWatchHistory" }]
+      "hosts": [
+        "www.primevideo.com",
+        "www.amazon.com",
+        "www.amazon.co.uk",
+        "www.amazon.de",
+        "www.amazon.in"
+      ],
+      "allow": [
+        {
+          "method": "GET",
+          "path": "^/(region/[a-z]+/)?api/getWatchHistory"
+        }
+      ],
+      "startUrl": "https://www.primevideo.com/settings/watch-history",
+      "loginUrl": "https://www.primevideo.com/auth-redirect"
     },
     "crunchyroll": {
+      "name": "Crunchyroll",
       "tier": 1,
       "verified": false,
-      "hosts": ["www.crunchyroll.com"],
+      "hosts": [
+        "www.crunchyroll.com"
+      ],
       "allow": [
-        { "method": "POST", "path": "^/auth/v1/token$", "sensitive": "in-origin ephemeral bearer from the session cookie; the token never leaves the page" },
-        { "method": "GET", "path": "^/content/v2/[^/]+/watch-history$" }
-      ]
+        {
+          "method": "POST",
+          "path": "^/auth/v1/token$",
+          "sensitive": "in-origin ephemeral bearer from the session cookie; the token never leaves the page"
+        },
+        {
+          "method": "GET",
+          "path": "^/content/v2/[^/]+/watch-history$"
+        }
+      ],
+      "startUrl": "https://www.crunchyroll.com/history",
+      "loginUrl": "https://www.crunchyroll.com/login"
     },
-    "youtube": { "tier": 1, "verified": false, "hosts": ["www.youtube.com"], "allow": [] },
-    "jiohotstar": { "tier": 2, "verified": false, "hosts": ["www.hotstar.com"], "allow": [], "excludeKinds": ["live", "sport", "clip"] },
-    "disneyplus": { "tier": 2, "verified": false, "hosts": ["www.disneyplus.com"], "allow": [], "excludeKinds": ["live", "sport", "clip"] },
-    "sonyliv": { "tier": 2, "verified": false, "hosts": ["www.sonyliv.com"], "allow": [] },
-    "zee5": { "tier": 2, "verified": false, "hosts": ["www.zee5.com"], "allow": [] },
-    "max": { "tier": 2, "verified": false, "hosts": ["play.max.com"], "allow": [] },
-    "appletv": { "tier": 2, "verified": false, "hosts": ["tv.apple.com"], "allow": [] }
+    "youtube": {
+      "name": "YouTube",
+      "tier": 1,
+      "verified": false,
+      "hosts": [
+        "www.youtube.com"
+      ],
+      "allow": [],
+      "startUrl": "https://www.youtube.com/feed/history",
+      "loginUrl": "https://accounts.google.com/ServiceLogin?service=youtube"
+    },
+    "jiohotstar": {
+      "name": "JioHotstar",
+      "tier": 2,
+      "verified": false,
+      "hosts": [
+        "www.hotstar.com"
+      ],
+      "allow": [],
+      "excludeKinds": [
+        "live",
+        "sport",
+        "clip"
+      ],
+      "startUrl": "https://www.hotstar.com/in/home",
+      "loginUrl": "https://www.hotstar.com/in/mypage"
+    },
+    "disneyplus": {
+      "name": "Disney+",
+      "tier": 2,
+      "verified": false,
+      "hosts": [
+        "www.disneyplus.com"
+      ],
+      "allow": [],
+      "excludeKinds": [
+        "live",
+        "sport",
+        "clip"
+      ],
+      "startUrl": "https://www.disneyplus.com/home",
+      "loginUrl": "https://www.disneyplus.com/login"
+    },
+    "sonyliv": {
+      "name": "SonyLIV",
+      "tier": 2,
+      "verified": false,
+      "hosts": [
+        "www.sonyliv.com"
+      ],
+      "allow": [],
+      "startUrl": "https://www.sonyliv.com/",
+      "loginUrl": "https://www.sonyliv.com/signin"
+    },
+    "zee5": {
+      "name": "ZEE5",
+      "tier": 2,
+      "verified": false,
+      "hosts": [
+        "www.zee5.com"
+      ],
+      "allow": [],
+      "startUrl": "https://www.zee5.com/",
+      "loginUrl": "https://www.zee5.com/signin"
+    },
+    "max": {
+      "name": "Max",
+      "tier": 2,
+      "verified": false,
+      "hosts": [
+        "play.max.com"
+      ],
+      "allow": [],
+      "startUrl": "https://play.max.com/",
+      "loginUrl": "https://auth.max.com/login"
+    },
+    "appletv": {
+      "name": "Apple TV+",
+      "tier": 2,
+      "verified": false,
+      "hosts": [
+        "tv.apple.com"
+      ],
+      "allow": [],
+      "startUrl": "https://tv.apple.com/",
+      "loginUrl": "https://tv.apple.com/"
+    }
   }
 }

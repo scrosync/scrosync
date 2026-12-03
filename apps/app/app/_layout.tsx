@@ -1,6 +1,7 @@
 import { DarkTheme, DefaultTheme, Stack, ThemeProvider } from 'expo-router';
 import { useColorScheme } from 'react-native';
 import { ServicesProvider } from '@/storage/ServicesProvider';
+import { SvodHost } from '@/bridge/SvodHost';
 
 export default function RootLayout() {
   const dark = useColorScheme() === 'dark';
@@ -16,7 +17,9 @@ export default function RootLayout() {
           <Stack.Screen name="settings" options={{ title: 'Settings' }} />
           <Stack.Screen name="diagnostics" options={{ title: 'Diagnostics' }} />
           <Stack.Screen name="integrations" options={{ title: 'Integrations' }} />
+          <Stack.Screen name="providers" options={{ title: 'Streaming services' }} />
         </Stack>
+        <SvodHost />
       </ServicesProvider>
     </ThemeProvider>
   );

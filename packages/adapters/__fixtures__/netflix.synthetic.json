@@ -1,0 +1,26 @@
+{
+  "$comment": "SYNTHETIC: hand-written to the shape the adapter expects. Not captured from netflix.com; replace with a sanitized one-shot capture (pnpm sanitize-har) to verify the adapter.",
+  "provider": "netflix",
+  "capturedAt": "synthetic",
+  "entries": [
+    {
+      "method": "GET",
+      "url": "https://www.netflix.com/api/shakti/vSYNTH/viewingactivity?pg=0&pgSize=20",
+      "status": 200,
+      "body": {
+        "viewedItems": [
+          { "movieID": 90000001, "title": "Synthetic Show: Season 2: The Second Thing", "series": 90000000, "seriesTitle": "Synthetic Show", "seasonDescriptor": "Season 2", "episodeTitle": "The Second Thing", "date": 1764806400000, "bookmark": 2400, "duration": 2700 },
+          { "movieID": 90000002, "title": "Synthetic Show: Season 2: The Third Thing", "series": 90000000, "seriesTitle": "Synthetic Show", "seasonDescriptor": "Season 2", "episodeTitle": "The Third Thing", "date": 1764806400000, "bookmark": 600, "duration": 2700 },
+          { "movieID": 90000010, "title": "Synthetic Movie", "date": 1764720000000, "bookmark": 7000, "duration": 7200 },
+          { "movieID": 90000020, "title": "Synthetic Mini: Limited Series: Episode 1", "series": 90000019, "seriesTitle": "Synthetic Mini", "seasonDescriptor": "Limited Series", "episodeTitle": "Episode 1", "date": 1764633600000 }
+        ]
+      }
+    },
+    {
+      "method": "GET",
+      "url": "https://www.netflix.com/api/shakti/vSYNTH/mylist",
+      "status": 200,
+      "body": { "items": [{ "id": 90000030, "title": "Synthetic Watchlist Film", "type": "movie" }] }
+    }
+  ]
+}

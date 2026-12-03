@@ -1,4 +1,5 @@
+import { netflix } from './providers/netflix';
 import type { Adapter } from './runner';
 
-/** Adapters compiled into the bundle. Provider modules add themselves here (M5+). */
-export const registry = new Map<string, Adapter>();
+/** Adapters compiled into the in-page bundle. */
+export const registry = new Map<string, Adapter>([netflix].map((a) => [a.provider, a]));

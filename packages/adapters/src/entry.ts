@@ -1,17 +1,38 @@
+import { sha256Hex } from '@stream-sync/core/ids';
+import { PROVIDERS } from './config';
+import { SecurityViolationError } from './errors';
 import { registry } from './registry';
 import { runAdapter, type RunOptions, type RunResult } from './runner';
 
 // The page's fetch as it was when the bundle loaded: same cookies, same headers, nothing spoofed (invariants 3 and 6).
 const pageFetch: typeof fetch = globalThis.fetch.bind(globalThis);
 
+export type InvokeOptions = Pick<RunOptions, 'mode' | 'checkpointJson' | 'prevSnapshot' | 'emit'>;
+
 /**
  * IIFE entry (global StreamSyncAdapters), executed identically in the mobile hidden WebView and in the extension's
- * MAIN-world script. Only run() and providers() are exposed; the transport supplies emit() for 50-item chunks.
+ * MAIN-world script. The transport supplies emit() for the 50-item chunks.
  */
-export function run(provider: string, opts: Omit<RunOptions, 'origin' | 'fetch'>): Promise<RunResult> {
+export async function run(provider: string, opts: InvokeOptions): Promise<RunResult> {
   const adapter = registry.get(provider);
-  if (!adapter) return Promise.reject(new Error(`no adapter for ${provider}`));
-  return runAdapter(adapter, { ...opts, origin: globalThis.location.origin, fetch: pageFetch });
+  const config = PROVIDERS[provider];
+  if (!adapter || !config) throw new Error(`no adapter for ${provider}`);
+  if (!config.hosts.includes(globalThis.location.hostname)) throw new SecurityViolationError(`${provider} adapter on ${globalThis.location.hostname}`);
+  const profile = adapter.profile();
+  if (!profile) {
+    // Signed out or sitting on the profile picker: ask the user, send nothing.
+    return {
+      release: { provider, status: 'NEEDS_REAUTH', cooldownUntil: null, checkpointJson: opts.checkpointJson ?? '{}' },
+      emitted: 0,
+      requests: 0,
+      snapshot: null,
+      drift: null,
+      error: 'no active profile in the page',
+    };
+  }
+  // Hashed so the raw profile GUID never leaves the page.
+  const profileHash = sha256Hex(`${provider}|${profile}`).slice(0, 32);
+  return runAdapter(adapter, { ...opts, profileHash, origin: globalThis.location.origin, fetch: pageFetch });
 }
 
 export const providers = (): string[] => [...registry.keys()];

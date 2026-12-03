@@ -12,11 +12,14 @@ export const RuleSchema = z.object({
 export type Rule = z.infer<typeof RuleSchema>;
 
 export const ProviderConfigSchema = z.object({
+  name: z.string(),
   tier: z.union([z.literal(1), z.literal(2)]),
   verified: z.boolean(),
   hosts: z.array(z.string()).min(1),
   allow: z.array(RuleSchema),
   excludeKinds: z.array(z.enum(['live', 'sport', 'clip'])).optional(),
+  startUrl: z.url({ protocol: /^https$/ }),
+  loginUrl: z.url({ protocol: /^https$/ }),
 });
 export type ProviderConfig = z.infer<typeof ProviderConfigSchema>;
 
