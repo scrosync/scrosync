@@ -1,0 +1,20 @@
+# Raw captures from live SVOD sessions: never commit (may hold cookies/tokens/PII)
+.tmp/
+*.har
+
+# Secrets
+.env
+.env.*
+*.pem
+*.key
+
+# Tooling
+node_modules/
+.turbo/
+dist/
+build/
+.gradle/
+*.log
+.DS_Store
+.idea/
+.vscode/

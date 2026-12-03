@@ -1,0 +1,12 @@
+# Datasource comes from SPRING_DATASOURCE_URL / _USERNAME / _PASSWORD.
+# Local dev without a database: ./gradlew bootTestRun (starts Postgres via Testcontainers).
+spring:
+  application:
+    name: streamsync
+  threads:
+    virtual:
+      enabled: true
+  jackson:
+    deserialization:
+      # Jackson 3 rejects absent primitives; sync clients omit false flags like deleted/isSmart.
+      fail-on-null-for-primitives: false

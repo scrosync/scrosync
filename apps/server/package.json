@@ -1,0 +1,8 @@
+{
+  "name": "@stream-sync/server",
+  "private": true,
+  "scripts": {
+    "build": "./gradlew bootJar",
+    "test": "./gradlew test"
+  }
+}

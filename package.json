@@ -1,0 +1,12 @@
+{
+  "name": "stream-sync",
+  "private": true,
+  "packageManager": "pnpm@12.26.0",
+  "scripts": {
+    "build": "turbo run build",
+    "test": "turbo run test"
+  },
+  "devDependencies": {
+    "turbo": "^2.11.13"
+  }
+}
