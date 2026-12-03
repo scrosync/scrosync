@@ -1,0 +1,147 @@
+import type { LocalStore } from './store';
+import type { CustomList, MediaState, StateStatus, WatchEvent } from './schemas';
+import { canonicalKey, scrobbleEventId, uuid, type Ids } from './ids';
+import { deriveState, isDuplicatePlay } from './aggregate';
+
+const nowIso = () => new Date().toISOString();
+
+/** User-facing actions. Each one is a local, offline write that the outbox pushes later. */
+export class Library {
+  constructor(private store: LocalStore) {}
+
+  /**
+   * Ingests plays (adapters, imports, manual marks). Live-scrobble duplicates within 5 minutes are dropped;
+   * each touched item's canonical state is recomputed from its plays.
+   */
+  async recordEvents(events: WatchEvent[]): Promise<number> {
+    const touched = new Set<string>();
+    const accepted: WatchEvent[] = [];
+    for (const e of events) {
+      if (e.canonicalKey) {
+        const existing = await this.store.eventsFor(e.canonicalKey);
+        if (isDuplicatePlay([...existing, ...accepted], e)) continue;
+        touched.add(e.canonicalKey);
+      }
+      accepted.push(e);
+    }
+    await this.store.write('watch_events', accepted);
+    for (const key of touched) await this.recompute(key);
+    return accepted.length;
+  }
+
+  /**
+   * Rebuilds the automated fields (status, plays, progress, dates), which merge by lattice/max, not by time.
+   * updatedAt is left alone: it dates the user fields (rating, notes, hidden), so a background play must not
+   * make this device's stale rating beat a newer one from another device.
+   */
+  async recompute(key: string): Promise<void> {
+    const now = nowIso();
+    const existing = await this.store.get('canonical_media_state', key);
+    const derived = deriveState(key, await this.store.eventsFor(key), now);
+    const { userRating, hiddenFromProgress, notes, title, encryptedNotes, updatedAt } = existing ?? derived;
+    await this.store.write('canonical_media_state', [{ ...existing, ...derived, userRating, hiddenFromProgress, notes, title, encryptedNotes, updatedAt }]);
+  }
+
+  async markWatched(ids: Ids & { title?: string | null }, at = nowIso(), source = 'manual'): Promise<string | null> {
+    const key = canonicalKey(ids);
+    if (!key) return null;
+    await this.recordEvents([{
+      clientEventId: scrobbleEventId(source, key, at),
+      canonicalKey: key,
+      provider: source,
+      mediaType: ids.mediaType === 'show' ? 'series' : ids.mediaType ?? null,
+      title: ids.title ?? null,
+      season: ids.season ?? null,
+      episode: ids.episode ?? null,
+      tmdbId: ids.tmdbId ?? null,
+      imdbId: ids.imdbId ?? null,
+      tvdbId: ids.tvdbId ?? null,
+      watchedAt: at,
+      timestampPrecision: 'exact',
+      progressPct: 100,
+      status: 'completed',
+      deleted: false,
+      updatedAt: nowIso(),
+    }]);
+    return key;
+  }
+
+  /** Removes the item's plays and pins it unwatched; the manual override beats older automated reports. */
+  async markUnwatched(key: string): Promise<void> {
+    const now = nowIso();
+    const plays = (await this.store.eventsFor(key)).filter((e) => !e.deleted);
+    await this.store.write('watch_events', plays.map((e) => ({ ...e, deleted: true, updatedAt: now })));
+    const cur = await this.store.get('canonical_media_state', key);
+    await this.store.write('canonical_media_state', [{ ...(cur ?? { canonicalKey: key, playCount: 0, hiddenFromProgress: false, deleted: false }), status: null, playCount: 0, maxProgressPct: 0, manualOverrideAt: now, updatedAt: now } as MediaState]);
+  }
+
+  /** Watchlist (plan_to_watch) and dropped are deliberate user choices, so they carry a manual override. */
+  async setStatus(ids: Ids & { title?: string | null }, status: StateStatus | null): Promise<string | null> {
+    const key = canonicalKey(ids);
+    if (!key) return null;
+    const now = nowIso();
+    const cur = await this.store.get('canonical_media_state', key);
+    await this.store.write('canonical_media_state', [{
+      ...(cur ?? { canonicalKey: key, playCount: 0, hiddenFromProgress: false, deleted: false }),
+      mediaType: ids.mediaType === 'show' ? 'series' : (ids.mediaType ?? cur?.mediaType ?? null),
+      tmdbId: ids.tmdbId ?? cur?.tmdbId ?? null,
+      imdbId: ids.imdbId ?? cur?.imdbId ?? null,
+      tvdbId: ids.tvdbId ?? cur?.tvdbId ?? null,
+      title: ids.title ?? cur?.title ?? null,
+      status,
+      manualOverrideAt: now,
+      deleted: false,
+      updatedAt: now,
+    } as MediaState]);
+    return key;
+  }
+
+  async update(key: string, patch: Partial<Pick<MediaState, 'userRating' | 'notes' | 'hiddenFromProgress' | 'deleted'>>): Promise<void> {
+    // Rating or noting an unwatched title creates its row without a manual override, so older imported plays still land.
+    const cur = (await this.store.get('canonical_media_state', key)) ?? ({ canonicalKey: key, status: null, playCount: 0, hiddenFromProgress: false, deleted: false } as MediaState);
+    await this.store.write('canonical_media_state', [{ ...cur, ...patch, updatedAt: nowIso() }]);
+  }
+
+  async saveList(list: Partial<CustomList> & { name: string }): Promise<string> {
+    const id = list.id ?? uuid();
+    const cur = list.id ? await this.store.get('custom_lists', list.id) : undefined;
+    await this.store.write('custom_lists', [{
+      isSmart: false,
+      exposeInStremio: false,
+      deleted: false,
+      ...cur,
+      ...list,
+      id,
+      slug: list.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 100),
+      updatedAt: nowIso(),
+    }]);
+    return id;
+  }
+
+  async deleteList(id: string): Promise<void> {
+    const cur = await this.store.get('custom_lists', id);
+    if (cur) await this.store.write('custom_lists', [{ ...cur, deleted: true, updatedAt: nowIso() }]);
+  }
+
+  async addToList(listId: string, key: string): Promise<void> {
+    const items = (await this.store.itemsOf(listId)).filter((i) => !i.deleted);
+    const rank = items.reduce((m, i) => Math.max(m, i.rankOrder ?? 0), 0) + 1;
+    const now = nowIso();
+    await this.store.write('list_items', [{ listId, canonicalKey: key, rankOrder: rank, addedAt: now, deleted: false, updatedAt: now }]);
+  }
+
+  async removeFromList(listId: string, key: string): Promise<void> {
+    const cur = await this.store.get('list_items', `${listId}|${key}`);
+    if (cur) await this.store.write('list_items', [{ ...cur, deleted: true, updatedAt: nowIso() }]);
+  }
+
+  /** Manual rank ordering: keys in their new order. */
+  async reorder(listId: string, keys: string[]): Promise<void> {
+    const now = nowIso();
+    const items = new Map((await this.store.itemsOf(listId)).map((i) => [i.canonicalKey, i]));
+    await this.store.write('list_items', keys.flatMap((k, i) => {
+      const cur = items.get(k);
+      return cur ? [{ ...cur, rankOrder: i + 1, updatedAt: now }] : [];
+    }));
+  }
+}

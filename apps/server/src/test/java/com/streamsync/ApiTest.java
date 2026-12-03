@@ -15,6 +15,8 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
 import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -37,6 +39,12 @@ abstract class ApiTest {
     JdbcClient db;
 
     private final HttpClient http = HttpClient.newHttpClient();
+
+    @DynamicPropertySource
+    static void tmdb(DynamicPropertyRegistry registry) {
+        registry.add("streamsync.tmdb.base-url", TmdbStub::baseUrl);
+        registry.add("streamsync.tmdb.token", () -> "test-token");
+    }
 
     /** headers: name/value pairs. */
     Res call(String method, String path, String bearer, Object body, String... headers) throws Exception {

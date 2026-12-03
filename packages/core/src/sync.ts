@@ -1,0 +1,206 @@
+import { z } from 'zod';
+import type { ApiClient } from './api';
+import { blind, open, seal, type Keys } from './e2ee';
+import { ENTITIES, type LocalStore } from './store';
+import {
+  CustomListSchema,
+  ListItemSchema,
+  MediaStateSchema,
+  PullResponseSchema,
+  WatchEventSchema,
+  type CustomList,
+  type Entity,
+  type EntityRow,
+  type LeaseRelease,
+  type ListItem,
+  type MediaState,
+  type Metadata,
+  type PushRequest,
+  type WatchEvent,
+} from './schemas';
+import { MetadataSchema } from './schemas';
+
+/** Server caps each entity array at 500 (lists at 100) per push. */
+const BATCH = 100;
+const EPOCH = '1970-01-01T00:00:00Z';
+const E2EE_LIST_PREFIX = 'e2ee:';
+
+const AccountSchema = z.object({ id: z.string(), email: z.string(), privacyMode: z.enum(['HYBRID', 'E2EE']), e2eeSalt: z.string().nullish() });
+export type Account = z.infer<typeof AccountSchema>;
+
+export interface SyncReport {
+  pushed: number;
+  pulled: number;
+  rev: number;
+  privacyMode: 'HYBRID' | 'E2EE';
+}
+
+/**
+ * Offline-first delta sync: drain sync_outbox to /sync/push, then page /sync/pull from the stored revision.
+ * Hybrid mode sends plaintext ids/status and encrypts notes; Strict E2EE seals whole rows and blinds their keys.
+ */
+export class SyncEngine {
+  constructor(
+    private store: LocalStore,
+    private api: ApiClient,
+    private opts: { deviceId: string; keys: () => Keys | null },
+  ) {}
+
+  async account(): Promise<Account> {
+    return this.api.request('GET', '/api/v1/account', undefined, AccountSchema);
+  }
+
+  async sync(releaseLease?: LeaseRelease): Promise<SyncReport> {
+    const { privacyMode } = await this.account();
+    const known = await this.store.getMeta('privacyMode');
+    if (known !== privacyMode) {
+      // The server dropped its copy on the switch: push everything again and pull from scratch.
+      if (known != null) await this.store.requeueAll();
+      await this.store.setMeta('sinceRev', '0');
+      await this.store.setMeta('privacyMode', privacyMode);
+    }
+    const keys = this.opts.keys();
+    if (privacyMode === 'E2EE' && !keys) throw new Error('E2EE_LOCKED');
+    const pushed = await this.push(privacyMode, keys, releaseLease);
+    const { pulled, rev } = await this.pull(privacyMode, keys);
+    await this.store.setMeta('lastSyncAt', new Date().toISOString());
+    return { pushed, pulled, rev, privacyMode };
+  }
+
+  async push(mode: 'HYBRID' | 'E2EE', keys: Keys | null, releaseLease?: LeaseRelease): Promise<number> {
+    let pushed = 0;
+    for (;;) {
+      const entries = await this.store.outbox(BATCH);
+      if (entries.length === 0) break;
+      const byEntity = new Map<Entity, Set<string>>();
+      for (const e of entries) {
+        // E2EE list items ride inside their list's sealed payload.
+        const [entity, key] = mode === 'E2EE' && e.entity === 'list_items' ? (['custom_lists', e.key.split('|')[0]!] as const) : [e.entity, e.key];
+        (byEntity.get(entity) ?? byEntity.set(entity, new Set()).get(entity)!).add(key);
+      }
+      const body: PushRequest = { deviceId: this.opts.deviceId };
+      for (const [entity, keySet] of byEntity) {
+        const rows = (await Promise.all([...keySet].map((k) => this.store.get(entity, k)))).filter((r) => r != null);
+        const wire = await Promise.all(rows.map((r) => this.toWire(entity, r as never, mode, keys)));
+        if (entity === 'watch_events') body.watchEvents = wire as WatchEvent[];
+        if (entity === 'canonical_media_state') body.mediaStates = wire as MediaState[];
+        if (entity === 'custom_lists') body.lists = wire as CustomList[];
+        if (entity === 'list_items') body.listItems = wire as ListItem[];
+      }
+      const last = entries.length < BATCH;
+      if (last && releaseLease) body.releaseLease = releaseLease;
+      await this.api.request('POST', '/api/v1/sync/push', body);
+      await this.store.ackOutbox(entries.at(-1)!.seq);
+      pushed += entries.length;
+      if (last) return pushed;
+    }
+    if (releaseLease) await this.api.request('POST', '/api/v1/sync/push', { deviceId: this.opts.deviceId, releaseLease });
+    return pushed;
+  }
+
+  async pull(mode: 'HYBRID' | 'E2EE', keys: Keys | null): Promise<{ pulled: number; rev: number }> {
+    let since = Number((await this.store.getMeta('sinceRev')) ?? 0);
+    let pulled = 0;
+    for (;;) {
+      const page = await this.api.request('GET', `/api/v1/sync/pull?sinceRev=${since}&limit=500`, undefined, PullResponseSchema);
+      const batch: { [E in Entity]?: EntityRow[E][] } = {
+        watch_events: page.watchEvents.map((r) => this.fromWire('watch_events', r, mode, keys)).filter((r) => r != null),
+        canonical_media_state: page.mediaStates.map((r) => this.fromWire('canonical_media_state', r, mode, keys)).filter((r) => r != null),
+        custom_lists: [],
+        list_items: page.listItems.map((r) => this.fromWire('list_items', r, mode, keys)).filter((r) => r != null),
+      };
+      for (const l of page.lists) {
+        const opened = this.openList(l, mode, keys);
+        if (!opened) continue;
+        batch.custom_lists!.push(opened.list);
+        batch.list_items!.push(...opened.items);
+      }
+      await this.store.applyRemote(batch, page.toRev);
+      pulled += ENTITIES.reduce((n, e) => n + (batch[e]?.length ?? 0), 0);
+      since = page.toRev;
+      if (!page.hasMore) return { pulled, rev: since };
+    }
+  }
+
+  private async toWire<E extends Entity>(entity: E, row: EntityRow[E], mode: 'HYBRID' | 'E2EE', keys: Keys | null): Promise<unknown> {
+    if (mode === 'HYBRID') {
+      if (entity !== 'canonical_media_state') return { ...row, syncRev: undefined };
+      const { notes, title: _title, ...rest } = row as MediaState;
+      return { ...rest, syncRev: undefined, encryptedNotes: keys && notes ? seal(keys, notes) : notes === '' ? null : rest.encryptedNotes };
+    }
+    const k = keys!;
+    const sealed = seal(k, JSON.stringify(row));
+    switch (entity) {
+      case 'watch_events': {
+        const e = row as WatchEvent;
+        return { clientEventId: blind(k, e.clientEventId), watchedAt: EPOCH, timestampPrecision: 'exact', deleted: e.deleted, updatedAt: e.updatedAt, encryptedPayload: sealed };
+      }
+      case 'canonical_media_state': {
+        const s = row as MediaState;
+        return { canonicalKey: blind(k, s.canonicalKey), playCount: 0, hiddenFromProgress: false, deleted: s.deleted, updatedAt: s.updatedAt, encryptedPayload: sealed };
+      }
+      default: {
+        // custom_lists has no payload column: the sealed list and its items travel in description.
+        const l = row as CustomList;
+        const items = await this.store.itemsOf(l.id);
+        return { id: l.id, deleted: l.deleted, updatedAt: l.updatedAt, description: E2EE_LIST_PREFIX + seal(k, JSON.stringify({ list: l, items })) };
+      }
+    }
+  }
+
+  private fromWire<E extends 'watch_events' | 'canonical_media_state' | 'list_items'>(entity: E, row: EntityRow[E], mode: 'HYBRID' | 'E2EE', keys: Keys | null): EntityRow[E] | null {
+    if (mode === 'HYBRID') {
+      if (entity !== 'canonical_media_state') return row;
+      const s = row as MediaState;
+      const notes = s.encryptedNotes && keys ? tryOpen(keys, s.encryptedNotes) : undefined;
+      return (notes != null ? { ...s, notes } : s) as EntityRow[E];
+    }
+    const sealed = (row as WatchEvent | MediaState).encryptedPayload;
+    if (entity === 'list_items' || !sealed || !keys) return null;
+    const json = tryOpen(keys, sealed);
+    if (json == null) return null;
+    const schema = entity === 'watch_events' ? WatchEventSchema : MediaStateSchema;
+    return { ...schema.parse(JSON.parse(json)), syncRev: row.syncRev } as EntityRow[E];
+  }
+
+  private openList(l: CustomList, mode: 'HYBRID' | 'E2EE', keys: Keys | null): { list: CustomList; items: ListItem[] } | null {
+    if (mode === 'HYBRID') return { list: l, items: [] };
+    if (!keys || !l.description?.startsWith(E2EE_LIST_PREFIX)) return null;
+    const json = tryOpen(keys, l.description.slice(E2EE_LIST_PREFIX.length));
+    if (json == null) return null;
+    const parsed = z.object({ list: CustomListSchema, items: z.array(ListItemSchema) }).parse(JSON.parse(json));
+    return { list: { ...parsed.list, syncRev: l.syncRev }, items: parsed.items };
+  }
+
+  /**
+   * Wrong-passphrase guard: tries the keys on the first sealed value the server holds.
+   * false = they do not open it; null = nothing sealed yet (any passphrase becomes the account's).
+   */
+  async checkKeys(keys: Keys): Promise<boolean | null> {
+    const page = await this.api.request('GET', '/api/v1/sync/pull?sinceRev=0&limit=200', undefined, PullResponseSchema);
+    const sealed =
+      page.mediaStates.map((s) => s.encryptedPayload ?? s.encryptedNotes).find((x) => x) ??
+      page.watchEvents.map((e) => e.encryptedPayload).find((x) => x) ??
+      page.lists.map((l) => (l.description?.startsWith(E2EE_LIST_PREFIX) ? l.description.slice(E2EE_LIST_PREFIX.length) : null)).find((x) => x);
+    return sealed ? tryOpen(keys, sealed) != null : null;
+  }
+
+  /** Metadata via the server's TMDB cache, stored locally for offline Up Next / Calendar / Stats. */
+  async refreshMetadata(key: string, type: 'movie' | 'tv', tmdbId: number): Promise<Metadata | null> {
+    try {
+      const meta = await this.api.request('GET', `/api/v1/metadata/${type}/${tmdbId}`, undefined, MetadataSchema);
+      await this.store.putDoc('media_metadata_cache', key, meta);
+      return meta;
+    } catch {
+      return null;
+    }
+  }
+}
+
+function tryOpen(keys: Keys, sealed: string): string | null {
+  try {
+    return open(keys, sealed);
+  } catch {
+    return null;
+  }
+}

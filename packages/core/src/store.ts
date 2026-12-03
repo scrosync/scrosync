@@ -1,0 +1,261 @@
+import type { CustomList, Entity, EntityRow, ListItem, MediaState, WatchEvent } from './schemas';
+import { lww, mergeMediaState, mergeWatchEvent } from './merge';
+
+export type SqlValue = string | number | null;
+
+/** The minimal async SQLite surface. Implemented by expo-sqlite (native + web OPFS) and node:sqlite (tests). */
+export interface SqlDriver {
+  exec(sql: string): Promise<void>;
+  run(sql: string, params?: SqlValue[]): Promise<void>;
+  all<T = Record<string, unknown>>(sql: string, params?: SqlValue[]): Promise<T[]>;
+  /** Runs fn atomically and exclusively; fn must use the driver it is given, not the outer one. */
+  tx<T>(fn: (db: SqlDriver) => Promise<T>): Promise<T>;
+}
+
+/**
+ * Wraps a raw connection so every statement and transaction runs one at a time. expo-sqlite's web
+ * transactions are not exclusive, and an interleaved write could otherwise land inside someone else's BEGIN.
+ */
+export function serialized(raw: Omit<SqlDriver, 'tx'> & { begin(): Promise<void>; commit(): Promise<void>; rollback(): Promise<void> }): SqlDriver {
+  let tail: Promise<unknown> = Promise.resolve();
+  const lock = <T>(fn: () => Promise<T>): Promise<T> => {
+    const next = tail.then(fn, fn);
+    tail = next.catch(() => undefined);
+    return next;
+  };
+  const inner: SqlDriver = { exec: raw.exec, run: raw.run, all: raw.all, tx: (fn) => fn(inner) };
+  return {
+    exec: (sql) => lock(() => raw.exec(sql)),
+    run: (sql, p) => lock(() => raw.run(sql, p)),
+    all: <T>(sql: string, p?: SqlValue[]) => lock(() => raw.all<T>(sql, p)),
+    tx: (fn) =>
+      lock(async () => {
+        await raw.begin();
+        try {
+          const result = await fn(inner);
+          await raw.commit();
+          return result;
+        } catch (e) {
+          await raw.rollback();
+          throw e;
+        }
+      }),
+  };
+}
+
+/**
+ * Rows are stored as JSON documents keyed like the server's unique keys. Screens compute Up Next, stats and
+ * smart lists in memory from these, which stays instant for personal-library sizes.
+ */
+const SCHEMA = `
+CREATE TABLE IF NOT EXISTS watch_events (key TEXT PRIMARY KEY, data TEXT NOT NULL, canonical_key TEXT);
+CREATE INDEX IF NOT EXISTS watch_events_ck ON watch_events (canonical_key);
+CREATE TABLE IF NOT EXISTS canonical_media_state (key TEXT PRIMARY KEY, data TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS custom_lists (key TEXT PRIMARY KEY, data TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS list_items (key TEXT PRIMARY KEY, data TEXT NOT NULL, list_id TEXT);
+CREATE TABLE IF NOT EXISTS media_metadata_cache (key TEXT PRIMARY KEY, data TEXT NOT NULL, refreshed_at TEXT);
+CREATE TABLE IF NOT EXISTS catalog_mappings (key TEXT PRIMARY KEY, data TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS rail_snapshots (key TEXT PRIMARY KEY, data TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS match_review (key TEXT PRIMARY KEY, data TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS sync_outbox (seq INTEGER PRIMARY KEY AUTOINCREMENT, entity TEXT NOT NULL, key TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v TEXT);
+`;
+
+export type DocTable = 'media_metadata_cache' | 'catalog_mappings' | 'rail_snapshots' | 'match_review';
+
+export const ENTITIES: Entity[] = ['watch_events', 'canonical_media_state', 'custom_lists', 'list_items'];
+
+export const keyOf: { [E in Entity]: (row: EntityRow[E]) => string } = {
+  watch_events: (r) => r.clientEventId,
+  canonical_media_state: (r) => r.canonicalKey,
+  custom_lists: (r) => r.id,
+  list_items: (r) => `${r.listId}|${r.canonicalKey}`,
+};
+
+const mergeOf: { [E in Entity]: (cur: EntityRow[E] | undefined, inc: EntityRow[E]) => EntityRow[E] } = {
+  watch_events: mergeWatchEvent,
+  canonical_media_state: mergeMediaState,
+  custom_lists: (c, i) => lww<CustomList>(c, i),
+  list_items: (c, i) => lww<ListItem>(c, i),
+};
+
+const TIMESTAMPS = ['watchedAt', 'updatedAt', 'firstWatchedAt', 'lastWatchedAt', 'manualOverrideAt', 'addedAt'] as const;
+
+/** One timestamp spelling everywhere, so local and server copies of a row compare equal. */
+function normalize<T extends object>(row: T): T {
+  const out = { ...row } as Record<string, unknown>;
+  for (const k of TIMESTAMPS) if (typeof out[k] === 'string') out[k] = new Date(out[k] as string).toISOString();
+  return out as T;
+}
+
+/** Fields the server never stores in comparable form: revision, local-only plaintext, and randomly-nonced ciphertext. */
+const NOT_COMPARED = new Set(['syncRev', 'notes', 'title', 'encryptedNotes', 'encryptedPayload']);
+const comparable = (row: object) =>
+  JSON.stringify(Object.entries(row).filter(([k, v]) => v != null && !NOT_COMPARED.has(k)).sort(([a], [b]) => a.localeCompare(b)));
+
+export interface OutboxEntry {
+  seq: number;
+  entity: Entity;
+  key: string;
+}
+
+export class LocalStore {
+  private listeners = new Set<() => void>();
+
+  constructor(readonly db: SqlDriver) {}
+
+  async init(): Promise<this> {
+    await this.db.exec(SCHEMA);
+    return this;
+  }
+
+  subscribe(fn: () => void): () => void {
+    this.listeners.add(fn);
+    return () => this.listeners.delete(fn);
+  }
+
+  private emit() {
+    for (const fn of this.listeners) fn();
+  }
+
+  async all<E extends Entity>(entity: E): Promise<EntityRow[E][]> {
+    const rows = await this.db.all<{ data: string }>(`SELECT data FROM ${entity}`);
+    return rows.map((r) => JSON.parse(r.data));
+  }
+
+  async get<E extends Entity>(entity: E, key: string, db: SqlDriver = this.db): Promise<EntityRow[E] | undefined> {
+    const rows = await db.all<{ data: string }>(`SELECT data FROM ${entity} WHERE key = ?`, [key]);
+    return rows[0] ? JSON.parse(rows[0].data) : undefined;
+  }
+
+  async eventsFor(canonicalKey: string): Promise<WatchEvent[]> {
+    const rows = await this.db.all<{ data: string }>('SELECT data FROM watch_events WHERE canonical_key = ?', [canonicalKey]);
+    return rows.map((r) => JSON.parse(r.data));
+  }
+
+  async itemsOf(listId: string): Promise<ListItem[]> {
+    const rows = await this.db.all<{ data: string }>('SELECT data FROM list_items WHERE list_id = ?', [listId]);
+    return rows.map((r) => JSON.parse(r.data));
+  }
+
+  private async upsert<E extends Entity>(db: SqlDriver, entity: E, incoming: EntityRow[E]): Promise<EntityRow[E]> {
+    const row = normalize(incoming);
+    const key = keyOf[entity](row);
+    const merged = mergeOf[entity](await this.get(entity, key, db), row);
+    const data = JSON.stringify(merged);
+    if (entity === 'watch_events') {
+      await db.run('INSERT OR REPLACE INTO watch_events (key, data, canonical_key) VALUES (?, ?, ?)', [key, data, (merged as WatchEvent).canonicalKey ?? null]);
+    } else if (entity === 'list_items') {
+      await db.run('INSERT OR REPLACE INTO list_items (key, data, list_id) VALUES (?, ?, ?)', [key, data, (merged as ListItem).listId]);
+    } else {
+      await db.run(`INSERT OR REPLACE INTO ${entity} (key, data) VALUES (?, ?)`, [key, data]);
+    }
+    return merged;
+  }
+
+  /** Local change: merge, persist and queue for push in one transaction. */
+  async write<E extends Entity>(entity: E, rows: EntityRow[E][]): Promise<void> {
+    if (rows.length === 0) return;
+    await this.db.tx(async (db) => {
+      for (const row of rows) {
+        await this.upsert(db, entity, row);
+        await db.run('INSERT INTO sync_outbox (entity, key) VALUES (?, ?)', [entity, keyOf[entity](row)]);
+      }
+    });
+    this.emit();
+  }
+
+  /**
+   * Rows pulled from the server, merged locally; sinceRev advances in the same transaction. A row whose merge
+   * differs from the server's copy (this device knew something the server did not) is queued to push back, which
+   * is how Strict E2EE rows, merged only by clients, converge.
+   */
+  async applyRemote(batch: { [E in Entity]?: EntityRow[E][] }, sinceRev: number): Promise<number> {
+    let diverged = 0;
+    await this.db.tx(async (db) => {
+      for (const entity of ENTITIES) {
+        for (const row of batch[entity] ?? []) {
+          const merged = await this.upsert(db, entity, row as never);
+          if (comparable(merged) !== comparable(normalize(row))) {
+            await db.run('INSERT INTO sync_outbox (entity, key) VALUES (?, ?)', [entity, keyOf[entity](row as never)]);
+            diverged++;
+          }
+        }
+      }
+      await this.setMetaRaw('sinceRev', String(sinceRev), db);
+    });
+    this.emit();
+    return diverged;
+  }
+
+  async outbox(limit = 1000): Promise<OutboxEntry[]> {
+    return this.db.all<OutboxEntry>('SELECT seq, entity, key FROM sync_outbox ORDER BY seq LIMIT ?', [limit]);
+  }
+
+  async ackOutbox(maxSeq: number): Promise<void> {
+    await this.db.run('DELETE FROM sync_outbox WHERE seq <= ?', [maxSeq]);
+  }
+
+  async outboxSize(): Promise<number> {
+    const rows = await this.db.all<{ n: number }>('SELECT count(*) AS n FROM sync_outbox');
+    return Number(rows[0]?.n ?? 0);
+  }
+
+  /** Queues every local row again (privacy mode switch: the server dropped its copy). */
+  async requeueAll(): Promise<void> {
+    await this.db.tx(async (db) => {
+      for (const entity of ENTITIES) await db.run(`INSERT INTO sync_outbox (entity, key) SELECT '${entity}', key FROM ${entity}`);
+    });
+  }
+
+  async getMeta(k: string): Promise<string | null> {
+    const rows = await this.db.all<{ v: string | null }>('SELECT v FROM meta WHERE k = ?', [k]);
+    return rows[0]?.v ?? null;
+  }
+
+  private async setMetaRaw(k: string, v: string | null, db: SqlDriver = this.db) {
+    await db.run('INSERT OR REPLACE INTO meta (k, v) VALUES (?, ?)', [k, v]);
+  }
+
+  async setMeta(k: string, v: string | null): Promise<void> {
+    await this.setMetaRaw(k, v);
+    this.emit();
+  }
+
+  async getDoc<T>(table: DocTable, key: string): Promise<T | undefined> {
+    const rows = await this.db.all<{ data: string }>(`SELECT data FROM ${table} WHERE key = ?`, [key]);
+    return rows[0] ? JSON.parse(rows[0].data) : undefined;
+  }
+
+  async allDocs<T>(table: DocTable): Promise<{ key: string; data: T }[]> {
+    const rows = await this.db.all<{ key: string; data: string }>(`SELECT key, data FROM ${table}`);
+    return rows.map((r) => ({ key: r.key, data: JSON.parse(r.data) }));
+  }
+
+  async putDoc(table: DocTable, key: string, data: unknown): Promise<void> {
+    if (table === 'media_metadata_cache') {
+      await this.db.run('INSERT OR REPLACE INTO media_metadata_cache (key, data, refreshed_at) VALUES (?, ?, ?)', [key, JSON.stringify(data), new Date().toISOString()]);
+    } else {
+      await this.db.run(`INSERT OR REPLACE INTO ${table} (key, data) VALUES (?, ?)`, [key, JSON.stringify(data)]);
+    }
+    this.emit();
+  }
+
+  async deleteDoc(table: DocTable, key: string): Promise<void> {
+    await this.db.run(`DELETE FROM ${table} WHERE key = ?`, [key]);
+    this.emit();
+  }
+
+  /** Sign-out: another account may sign in on this device next. */
+  async clear(): Promise<void> {
+    await this.db.tx(async (db) => {
+      for (const t of [...ENTITIES, 'media_metadata_cache', 'catalog_mappings', 'rail_snapshots', 'match_review', 'sync_outbox', 'meta']) await db.run(`DELETE FROM ${t}`);
+    });
+    this.emit();
+  }
+
+  /** Every media state, including deleted tombstones; callers filter. */
+  async states(): Promise<MediaState[]> {
+    return this.all('canonical_media_state');
+  }
+}

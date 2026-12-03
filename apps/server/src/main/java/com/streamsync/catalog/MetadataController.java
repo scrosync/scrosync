@@ -1,0 +1,33 @@
+package com.streamsync.catalog;
+
+import com.streamsync.ApiException;
+import com.streamsync.catalog.MetadataService.Metadata;
+import org.springframework.http.HttpStatus;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RestController;
+import tools.jackson.databind.JsonNode;
+
+@RestController
+@RequestMapping("/api/v1/metadata")
+class MetadataController {
+
+    private final MetadataService metadata;
+
+    MetadataController(MetadataService metadata) {
+        this.metadata = metadata;
+    }
+
+    @GetMapping("/{type:movie|tv}/{tmdbId}")
+    Metadata get(@PathVariable String type, @PathVariable int tmdbId) {
+        return metadata.get(tmdbId, type).orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "METADATA_NOT_FOUND"));
+    }
+
+    @GetMapping("/search")
+    JsonNode search(@RequestParam String q, @RequestParam(defaultValue = "multi") String type) {
+        if (!type.matches("movie|tv|multi")) throw new ApiException(HttpStatus.BAD_REQUEST, "INVALID_TYPE");
+        return metadata.search(q, type).orElseThrow(() -> new ApiException(HttpStatus.SERVICE_UNAVAILABLE, "TMDB_NOT_CONFIGURED"));
+    }
+}

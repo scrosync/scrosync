@@ -1,0 +1,78 @@
+import { sha256 } from '@noble/hashes/sha2.js';
+import { bytesToHex, utf8ToBytes } from '@noble/hashes/utils.js';
+import type { MediaType } from './schemas';
+
+export const sha256Hex = (s: string): string => bytesToHex(sha256(utf8ToBytes(s)));
+
+/** YYYY-MM-DD of an instant in the user's timezone. */
+export function localDateBucket(at: Date | string | number, timeZone: string): string {
+  // en-CA formats as YYYY-MM-DD.
+  return new Intl.DateTimeFormat('en-CA', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(at));
+}
+
+/**
+ * Deterministic SVOD play id: the same title seen again on the same local day is the same play,
+ * a later day is a genuine rewatch.
+ */
+export function svodEventId(provider: string, providerItemId: string, profileHash: string | null | undefined, watchedAt: string, timeZone: string): string {
+  return sha256Hex([provider, providerItemId, profileHash ?? '', localDateBucket(watchedAt, timeZone)].join('|'));
+}
+
+/** Live scrobbles/manual marks: one id per (source, item, minute). The 5-minute window dedupes near-duplicates. */
+export function scrobbleEventId(source: string, canonicalKey: string, watchedAt: string): string {
+  return sha256Hex([source, canonicalKey, Math.floor(Date.parse(watchedAt) / 60_000)].join('|'));
+}
+
+export interface Ids {
+  mediaType: MediaType | 'show' | null | undefined;
+  tmdbId?: number | null;
+  imdbId?: string | null;
+  tvdbId?: number | null;
+  season?: number | null;
+  episode?: number | null;
+}
+
+/**
+ * Stable cross-device key. Episodes are keyed by their SHOW's ids plus S/E. Preference: tmdb > imdb > tvdb.
+ * Must match CanonicalKeys.java on the server.
+ *   movie:tmdb:603   show:tmdb:1399   show:tmdb:1399:s1:e3
+ */
+export function canonicalKey(ids: Ids): string | null {
+  const scheme = ids.tmdbId != null ? `tmdb:${ids.tmdbId}` : ids.imdbId ? `imdb:${ids.imdbId}` : ids.tvdbId != null ? `tvdb:${ids.tvdbId}` : null;
+  if (!scheme) return null;
+  if (ids.mediaType === 'movie') return `movie:${scheme}`;
+  if (ids.mediaType === 'episode') {
+    if (ids.season == null || ids.episode == null) return null;
+    return `show:${scheme}:s${ids.season}:e${ids.episode}`;
+  }
+  return `show:${scheme}`;
+}
+
+export interface ParsedKey {
+  kind: 'movie' | 'show';
+  scheme: 'tmdb' | 'imdb' | 'tvdb';
+  id: string;
+  season?: number;
+  episode?: number;
+}
+
+export function parseCanonicalKey(key: string): ParsedKey | null {
+  const m = /^(movie|show):(tmdb|imdb|tvdb):([^:]+)(?::s(\d+):e(\d+))?$/.exec(key);
+  if (!m) return null;
+  return {
+    kind: m[1] as 'movie' | 'show',
+    scheme: m[2] as 'tmdb' | 'imdb' | 'tvdb',
+    id: m[3]!,
+    ...(m[4] != null ? { season: Number(m[4]), episode: Number(m[5]) } : {}),
+  };
+}
+
+/** The show-level key of an episode key (show:tmdb:1399:s1:e3 -> show:tmdb:1399). */
+export function showKeyOf(key: string): string | null {
+  const p = parseCanonicalKey(key);
+  return p?.kind === 'show' ? `show:${p.scheme}:${p.id}` : null;
+}
+
+export function uuid(): string {
+  return globalThis.crypto.randomUUID();
+}

@@ -1,0 +1,90 @@
+import { describe, expect, it } from 'vitest';
+import { Library } from '../src/library';
+import { LocalStore } from '../src/store';
+import { canonicalKey, svodEventId } from '../src/ids';
+import type { WatchEvent } from '../src/schemas';
+import { nodeDriver } from './nodeDriver';
+
+const fresh = async () => {
+  const store = await new LocalStore(nodeDriver()).init();
+  return { store, lib: new Library(store) };
+};
+
+const netflixPlay = (watchedAt: string): WatchEvent => ({
+  clientEventId: svodEventId('netflix', '80057281', 'profileA', watchedAt, 'Asia/Kolkata'),
+  canonicalKey: 'show:tmdb:66732:s1:e1',
+  provider: 'netflix',
+  providerItemId: '80057281',
+  mediaType: 'episode',
+  watchedAt,
+  timestampPrecision: 'day_only',
+  status: 'completed',
+  progressPct: 100,
+  deleted: false,
+  updatedAt: new Date().toISOString(),
+});
+
+describe('rewatch play counts', () => {
+  it('same SVOD title on the same local day is one play; a later day is a rewatch', async () => {
+    const { store, lib } = await fresh();
+    await lib.recordEvents([netflixPlay('2026-12-01T05:00:00Z'), netflixPlay('2026-12-01T14:00:00Z')]);
+    expect((await store.get('canonical_media_state', 'show:tmdb:66732:s1:e1'))?.playCount).toBe(1);
+    await lib.recordEvents([netflixPlay('2026-12-03T14:00:00Z')]);
+    const state = await store.get('canonical_media_state', 'show:tmdb:66732:s1:e1');
+    expect(state?.playCount).toBe(2);
+    // Same id, same precision: the later report wins (server rule: GREATEST(watched_at)).
+    expect(state?.firstWatchedAt).toBe('2026-12-01T14:00:00.000Z');
+    expect(state?.status).toBe('completed');
+  });
+
+  it('live scrobbles of the same item within 5 minutes collapse; 2 hours later is a separate play', async () => {
+    const { store, lib } = await fresh();
+    const ids = { mediaType: 'movie' as const, tmdbId: 603 };
+    await lib.markWatched(ids, '2026-12-01T20:00:00Z', 'jellyfin');
+    await lib.markWatched(ids, '2026-12-01T20:03:00Z', 'plex');
+    expect((await store.get('canonical_media_state', 'movie:tmdb:603'))?.playCount).toBe(1);
+    await lib.markWatched(ids, '2026-12-01T22:00:00Z', 'jellyfin');
+    expect((await store.get('canonical_media_state', 'movie:tmdb:603'))?.playCount).toBe(2);
+  });
+
+  it('unmarking removes plays and survives stale state; rating survives recomputation', async () => {
+    const { store, lib } = await fresh();
+    const key = (await lib.markWatched({ mediaType: 'movie', tmdbId: 603 }, '2026-12-01T20:00:00Z'))!;
+    await lib.update(key, { userRating: 9 });
+    await lib.markUnwatched(key);
+    let state = await store.get('canonical_media_state', key);
+    expect(state?.status).toBeNull();
+    expect(state?.playCount).toBe(0);
+    expect(state?.userRating).toBe(9);
+    await lib.markWatched({ mediaType: 'movie', tmdbId: 603 }, new Date(Date.now() + 60_000).toISOString());
+    state = await store.get('canonical_media_state', key);
+    expect(state?.status).toBe('completed');
+    expect(state?.playCount).toBe(1);
+    expect(state?.userRating).toBe(9);
+  });
+
+  it('rating an unwatched title creates its row without pinning it unwatched', async () => {
+    const { store, lib } = await fresh();
+    await lib.update('movie:tmdb:27205', { userRating: 7 });
+    expect(await store.get('canonical_media_state', 'movie:tmdb:27205')).toMatchObject({ userRating: 7, status: null });
+    expect((await store.get('canonical_media_state', 'movie:tmdb:27205'))?.manualOverrideAt ?? null).toBeNull();
+    // An older imported play still lands: no manual override shields it.
+    await lib.markWatched({ mediaType: 'movie', tmdbId: 27205 }, '2020-01-01T20:00:00Z', 'netflix');
+    expect(await store.get('canonical_media_state', 'movie:tmdb:27205')).toMatchObject({ userRating: 7, status: 'completed', playCount: 1 });
+  });
+
+  it('every local write is queued in the outbox transactionally', async () => {
+    const { store, lib } = await fresh();
+    await lib.markWatched({ mediaType: 'movie', tmdbId: 603 });
+    const entries = await store.outbox();
+    expect(entries.map((e) => e.entity).sort()).toEqual(['canonical_media_state', 'watch_events']);
+  });
+});
+
+describe('canonical keys', () => {
+  it('episodes key on the show id plus S/E, preferring tmdb', () => {
+    expect(canonicalKey({ mediaType: 'episode', tmdbId: 1399, imdbId: 'tt0944947', season: 1, episode: 3 })).toBe('show:tmdb:1399:s1:e3');
+    expect(canonicalKey({ mediaType: 'movie', imdbId: 'tt0133093' })).toBe('movie:imdb:tt0133093');
+    expect(canonicalKey({ mediaType: 'episode', tvdbId: 121361 })).toBeNull();
+  });
+});

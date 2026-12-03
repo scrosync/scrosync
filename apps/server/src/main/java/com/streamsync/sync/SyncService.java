@@ -37,6 +37,7 @@ public class SyncService {
     // syncRev is server-assigned: ignored on push, filled on pull.
 
     public record WatchEvent(@NotBlank @Size(max = 64) String clientEventId,
+                             @Size(max = 128) String canonicalKey,
                              @Size(max = 32) String provider,
                              @Size(max = 256) String providerItemId,
                              @Size(max = 64) String profileHash,
@@ -123,11 +124,13 @@ public class SyncService {
     private record Window(Long upTo, Long maxRev) {}
 
     private final JdbcClient db;
+    private final Revisions revisions;
     private final LeaseService leases;
     private final CatalogService catalog;
 
-    SyncService(JdbcClient db, LeaseService leases, CatalogService catalog) {
+    SyncService(JdbcClient db, Revisions revisions, LeaseService leases, CatalogService catalog) {
         this.db = db;
+        this.revisions = revisions;
         this.leases = leases;
         this.catalog = catalog;
     }
@@ -135,9 +138,7 @@ public class SyncService {
     /** Returns the revision now covering this push (unchanged if nothing user-scoped was written). */
     @Transactional
     public long push(UUID userId, PushRequest req) {
-        long current = db.sql("SELECT current_rev FROM user_sync_state WHERE user_id = :user FOR UPDATE")
-                .param("user", userId).query(Long.class).single();
-        long rev = current + 1;
+        long rev = revisions.next(userId);
         int written = 0;
         for (var e : req.watchEvents()) written += db.sql(UPSERT_EVENT).paramSource(params(e, userId, rev)).update();
         for (var s : req.mediaStates()) written += db.sql(UPSERT_STATE).paramSource(params(s, userId, rev)).update();
@@ -146,9 +147,27 @@ public class SyncService {
         for (var i : req.listItems()) written += db.sql(UPSERT_ITEM).paramSource(params(i, userId, rev)).update();
         req.mappings().forEach(catalog::upsert);
         if (req.releaseLease() != null) leases.release(userId, req.deviceId(), req.releaseLease());
-        if (written == 0) return current;
-        db.sql("UPDATE user_sync_state SET current_rev = :rev WHERE user_id = :user").param("rev", rev).param("user", userId).update();
+        if (written == 0) return rev - 1;
+        revisions.commit(userId, rev);
         return rev;
+    }
+
+    /**
+     * Switching privacy mode drops every synced row: plaintext must not survive a move to E2EE, and ciphertext
+     * is useless to the server in Hybrid. Clients notice the new mode and re-push their local copy from rev 0.
+     * The KDF salt can be set once and never changed, since changing it would orphan existing ciphertext.
+     */
+    @Transactional
+    public void changePrivacyMode(UUID userId, String mode, byte[] e2eeSalt) {
+        long rev = revisions.next(userId);
+        boolean changed = !revisions.privacyMode(userId).equals(mode);
+        db.sql("UPDATE users SET privacy_mode = :mode, e2ee_salt = COALESCE(e2ee_salt, :salt) WHERE id = :user")
+                .param("mode", mode).param("salt", e2eeSalt).param("user", userId).update();
+        if (!changed) return;
+        db.sql("DELETE FROM watch_events WHERE user_id = :user").param("user", userId).update();
+        db.sql("DELETE FROM canonical_media_state WHERE user_id = :user").param("user", userId).update();
+        db.sql("DELETE FROM custom_lists WHERE user_id = :user").param("user", userId).update();
+        revisions.commit(userId, rev);
     }
 
     /**
@@ -214,13 +233,14 @@ public class SyncService {
 
     // Merge rules (spec §7): status lattice, max progress, exact timestamps beat day_only/unknown, LWW tombstones.
     private static final String UPSERT_EVENT = """
-            INSERT INTO watch_events AS w (id, user_id, client_event_id, provider, provider_item_id, profile_hash, media_type,
+            INSERT INTO watch_events AS w (id, user_id, client_event_id, canonical_key, provider, provider_item_id, profile_hash, media_type,
                 title, series_title, season, episode, watched_at, timestamp_precision, progress_pct, status,
                 tmdb_id, imdb_id, tvdb_id, encrypted_payload, deleted, updated_at, sync_rev)
-            VALUES (gen_random_uuid(), :user, :clientEventId, :provider, :providerItemId, :profileHash, :mediaType,
+            VALUES (gen_random_uuid(), :user, :clientEventId, :canonicalKey, :provider, :providerItemId, :profileHash, :mediaType,
                 :title, :seriesTitle, :season, :episode, :watchedAt, COALESCE(:timestampPrecision, 'exact'), :progressPct, :status,
                 :tmdbId, :imdbId, :tvdbId, :encryptedPayload, :deleted, :updatedAt, :rev)
             ON CONFLICT (user_id, client_event_id) DO UPDATE SET
+                canonical_key = COALESCE(EXCLUDED.canonical_key, w.canonical_key),
                 provider = COALESCE(EXCLUDED.provider, w.provider),
                 provider_item_id = COALESCE(EXCLUDED.provider_item_id, w.provider_item_id),
                 profile_hash = COALESCE(EXCLUDED.profile_hash, w.profile_hash),

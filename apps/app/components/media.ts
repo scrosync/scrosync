@@ -1,0 +1,104 @@
+import { Alert, Platform } from 'react-native';
+import { parseCanonicalKey, showKeyOf, showProgress, type Ids, type MediaState, type Metadata, type SmartItem } from '@stream-sync/core';
+import type { LibraryData } from '@/storage/ServicesProvider';
+
+export function idsOf(key: string, meta?: Metadata): (Ids & { title?: string | null }) | null {
+  const p = parseCanonicalKey(key);
+  if (!p) return null;
+  return {
+    mediaType: p.kind === 'movie' ? 'movie' : p.season != null ? 'episode' : 'show',
+    tmdbId: p.scheme === 'tmdb' ? Number(p.id) : null,
+    imdbId: p.scheme === 'imdb' ? p.id : (meta?.imdbId ?? null),
+    tvdbId: p.scheme === 'tvdb' ? Number(p.id) : null,
+    season: p.season ?? null,
+    episode: p.episode ?? null,
+    title: meta?.title ?? null,
+  };
+}
+
+export function titleOf(key: string, state: MediaState | undefined, meta: Map<string, Metadata>): string {
+  const p = parseCanonicalKey(key);
+  const base = meta.get(showKeyOf(key) ?? key)?.title ?? state?.title ?? key;
+  return p?.season != null ? `${base} · S${p.season}E${p.episode}` : base;
+}
+
+export interface Entry extends SmartItem {
+  key: string;
+  title: string;
+  kind: 'movie' | 'show';
+  status: MediaState['status'] | null;
+  posterPath?: string | null;
+  lastWatchedAt: string;
+  playCount: number;
+  progressPct?: number;
+}
+
+/** Movies and shows (episodes folded into their show) for Library and smart lists. */
+export function libraryEntries(data: LibraryData, today: string): Entry[] {
+  const byKey = new Map<string, MediaState>();
+  const episodes = new Map<string, MediaState[]>();
+  for (const s of data.states) {
+    const show = showKeyOf(s.canonicalKey);
+    if (show) episodes.set(show, [...(episodes.get(show) ?? []), s]);
+    else byKey.set(s.canonicalKey, s);
+  }
+  const keys = new Set([...byKey.keys(), ...episodes.keys()]);
+  const out: Entry[] = [];
+  for (const key of keys) {
+    const p = parseCanonicalKey(key);
+    if (!p) continue;
+    const st = byKey.get(key);
+    const meta = data.meta.get(key);
+    const eps = (episodes.get(key) ?? []).filter((e) => e.status === 'completed');
+    let status = st?.status ?? null;
+    let progressPct: number | undefined;
+    if (p.kind === 'show' && eps.length > 0) {
+      const prog = meta ? showProgress(meta.episodes, new Set(eps.map((e) => `${e.season}:${e.episode}`)), { today }) : null;
+      progressPct = prog?.pct;
+      // A deliberate show-level choice (watchlist excluded: watching an episode moves it on) wins over derived progress.
+      if (status == null || status === 'plan_to_watch') status = prog && prog.aired > 0 && prog.watched >= prog.aired ? 'completed' : 'in_progress';
+    }
+    if (status == null && !st?.userRating && eps.length === 0) continue;
+    const last = [st?.lastWatchedAt, ...eps.map((e) => e.lastWatchedAt)].filter(Boolean).sort().at(-1) ?? st?.updatedAt ?? '';
+    out.push({
+      key,
+      title: meta?.title ?? st?.title ?? key,
+      kind: p.kind,
+      mediaType: p.kind === 'movie' ? 'movie' : 'show',
+      status,
+      posterPath: meta?.posterPath,
+      lastWatchedAt: last,
+      playCount: p.kind === 'movie' ? (st?.playCount ?? 0) : eps.length,
+      rating: st?.userRating ?? null,
+      runtime: meta?.runtimeMins ?? null,
+      genres: meta?.genres ?? [],
+      year: meta?.releaseDate ? Number(meta.releaseDate.slice(0, 4)) : null,
+      ...(progressPct != null ? { progressPct } : {}),
+    });
+  }
+  return out.sort((a, b) => b.lastWatchedAt.localeCompare(a.lastWatchedAt));
+}
+
+export const STATUS_LABEL: Record<string, string> = {
+  plan_to_watch: 'Watchlist',
+  in_progress: 'Watching',
+  completed: 'Completed',
+  dropped: 'Dropped',
+};
+
+/** RN-web's Alert.alert is a no-op, so the web build falls back to window.confirm. */
+export function confirm(title: string, message: string): Promise<boolean> {
+  if (Platform.OS === 'web') return Promise.resolve(globalThis.confirm(`${title}\n\n${message}`));
+  return new Promise((resolve) =>
+    Alert.alert(title, message, [
+      { text: 'Cancel', style: 'cancel', onPress: () => resolve(false) },
+      { text: 'Continue', style: 'destructive', onPress: () => resolve(true) },
+    ]),
+  );
+}
+
+/** Stremio deep link on native; the web app on web. */
+export function stremioUrl(imdbId: string, season?: number, episode?: number): string {
+  const path = season != null && episode != null ? `detail/series/${imdbId}/${imdbId}:${season}:${episode}` : `detail/series/${imdbId}`;
+  return Platform.OS === 'web' ? `https://web.stremio.com/#/${path}` : `stremio:///${path}`;
+}
