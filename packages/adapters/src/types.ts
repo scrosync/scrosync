@@ -1,0 +1,54 @@
+import * as z from 'zod';
+
+/** One watched (or in-progress) title as the provider reports it, before TMDB resolution. */
+export const SvodItemSchema = z.object({
+  provider: z.string(),
+  providerItemId: z.string().min(1),
+  profileHash: z.string().min(1),
+  kind: z.enum(['movie', 'episode']),
+  title: z.string(),
+  seriesTitle: z.string().nullish(),
+  seriesId: z.string().nullish(),
+  season: z.number().int().nullish(),
+  episode: z.number().int().nullish(),
+  /** Crunchyroll: matching uses series + absolute number + episode title, not merged season numbers. */
+  absoluteEpisode: z.number().int().nullish(),
+  episodeTitle: z.string().nullish(),
+  year: z.number().int().nullish(),
+  watchedAt: z.string(),
+  precision: z.enum(['exact', 'day_only', 'unknown']),
+  status: z.enum(['completed', 'in_progress']),
+  progressPct: z.number().min(0).max(100).nullish(),
+  /** Tier 2: high = seen at >= 85 %, inferred = deduced from the rail changing. */
+  confidence: z.enum(['high', 'inferred']).nullish(),
+});
+export type SvodItem = z.infer<typeof SvodItemSchema>;
+
+export const RailKind = z.enum(['movie', 'episode', 'live', 'sport', 'clip']);
+
+/** One tile of a Continue Watching rail. id is the current video; seriesId groups episodes of one show. */
+export const RailItemSchema = z.object({
+  id: z.string().min(1),
+  kind: RailKind,
+  title: z.string(),
+  seriesId: z.string().nullish(),
+  seriesTitle: z.string().nullish(),
+  season: z.number().int().nullish(),
+  episode: z.number().int().nullish(),
+  progressPct: z.number().min(0).max(100),
+});
+export type RailItem = z.infer<typeof RailItemSchema>;
+
+export interface RailSnapshot {
+  takenAt: string;
+  items: RailItem[];
+}
+
+/** Stored as provider_leases.checkpoint_json. */
+export const CheckpointSchema = z.object({
+  profileHash: z.string().nullish(),
+  lastWatchedAt: z.string().nullish(),
+  lastItemId: z.string().nullish(),
+  strikes: z.number().int().min(0).default(0),
+});
+export type Checkpoint = z.infer<typeof CheckpointSchema>;

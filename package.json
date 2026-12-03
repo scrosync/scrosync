@@ -1,10 +1,12 @@
 {
   "name": "stream-sync",
   "private": true,
+  "type": "module",
   "packageManager": "pnpm@12.26.0",
   "scripts": {
     "build": "turbo run build",
-    "test": "turbo run test"
+    "test": "turbo run test",
+    "sanitize-har": "node scripts/sanitize-har.ts"
   },
   "devDependencies": {
     "turbo": "^2.11.13"

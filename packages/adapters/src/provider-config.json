@@ -1,0 +1,36 @@
+{
+  "$comment": "Mutable provider paths and GraphQL ids live here, not in adapter code. verified=false means no real capture has confirmed the entry yet. Every rule is read-only; 'sensitive' rules are the only way past the global auth/account deny-list and must say why.",
+  "providers": {
+    "netflix": {
+      "tier": 1,
+      "verified": false,
+      "hosts": ["www.netflix.com"],
+      "allow": [
+        { "method": "GET", "path": "^/api/shakti/[^/]+/viewingactivity$" },
+        { "method": "GET", "path": "^/api/shakti/[^/]+/mylist$" }
+      ]
+    },
+    "primevideo": {
+      "tier": 1,
+      "verified": false,
+      "hosts": ["www.primevideo.com", "www.amazon.com", "www.amazon.co.uk", "www.amazon.de", "www.amazon.in"],
+      "allow": [{ "method": "GET", "path": "^/(region/[a-z]+/)?api/getWatchHistory" }]
+    },
+    "crunchyroll": {
+      "tier": 1,
+      "verified": false,
+      "hosts": ["www.crunchyroll.com"],
+      "allow": [
+        { "method": "POST", "path": "^/auth/v1/token$", "sensitive": "in-origin ephemeral bearer from the session cookie; the token never leaves the page" },
+        { "method": "GET", "path": "^/content/v2/[^/]+/watch-history$" }
+      ]
+    },
+    "youtube": { "tier": 1, "verified": false, "hosts": ["www.youtube.com"], "allow": [] },
+    "jiohotstar": { "tier": 2, "verified": false, "hosts": ["www.hotstar.com"], "allow": [], "excludeKinds": ["live", "sport", "clip"] },
+    "disneyplus": { "tier": 2, "verified": false, "hosts": ["www.disneyplus.com"], "allow": [], "excludeKinds": ["live", "sport", "clip"] },
+    "sonyliv": { "tier": 2, "verified": false, "hosts": ["www.sonyliv.com"], "allow": [] },
+    "zee5": { "tier": 2, "verified": false, "hosts": ["www.zee5.com"], "allow": [] },
+    "max": { "tier": 2, "verified": false, "hosts": ["play.max.com"], "allow": [] },
+    "appletv": { "tier": 2, "verified": false, "hosts": ["tv.apple.com"], "allow": [] }
+  }
+}
