@@ -98,7 +98,9 @@ export function Field(props: TextInputProps & { label: string }) {
 export function Poster({ path, size = 64 }: { path?: string | null; size?: number }) {
   const t = useTheme();
   const style = { width: size, height: size * 1.5, borderRadius: 6, backgroundColor: t.border };
-  return path ? <Image source={{ uri: `https://image.tmdb.org/t/p/w185${path}` }} style={style} contentFit="cover" accessibilityIgnoresInvertColors /> : <View style={style} />;
+  // TMDB paths are relative; the server's keyless fallback (TVmaze) stores absolute URLs.
+  const uri = path?.startsWith('https://') ? path : `https://image.tmdb.org/t/p/w185${path}`;
+  return path ? <Image source={{ uri }} style={style} contentFit="cover" accessibilityIgnoresInvertColors /> : <View style={style} />;
 }
 
 export function Bar({ pct }: { pct: number }) {

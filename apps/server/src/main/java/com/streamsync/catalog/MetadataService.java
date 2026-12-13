@@ -18,7 +18,10 @@ import tools.jackson.core.type.TypeReference;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
-/** Lazily refreshed (24h TTL) TMDB metadata: posters, runtimes, genres, episode air dates. No background crawling. */
+/**
+ * Lazily refreshed (24h TTL) TMDB metadata: posters, runtimes, genres, episode air dates. No background crawling.
+ * Without a TMDB token, {@link OpenMetadata} (Wikidata + TVmaze) answers instead, keyed by the same TMDB ids.
+ */
 @Service
 public class MetadataService {
 
@@ -41,11 +44,13 @@ public class MetadataService {
 
     private final JdbcClient db;
     private final TmdbClient tmdb;
+    private final OpenMetadata open;
     private final JsonMapper json;
 
-    MetadataService(JdbcClient db, TmdbClient tmdb, JsonMapper json) {
+    MetadataService(JdbcClient db, TmdbClient tmdb, OpenMetadata open, JsonMapper json) {
         this.db = db;
         this.tmdb = tmdb;
+        this.open = open;
         this.json = json;
     }
 
@@ -56,19 +61,21 @@ public class MetadataService {
                 FROM media_metadata_cache WHERE tmdb_id = :id AND media_type = :type
                 """).param("id", tmdbId).param("type", mediaType).query(Row.class).optional().map(this::toMetadata);
         boolean fresh = cached.isPresent() && cached.get().refreshedAt().isAfter(OffsetDateTime.now().minus(TTL));
-        if (fresh || !tmdb.enabled()) return cached;
+        if (fresh || (!tmdb.enabled() && !open.enabled())) return cached;
         try {
-            var metadata = mediaType.equals("tv") ? fetchShow(tmdbId) : fetchMovie(tmdbId);
-            save(metadata);
-            return Optional.of(metadata);
+            var metadata = tmdb.enabled() ? Optional.of(mediaType.equals("tv") ? fetchShow(tmdbId) : fetchMovie(tmdbId)) : open.fetch(tmdbId, mediaType);
+            if (metadata.isEmpty()) return cached;
+            save(metadata.get());
+            return metadata;
         } catch (RestClientException e) {
-            log.warn("TMDB refresh failed for {}/{}: {}", mediaType, tmdbId, e.getMessage());
+            log.warn("Metadata refresh failed for {}/{}: {}", mediaType, tmdbId, e.getMessage());
             return cached;
         }
     }
 
     public Optional<JsonNode> search(String query, String type, String language, Integer year) {
-        if (!tmdb.enabled()) return Optional.empty();
+        // Open fallback ignores year: TMDB uses it as a filter, the resolver's scoring already weighs it.
+        if (!tmdb.enabled()) return open.enabled() ? Optional.of(open.search(query, type, language)) : Optional.empty();
         var params = new java.util.HashMap<String, String>(Map.of("query", query));
         if (language != null) params.put("language", language);
         if (year != null && !type.equals("multi")) params.put(type.equals("movie") ? "year" : "first_air_date_year", year.toString());
@@ -77,7 +84,7 @@ public class MetadataService {
 
     /** Maps an episode-level IMDb/TVDB id (as Plex and Emby send) to its show and S/E. */
     public Optional<FoundEpisode> findEpisode(String externalId, String source) {
-        if (!tmdb.enabled()) return Optional.empty();
+        if (!tmdb.enabled()) return Optional.empty(); // shortcut: no keyless episode-id lookup (Wikidata rarely has episode items), add one if Plex/Emby users run without TMDB
         try {
             var hits = tmdb.get("/find/" + externalId, Map.of("external_source", source)).path("tv_episode_results");
             if (hits.isEmpty()) return Optional.empty();
@@ -91,8 +98,9 @@ public class MetadataService {
 
     /** TMDB id of a movie or show by IMDb/TVDB id. */
     public Optional<Integer> findTitle(String externalId, String source, String mediaType) {
-        if (!tmdb.enabled()) return Optional.empty();
+        if (!tmdb.enabled() && !open.enabled()) return Optional.empty();
         try {
+            if (!tmdb.enabled()) return open.findTitle(externalId, source, mediaType);
             var hits = tmdb.get("/find/" + externalId, Map.of("external_source", source))
                     .path(mediaType.equals("tv") ? "tv_results" : "movie_results");
             return hits.isEmpty() ? Optional.empty() : Optional.of(hits.get(0).get("id").asInt());

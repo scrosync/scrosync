@@ -145,7 +145,7 @@ class StremioAddonController {
         meta.put("id", id);
         meta.put("type", type);
         meta.put("name", m.title());
-        if (m.posterPath() != null) meta.put("poster", POSTER + m.posterPath());
+        if (m.posterPath() != null) meta.put("poster", poster(m.posterPath()));
         if (m.releaseDate() != null && m.releaseDate().length() >= 4) meta.put("releaseInfo", m.releaseDate().substring(0, 4));
         meta.put("genres", m.genres());
         if (m.runtimeMins() != null) meta.put("runtime", m.runtimeMins() + " min");
@@ -237,12 +237,17 @@ class StremioAddonController {
         return out;
     }
 
+    /** TMDB poster paths are relative; the keyless fallback (TVmaze) stores absolute URLs. */
+    private static String poster(String path) {
+        return path.startsWith("https://") ? path : POSTER + path;
+    }
+
     private Map<String, Object> preview(Item i, String type) {
         var m = new LinkedHashMap<String, Object>();
         m.put("id", i.imdbId() != null ? i.imdbId() : i.tmdbId() != null ? "streamsync:tmdb:" + i.tmdbId() : i.key());
         m.put("type", type);
         m.put("name", i.title() == null ? i.key() : i.title());
-        if (i.posterPath() != null) m.put("poster", POSTER + i.posterPath());
+        if (i.posterPath() != null) m.put("poster", poster(i.posterPath()));
         if (i.releaseDate() != null && i.releaseDate().length() >= 4) m.put("releaseInfo", i.releaseDate().substring(0, 4));
         if (!i.genres().isEmpty()) m.put("genres", i.genres());
         return m;

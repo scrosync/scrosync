@@ -109,7 +109,8 @@ be decrypted.
 | Variable | Purpose |
 | --- | --- |
 | `STREAMSYNC_MASTER_KEY` | base64 of 32 random bytes (`openssl rand -base64 32`); encrypts connector credentials. Required for connectors. |
-| `STREAMSYNC_TMDB_TOKEN` | TMDB read-access token; metadata, Up Next, id mapping. |
+| `STREAMSYNC_TMDB_TOKEN` | TMDB read-access token; metadata, Up Next, id mapping. Optional: without it the server falls back to Wikidata + TVmaze (below). |
+| `STREAMSYNC_OPEN_METADATA_ENABLED` | Default `true`. Keyless fallback when no TMDB token is set: Wikidata (CC0) for title search and TMDB/IMDb/TVDB ids, TVmaze (CC BY-SA) for show episodes, air dates and posters. Ids stay TMDB ids. Gaps: no movie posters or genres, no Plex/Emby episode-id lookup, weaker coverage of regional titles. Set `false` to keep titles from leaving the server when no TMDB token is set. |
 | `STREAMSYNC_TRAKT_CLIENT_ID`, `STREAMSYNC_TRAKT_CLIENT_SECRET` | Trakt app for the push bridge. |
 | `STREAMSYNC_SIMKL_CLIENT_ID` | SIMKL app for the push bridge. |
 | `STREAMSYNC_ANILIST_CLIENT_ID` | AniList app (implicit grant) for the push bridge. |

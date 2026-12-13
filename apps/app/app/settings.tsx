@@ -110,6 +110,9 @@ export default function Settings() {
           <Button small label="Save token" disabled={!tmdb.trim()} onPress={async () => (await secrets.set(TMDB_TOKEN, tmdb.trim()), setTmdb(''), setHasTmdb(true))} />
           {hasTmdb ? <Button small kind="plain" label="Remove token" onPress={async () => (await secrets.set(TMDB_TOKEN, null), setHasTmdb(false))} /> : null}
         </Row>
+        <T muted>
+          Metadata from TMDB. This product uses the TMDB API but is not endorsed or certified by TMDB. Servers without a TMDB token use Wikidata and TVmaze (CC BY-SA) instead.
+        </T>
       </Card>
       <Card>
         <H2>Account</H2>
