@@ -1,0 +1,346 @@
+{
+  "provider": "netflix",
+  "capturedAt": "2026-12-04",
+  "entries": [
+    {
+      "method": "POST",
+      "url": "https://www.netflix.com/graphql",
+      "status": 200,
+      "requestBody": {
+        "operationName": "ViewingHistoryPaginated",
+        "variables": {
+          "profileGuid": "[ID-1]",
+          "first": 6
+        },
+        "extensions": {
+          "persistedQuery": {
+            "id": "d17f5a15-6eff-464c-8099-1a1fe5a4d82c",
+            "version": 102
+          }
+        }
+      },
+      "body": {
+        "data": {
+          "profile": {
+            "__typename": "Profile",
+            "guid": "[ID-1]",
+            "viewingHistoryPaginated": {
+              "__typename": "ViewingHistoryConnection",
+              "edges": [
+                {
+                  "__typename": "ViewingHistoryEdge",
+                  "cursor": "MTc5NTk5NjQwMDAwMDo5MDAwMDAwMQ==",
+                  "node": {
+                    "__typename": "ProfileViewingHistoryRecord",
+                    "lastWatchedTimeMs": 1795996400000,
+                    "video": {
+                      "__typename": "Episode",
+                      "title": "Episode 1",
+                      "videoId": 90000001,
+                      "parentSeason": {
+                        "__typename": "Season",
+                        "title": "Limited Series",
+                        "videoId": 90000003
+                      },
+                      "parentShow": {
+                        "__typename": "Show",
+                        "title": "Synthetic Show A",
+                        "videoId": 90000002
+                      }
+                    }
+                  }
+                },
+                {
+                  "__typename": "ViewingHistoryEdge",
+                  "cursor": "MTc5NTk5MjgwMDAwMDo5MDAwMDAwNA==",
+                  "node": {
+                    "__typename": "ProfileViewingHistoryRecord",
+                    "lastWatchedTimeMs": 1795992800000,
+                    "video": {
+                      "__typename": "Episode",
+                      "title": "Episode 23",
+                      "videoId": 90000004,
+                      "parentSeason": {
+                        "__typename": "Season",
+                        "title": "Synthetic Show B",
+                        "videoId": 90000006
+                      },
+                      "parentShow": {
+                        "__typename": "Show",
+                        "title": "Synthetic Show B",
+                        "videoId": 90000005
+                      }
+                    }
+                  }
+                },
+                {
+                  "__typename": "ViewingHistoryEdge",
+                  "cursor": "MTc5NTk4OTIwMDAwMDo5MDAwMDAwNw==",
+                  "node": {
+                    "__typename": "ProfileViewingHistoryRecord",
+                    "lastWatchedTimeMs": 1795989200000,
+                    "video": {
+                      "__typename": "Episode",
+                      "title": "Episode 22",
+                      "videoId": 90000007,
+                      "parentSeason": {
+                        "__typename": "Season",
+                        "title": "Synthetic Show B",
+                        "videoId": 90000006
+                      },
+                      "parentShow": {
+                        "__typename": "Show",
+                        "title": "Synthetic Show B",
+                        "videoId": 90000005
+                      }
+                    }
+                  }
+                },
+                {
+                  "__typename": "ViewingHistoryEdge",
+                  "cursor": "MTc5NTk4NTYwMDAwMDo5MDAwMDAwOA==",
+                  "node": {
+                    "__typename": "ProfileViewingHistoryRecord",
+                    "lastWatchedTimeMs": 1795985600000,
+                    "video": {
+                      "__typename": "Movie",
+                      "title": "Synthetic Movie",
+                      "videoId": 90000008
+                    }
+                  }
+                },
+                {
+                  "__typename": "ViewingHistoryEdge",
+                  "cursor": "MTc5NTk4MjAwMDAwMDo5MDAwMDAwOQ==",
+                  "node": {
+                    "__typename": "ProfileViewingHistoryRecord",
+                    "lastWatchedTimeMs": 1795982000000,
+                    "video": {
+                      "__typename": "Episode",
+                      "title": "Synthetic Episode 1",
+                      "videoId": 90000009,
+                      "parentSeason": {
+                        "__typename": "Season",
+                        "title": "Synthetic Show C",
+                        "videoId": 90000011
+                      },
+                      "parentShow": {
+                        "__typename": "Show",
+                        "title": "Synthetic Show C",
+                        "videoId": 90000010
+                      }
+                    }
+                  }
+                },
+                {
+                  "__typename": "ViewingHistoryEdge",
+                  "cursor": "MTc5NTk3ODQwMDAwMDo5MDAwMDAxMg==",
+                  "node": {
+                    "__typename": "ProfileViewingHistoryRecord",
+                    "lastWatchedTimeMs": 1795978400000,
+                    "video": {
+                      "__typename": "Episode",
+                      "title": "Episode 5",
+                      "videoId": 90000012,
+                      "parentSeason": {
+                        "__typename": "Season",
+                        "title": "Synthetic Show D",
+                        "videoId": 90000014
+                      },
+                      "parentShow": {
+                        "__typename": "Show",
+                        "title": "Synthetic Show D",
+                        "videoId": 90000013
+                      }
+                    }
+                  }
+                }
+              ],
+              "pageInfo": {
+                "__typename": "PageInfo",
+                "endCursor": "MTc5NTk3ODQwMDAwMDo5MDAwMDAxMg==",
+                "hasNextPage": true
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "method": "POST",
+      "url": "https://www.netflix.com/graphql",
+      "status": 200,
+      "requestBody": {
+        "operationName": "ViewingHistoryPaginated",
+        "variables": {
+          "profileGuid": "[ID-1]",
+          "first": 6,
+          "after": "MTc5NTk3ODQwMDAwMDo5MDAwMDAxMg=="
+        },
+        "extensions": {
+          "persistedQuery": {
+            "id": "d17f5a15-6eff-464c-8099-1a1fe5a4d82c",
+            "version": 102
+          }
+        }
+      },
+      "body": {
+        "data": {
+          "profile": {
+            "__typename": "Profile",
+            "guid": "[ID-1]",
+            "viewingHistoryPaginated": {
+              "__typename": "ViewingHistoryConnection",
+              "edges": [
+                {
+                  "__typename": "ViewingHistoryEdge",
+                  "cursor": "MTc5NTk3NDgwMDAwMDo5MDAwMDAxNQ==",
+                  "node": {
+                    "__typename": "ProfileViewingHistoryRecord",
+                    "lastWatchedTimeMs": 1795974800000,
+                    "video": {
+                      "__typename": "Episode",
+                      "title": "Episode 4",
+                      "videoId": 90000015,
+                      "parentSeason": {
+                        "__typename": "Season",
+                        "title": "Synthetic Show D",
+                        "videoId": 90000014
+                      },
+                      "parentShow": {
+                        "__typename": "Show",
+                        "title": "Synthetic Show D",
+                        "videoId": 90000013
+                      }
+                    }
+                  }
+                },
+                {
+                  "__typename": "ViewingHistoryEdge",
+                  "cursor": "MTc5NTk3MTIwMDAwMDo5MDAwMDAxNg==",
+                  "node": {
+                    "__typename": "ProfileViewingHistoryRecord",
+                    "lastWatchedTimeMs": 1795971200000,
+                    "video": {
+                      "__typename": "Episode",
+                      "title": "Synthetic Episode 2",
+                      "videoId": 90000016,
+                      "parentSeason": {
+                        "__typename": "Season",
+                        "title": "Season 1",
+                        "videoId": 90000018
+                      },
+                      "parentShow": {
+                        "__typename": "Show",
+                        "title": "Synthetic Show E",
+                        "videoId": 90000017
+                      }
+                    }
+                  }
+                },
+                {
+                  "__typename": "ViewingHistoryEdge",
+                  "cursor": "MTc5NTk2NzYwMDAwMDo5MDAwMDAxOQ==",
+                  "node": {
+                    "__typename": "ProfileViewingHistoryRecord",
+                    "lastWatchedTimeMs": 1795967600000,
+                    "video": {
+                      "__typename": "Episode",
+                      "title": "Synthetic Episode 3",
+                      "videoId": 90000019,
+                      "parentSeason": {
+                        "__typename": "Season",
+                        "title": "Season 1",
+                        "videoId": 90000018
+                      },
+                      "parentShow": {
+                        "__typename": "Show",
+                        "title": "Synthetic Show E",
+                        "videoId": 90000017
+                      }
+                    }
+                  }
+                },
+                {
+                  "__typename": "ViewingHistoryEdge",
+                  "cursor": "MTc5NTk2NDAwMDAwMDo5MDAwMDAyMA==",
+                  "node": {
+                    "__typename": "ProfileViewingHistoryRecord",
+                    "lastWatchedTimeMs": 1795964000000,
+                    "video": {
+                      "__typename": "Episode",
+                      "title": "Synthetic Episode 4",
+                      "videoId": 90000020,
+                      "parentSeason": {
+                        "__typename": "Season",
+                        "title": "Season 1",
+                        "videoId": 90000018
+                      },
+                      "parentShow": {
+                        "__typename": "Show",
+                        "title": "Synthetic Show E",
+                        "videoId": 90000017
+                      }
+                    }
+                  }
+                },
+                {
+                  "__typename": "ViewingHistoryEdge",
+                  "cursor": "MTc5NTk2MDQwMDAwMDo5MDAwMDAyMQ==",
+                  "node": {
+                    "__typename": "ProfileViewingHistoryRecord",
+                    "lastWatchedTimeMs": 1795960400000,
+                    "video": {
+                      "__typename": "Episode",
+                      "title": "Synthetic Episode 5",
+                      "videoId": 90000021,
+                      "parentSeason": {
+                        "__typename": "Season",
+                        "title": "Season 1",
+                        "videoId": 90000018
+                      },
+                      "parentShow": {
+                        "__typename": "Show",
+                        "title": "Synthetic Show E",
+                        "videoId": 90000017
+                      }
+                    }
+                  }
+                },
+                {
+                  "__typename": "ViewingHistoryEdge",
+                  "cursor": "MTc5NTk1NjgwMDAwMDo5MDAwMDAyMg==",
+                  "node": {
+                    "__typename": "ProfileViewingHistoryRecord",
+                    "lastWatchedTimeMs": 1795956800000,
+                    "video": {
+                      "__typename": "Episode",
+                      "title": "Synthetic Episode 6",
+                      "videoId": 90000022,
+                      "parentSeason": {
+                        "__typename": "Season",
+                        "title": "Season 1",
+                        "videoId": 90000018
+                      },
+                      "parentShow": {
+                        "__typename": "Show",
+                        "title": "Synthetic Show E",
+                        "videoId": 90000017
+                      }
+                    }
+                  }
+                }
+              ],
+              "pageInfo": {
+                "__typename": "PageInfo",
+                "endCursor": "MTc5NTk1NjgwMDAwMDo5MDAwMDAyMg==",
+                "hasNextPage": true
+              }
+            }
+          }
+        }
+      }
+    }
+  ],
+  "note": "Synthetic: shape copied from a live capture on capturedAt; every title, id, cursor and timestamp replaced."
+}

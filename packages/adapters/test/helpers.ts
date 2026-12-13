@@ -4,14 +4,16 @@ import type { SvodItem } from '../src/types';
 
 export const PAGE = z.object({ items: z.array(z.object({ id: z.string(), title: z.string(), date: z.string() })) });
 
-/** Netflix-shaped fake: GET /api/shakti/b1/viewingactivity?pg=N until an empty page. */
+const OP = JSON.stringify({ operationName: 'ViewingHistoryPaginated', variables: {} });
+
+/** Netflix-shaped fake: POST /graphql?pg=N (an allowlisted read) until an empty page. */
 export const fakeHistory: Tier1Adapter = {
   provider: 'netflix',
   tier: 1,
   profile: () => 'guid',
   async *history(ctx) {
     for (let pg = ctx.mode === 'backfill' ? Number(ctx.checkpoint.backfillCursor ?? 0) : 0; ; pg++) {
-      const r = await ctx.fetchJson(`/api/shakti/b1/viewingactivity?pg=${pg}`, PAGE);
+      const r = await ctx.fetchJson(`/graphql?pg=${pg}`, PAGE, { method: 'POST', body: OP });
       if (!r.items.length) return;
       yield {
         items: r.items.map((i): SvodItem => ({ provider: 'netflix', providerItemId: i.id, profileHash: ctx.profileHash, kind: 'movie', title: i.title, watchedAt: i.date, precision: 'day_only', status: 'completed' })),
@@ -22,12 +24,15 @@ export const fakeHistory: Tier1Adapter = {
 };
 
 /** Serves a committed fixture's entries by method + path + query; anything else is a 404 the test will see. */
-export function replay(fixture: { entries: { method: string; url: string; status: number; body: unknown }[] }) {
+const cursor = (b: unknown) => (b as { variables?: { after?: string } } | undefined)?.variables?.after ?? null;
+
+/** Serves fixture entries by method + URL, and for GraphQL bodies also by the `after` cursor. */
+export function replay(fixture: { entries: { method: string; url: string; status: number; body: unknown; requestBody?: unknown }[] }) {
   const calls: string[] = [];
   const fetchImpl = (async (url: string, init?: RequestInit) => {
     calls.push(url);
     const u = new URL(url);
-    const hit = fixture.entries.find((e) => e.method === (init?.method ?? 'GET') && new URL(e.url).pathname === u.pathname && new URL(e.url).search === u.search);
+    const hit = fixture.entries.find((e) => e.method === (init?.method ?? 'GET') && new URL(e.url).pathname === u.pathname && new URL(e.url).search === u.search && (e.requestBody === undefined || cursor(e.requestBody) === cursor(JSON.parse(String(init?.body)))));
     return hit ? json(hit.body, hit.status) : json({ error: 'not in fixture' }, 404);
   }) as unknown as typeof fetch;
   return { fetch: fetchImpl, calls };

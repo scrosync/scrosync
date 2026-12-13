@@ -17,7 +17,7 @@ zero-retry circuit breaker. Results are matched to TMDB/IMDb by `packages/resolv
 
 | Provider | Adapter | Verified |
 | --- | --- | --- |
-| Netflix | Tier 1: viewing activity (day precision) + My List | **No** — `netflix.synthetic.json` (hand-written). My List endpoint is a placeholder. |
+| Netflix | Tier 1: watch history via the page's persisted GraphQL query `ViewingHistoryPaginated` (exact last-watched time, 20 per page). No progress (every entry counts as completed), no My List | **Yes** (2026-12-04) — `netflix.json` sanitized capture of `/settings/viewed`; live incremental run: 2 requests, 40 items, no drift. Named seasons (not "Season N") leave the season unknown for the resolver. |
 | Prime Video | Tier 1: watch history; regional `/region/xx` and Amazon `/gp/video` routing, episode → season → series GTI walk, trailers and unplayed rentals dropped | **No** — `primevideo.synthetic.json`; endpoint and profile global are placeholders. |
 | JioHotstar | Tier 2: Continue Watching rail diff; live, sport and clips ignored | **No** — `jiohotstar.synthetic.json` (three hand-written days); endpoint is a placeholder. |
 | Disney+ | Tier 2: Continue Watching rail diff; live, sport and extras ignored | **No** — `disneyplus.synthetic.json`; endpoint is a placeholder. |

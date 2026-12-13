@@ -20,6 +20,7 @@ public class AuthService {
 
     static final Duration ACCESS_TTL = Duration.ofMinutes(15);
     static final Duration REFRESH_TTL = Duration.ofDays(30);
+    static final Duration REUSE_GRACE = Duration.ofSeconds(30);
 
     /** refreshToken is null when it travels in the HttpOnly cookie instead (web). */
     public record Session(UUID userId, String accessToken, long expiresIn,
@@ -27,7 +28,7 @@ public class AuthService {
 
     private record Credential(UUID id, String passwordHash) {}
 
-    private record StoredRefresh(UUID id, UUID userId, UUID familyId, OffsetDateTime expiresAt, boolean revoked) {}
+    private record StoredRefresh(UUID id, UUID userId, UUID familyId, OffsetDateTime expiresAt, boolean revoked, boolean justRotated) {}
 
     private final JdbcClient db;
     private final PasswordEncoder passwords;
@@ -64,14 +65,22 @@ public class AuthService {
     /**
      * Rotates a refresh token. Presenting an already-rotated token means it leaked (or two clients share it):
      * the whole family is revoked, so the attacker's and the victim's copies both die.
+     * Exception: within REUSE_GRACE of the rotation, while its successor is unused, the old token gets another
+     * successor. A reloaded browser tab cancels the in-flight refresh after the server rotated but before the new
+     * cookie landed, and would otherwise sign the user out.
      * noRollbackFor keeps that revocation committed while the 401 propagates.
      */
     @Transactional(noRollbackFor = ApiException.class)
     public Session refresh(String rawToken) {
         // FOR UPDATE serializes concurrent use of one token: the loser sees revoked=true and trips reuse detection.
-        var token = db.sql("SELECT id, user_id, family_id, expires_at, revoked FROM refresh_tokens WHERE token_hash = :hash FOR UPDATE")
-                .param("hash", Tokens.sha256(rawToken)).query(StoredRefresh.class).optional()
+        var token = db.sql("""
+                        SELECT t.id, t.user_id, t.family_id, t.expires_at, t.revoked,
+                               coalesce(n.created_at > now() - make_interval(secs => :grace) AND NOT n.revoked, false) AS just_rotated
+                        FROM refresh_tokens t LEFT JOIN refresh_tokens n ON n.id = t.replaced_by_id
+                        WHERE t.token_hash = :hash FOR UPDATE OF t""")
+                .param("hash", Tokens.sha256(rawToken)).param("grace", REUSE_GRACE.toSeconds()).query(StoredRefresh.class).optional()
                 .orElseThrow(() -> new ApiException(HttpStatus.UNAUTHORIZED, "INVALID_REFRESH_TOKEN"));
+        if (token.justRotated() && token.expiresAt().isAfter(OffsetDateTime.now())) return issue(token.userId(), token.familyId());
         if (token.revoked()) {
             db.sql("UPDATE refresh_tokens SET revoked = true WHERE family_id = :family").param("family", token.familyId()).update();
             throw new ApiException(HttpStatus.UNAUTHORIZED, "TOKEN_REUSE_DETECTED");

@@ -29,6 +29,11 @@ class AuthFlowTest extends ApiTest {
         String second = rotated.body().get("refreshToken").asString();
         assertThat(second).isNotEqualTo(first);
 
+        // A reloaded tab may lose the rotated cookie: right after rotation the old token still gets a successor.
+        assertThat(refresh(first).status()).isEqualTo(200);
+
+        db.sql("UPDATE refresh_tokens SET created_at = created_at - interval '1 minute' WHERE user_id = :u")
+                .param("u", UUID.fromString(session.get("userId").asString())).update();
         var replay = refresh(first);
         assertThat(replay.status()).isEqualTo(401);
         assertThat(replay.body().get("error").asString()).isEqualTo("TOKEN_REUSE_DETECTED");

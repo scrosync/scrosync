@@ -1,70 +1,63 @@
 import * as z from 'zod';
-import { shape } from '../drift';
 import { endpoint } from '../config';
-import { SchemaDriftError } from '../errors';
 import type { AdapterContext, HistoryPage, Tier1Adapter } from '../runner';
 import type { SvodItem } from '../types';
 
-// verified:false: field names follow Netflix's public viewing-activity JSON as documented by its own CSV export
-// and community tools; confirm against the one-shot capture before trusting it. Unknown fields are ignored.
-const Viewed = z.object({
-  movieID: z.number(),
-  title: z.string(),
-  series: z.number().optional(),
-  seriesTitle: z.string().optional(),
-  seasonDescriptor: z.string().optional(),
-  episodeTitle: z.string().optional(),
-  /** Epoch ms; Netflix only resolves the day, so precision is day_only. */
-  date: z.number(),
-  bookmark: z.number().optional(),
-  duration: z.number().optional(),
+// Captured 2026-12-04 from www.netflix.com/settings/viewed (fixture netflix.json): the page reads history through a
+// persisted GraphQL query. Netflix rotates the id on deploys; an unknown id answers without `data`, which fails the
+// schema below, so the run pauses as SCHEMA_DRIFT_PAUSED instead of guessing.
+const HISTORY_QUERY = { id: 'd17f5a15-6eff-464c-8099-1a1fe5a4d82c', version: 102 };
+
+const Ref = z.object({ title: z.string(), videoId: z.number() });
+const Node = z.object({
+  /** Epoch ms of the last play. */
+  lastWatchedTimeMs: z.number(),
+  video: z.object({ title: z.string(), videoId: z.number(), parentSeason: Ref.nullish(), parentShow: Ref.nullish() }),
 });
-type Viewed = z.infer<typeof Viewed>;
-const ViewingActivity = z.object({ viewedItems: z.array(Viewed) });
-// Placeholder shape for My List until the capture shows the real one.
-const MyList = z.object({ items: z.array(z.object({ id: z.number(), title: z.string(), type: z.enum(['movie', 'show']) })) });
+type Node = z.infer<typeof Node>;
+// pageInfo.hasNextPage is not read: a short page or a missing cursor ends the history.
+const History = z.object({
+  data: z.object({
+    profile: z.object({
+      viewingHistoryPaginated: z.object({ edges: z.array(z.object({ node: Node })), pageInfo: z.object({ endCursor: z.string().nullish() }) }),
+    }),
+  }),
+});
 
 export const PAGE_SIZE = 20;
-const COMPLETE_RATIO = 0.8;
 
 interface Models {
   userInfo?: { data?: { guid?: string } };
-  serverDefs?: { data?: { BUILD_IDENTIFIER?: string } };
 }
-const models = (): Models | undefined => (globalThis as { netflix?: { reactContext?: { models?: Models } } }).netflix?.reactContext?.models;
+const profileGuid = (): string | null =>
+  (globalThis as { netflix?: { reactContext?: { models?: Models } } }).netflix?.reactContext?.models?.userInfo?.data?.guid ?? null;
 
-function buildId(): string {
-  const id = models()?.serverDefs?.data?.BUILD_IDENTIFIER;
-  if (!id) throw new SchemaDriftError([{ path: 'netflix.reactContext.models.serverDefs.data.BUILD_IDENTIFIER', message: 'missing' }], shape(models() ?? null));
-  return id;
-}
-
-/** "Season 2" -> 2. "Limited Series", "Part 1" and "Volume 3" are not season numbers. */
-export function seasonNumber(descriptor: string | undefined): number | null {
+/** "Season 2" -> 2. Named seasons ("Limited Series", "Part 1", a subtitle) are not season numbers. */
+export function seasonNumber(descriptor: string | undefined | null): number | null {
   if (!descriptor || /part|vol/i.test(descriptor)) return null;
   const m = /\d+/.exec(descriptor);
   return m ? Number(m[0]) : null;
 }
 
-export function toItem(v: Viewed, profileHash: string): SvodItem {
-  const isEpisode = v.series != null;
-  const pct = v.duration ? Math.min(100, Math.round((100 * (v.bookmark ?? 0)) / v.duration)) : null;
+export function toItem(n: Node, profileHash: string): SvodItem {
+  const show = n.video.parentShow;
   return {
     provider: 'netflix',
-    providerItemId: String(v.movieID),
+    providerItemId: String(n.video.videoId),
     profileHash,
-    kind: isEpisode ? 'episode' : 'movie',
-    title: isEpisode ? (v.seriesTitle ?? v.title) : v.title,
-    seriesTitle: isEpisode ? (v.seriesTitle ?? null) : null,
-    seriesId: isEpisode ? String(v.series) : null,
-    season: isEpisode ? seasonNumber(v.seasonDescriptor) : null,
-    // Viewing activity carries no episode number: the resolver matches episodeTitle within the season.
+    kind: show ? 'episode' : 'movie',
+    title: show ? show.title : n.video.title,
+    seriesTitle: show ? show.title : null,
+    seriesId: show ? String(show.videoId) : null,
+    season: show ? seasonNumber(n.video.parentSeason?.title) : null,
+    // History carries no episode number: the resolver matches the episode title within the season.
     episode: null,
-    episodeTitle: isEpisode ? (v.episodeTitle ?? null) : null,
-    watchedAt: new Date(v.date).toISOString(),
-    precision: 'day_only',
-    status: pct == null || pct >= COMPLETE_RATIO * 100 ? 'completed' : 'in_progress',
-    progressPct: pct,
+    episodeTitle: show ? n.video.title : null,
+    watchedAt: new Date(n.lastWatchedTimeMs).toISOString(),
+    precision: 'exact',
+    // shortcut: history has no progress, so a started-and-abandoned title counts as completed; read progress if a later capture exposes it.
+    status: 'completed',
+    progressPct: null,
   };
 }
 
@@ -72,32 +65,21 @@ export const netflix: Tier1Adapter = {
   provider: 'netflix',
   tier: 1,
   // The profile the page is signed into right now. Never switches or enumerates profiles.
-  profile: () => models()?.userInfo?.data?.guid ?? null,
+  profile: profileGuid,
   async *history(ctx: AdapterContext): AsyncIterable<HistoryPage> {
-    const build = buildId();
-    const start = ctx.mode === 'backfill' ? Number(ctx.checkpoint.backfillCursor ?? 0) : 0;
-    for (let pg = start; ; pg++) {
-      const r = await ctx.fetchJson(`${endpoint('netflix', 'viewingActivity', { build })}?pg=${pg}&pgSize=${PAGE_SIZE}`, ViewingActivity);
-      const last = r.viewedItems.length < PAGE_SIZE;
-      yield { items: r.viewedItems.map((v) => toItem(v, ctx.profileHash)), next: last ? null : String(pg + 1) };
-      if (last) return;
+    let after = ctx.mode === 'backfill' ? (ctx.checkpoint.backfillCursor ?? null) : null;
+    for (;;) {
+      const body = JSON.stringify({
+        operationName: 'ViewingHistoryPaginated',
+        variables: { profileGuid: profileGuid(), first: PAGE_SIZE, ...(after ? { after } : {}) },
+        extensions: { persistedQuery: HISTORY_QUERY },
+      });
+      const r = await ctx.fetchJson(endpoint('netflix', 'graphql'), History, { method: 'POST', body, headers: { 'content-type': 'application/json' } });
+      const page = r.data.profile.viewingHistoryPaginated;
+      const next = page.edges.length < PAGE_SIZE || !page.pageInfo.endCursor ? null : page.pageInfo.endCursor;
+      yield { items: page.edges.map((e) => toItem(e.node, ctx.profileHash)), next };
+      if (!next) return;
+      after = next;
     }
-  },
-  async watchlist(ctx) {
-    const r = await ctx.fetchJson(endpoint('netflix', 'myList', { build: buildId() }), MyList);
-    const at = ctx.now.toISOString();
-    return r.items.map((i): SvodItem => ({
-      provider: 'netflix',
-      // Shows on My List are the series id; episodes never appear there.
-      providerItemId: String(i.id),
-      profileHash: ctx.profileHash,
-      kind: i.type === 'movie' ? 'movie' : 'episode',
-      title: i.title,
-      seriesTitle: i.type === 'show' ? i.title : null,
-      seriesId: i.type === 'show' ? String(i.id) : null,
-      watchedAt: at,
-      precision: 'unknown',
-      status: 'watchlist',
-    }));
   },
 };

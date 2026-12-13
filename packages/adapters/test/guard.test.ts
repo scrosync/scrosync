@@ -25,12 +25,16 @@ describe('read-only fetch guard', () => {
     expect(calls).toHaveLength(0);
   });
 
-  it('rejects writes, mutations and header spoofing', async () => {
+  const history = JSON.stringify({ operationName: 'ViewingHistoryPaginated', variables: { first: 20 }, extensions: { persistedQuery: { id: 'x', version: 1 } } });
+
+  it('rejects writes, mutations, unlisted operations and header spoofing', async () => {
     const { fetch, calls } = scripted(json({}));
     const g = guardedFetch(netflix, unlimited, 'https://www.netflix.com', fetch);
-    await expect(g('/api/shakti/b1/viewingactivity', { method: 'POST', body: '{}' })).rejects.toBeInstanceOf(SecurityViolationError);
-    await expect(g('/api/shakti/b1/viewingactivity', { headers: { 'User-Agent': 'Mozilla/5.0 spoof' } })).rejects.toBeInstanceOf(SecurityViolationError);
-    await expect(g('/api/shakti/b1/viewingactivity', { headers: { Cookie: 'a=b' } })).rejects.toBeInstanceOf(SecurityViolationError);
+    await expect(g('/graphql')).rejects.toBeInstanceOf(SecurityViolationError);
+    await expect(g('/graphql', { method: 'POST', body: JSON.stringify({ operationName: 'RemoveFromViewingHistory', extensions: {} }) })).rejects.toBeInstanceOf(SecurityViolationError);
+    await expect(g('/graphql', { method: 'POST', body: JSON.stringify([JSON.parse(history), { operationName: 'SetRating' }]) })).rejects.toBeInstanceOf(SecurityViolationError);
+    await expect(g('/graphql', { method: 'POST', body: history, headers: { 'User-Agent': 'Mozilla/5.0 spoof' } })).rejects.toBeInstanceOf(SecurityViolationError);
+    await expect(g('/graphql', { method: 'POST', body: history, headers: { Cookie: 'a=b' } })).rejects.toBeInstanceOf(SecurityViolationError);
     const max = guardedFetch(gql, unlimited, 'https://play.max.com', fetch);
     await expect(max('/graphql', { method: 'POST', body: JSON.stringify({ query: 'mutation { removeFromHistory(id: 1) }' }) })).rejects.toBeInstanceOf(SecurityViolationError);
     await expect(max('/graphql', { method: 'POST', body: JSON.stringify({ query: 'query Q { a } mutation M { b }' }) })).rejects.toBeInstanceOf(SecurityViolationError);
@@ -41,8 +45,8 @@ describe('read-only fetch guard', () => {
 
   it('sends allowed reads in-origin with the page credentials', async () => {
     const { fetch, calls } = scripted(json({ ok: true }));
-    await guardedFetch(netflix, unlimited, 'https://www.netflix.com', fetch)('/api/shakti/b1/viewingactivity?pg=0');
-    expect(calls[0]!.url).toBe('https://www.netflix.com/api/shakti/b1/viewingactivity?pg=0');
+    await guardedFetch(netflix, unlimited, 'https://www.netflix.com', fetch)('/graphql', { method: 'POST', body: history });
+    expect(calls[0]!.url).toBe('https://www.netflix.com/graphql');
     expect(calls[0]!.init?.credentials).toBe('include');
     expect(calls[0]!.init?.headers).toBeUndefined();
   });

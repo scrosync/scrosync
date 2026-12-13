@@ -6,6 +6,8 @@ export const RuleSchema = z.object({
   path: z.string(),
   /** POST only: a GraphQL endpoint. The body must hold a query (never a mutation). */
   graphql: z.boolean().optional(),
+  /** Persisted GraphQL (no query text to inspect): only these operationNames may be sent. */
+  operations: z.array(z.string()).min(1).optional(),
   /** Exempts this one rule from the global auth/account deny-list; the string is the justification. */
   sensitive: z.string().min(10).optional(),
 });

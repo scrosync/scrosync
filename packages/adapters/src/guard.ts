@@ -50,6 +50,7 @@ export function check(config: ProviderConfig, url: URL, method: string, init: { 
     if (FORBIDDEN_HEADERS.test(name)) throw new SecurityViolationError(`header may not be overridden: ${name}`);
   }
   if (method === 'POST' && rule.graphql && isMutation(init.body)) throw new SecurityViolationError('GraphQL mutation');
+  if (rule.operations && !operationsAllowed(init.body, rule.operations)) throw new SecurityViolationError('GraphQL operation not allowlisted');
   if (method === 'POST' && !rule.graphql && !rule.sensitive) throw new SecurityViolationError('POST outside a read-only GraphQL rule');
 }
 
@@ -67,6 +68,15 @@ function isMutation(body: string | undefined): boolean {
     });
   } catch {
     return true;
+  }
+}
+
+function operationsAllowed(body: string | undefined, allowed: string[]): boolean {
+  try {
+    const parsed: unknown = JSON.parse(body ?? '');
+    return (Array.isArray(parsed) ? parsed : [parsed]).every((op) => allowed.includes((op as { operationName?: string })?.operationName ?? ''));
+  } catch {
+    return false;
   }
 }
 

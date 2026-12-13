@@ -2,7 +2,6 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { netflix, runAdapter } from '@stream-sync/adapters';
 import { ApiClient, Library, LeaseResultSchema, LocalStore, MappingSchema, SyncEngine, type Mapping } from '@stream-sync/core';
 import * as z from 'zod';
-import fixture from '../../adapters/__fixtures__/netflix.synthetic.json';
 import { replay } from '../../adapters/test/helpers';
 import { nodeDriver } from '../../core/test/nodeDriver';
 import { Resolver, ingest, type TmdbSource } from '../src';
@@ -10,7 +9,9 @@ import { Resolver, ingest, type TmdbSource } from '../src';
 /**
  * M5 gate, offline half, against a real server: STREAMSYNC_E2E_URL=http://localhost:8080 (./gradlew bootTestRun).
  * The live half (one real 1-page Netflix sync in the browser) needs the user's own signed-in session and is not automated.
- * Here the adapter reads the synthetic fixture through the same runner the in-page bundle uses.
+ * Here the adapter reads a synthetic page, in the shape of the 2026-12-04 capture, through the same runner the in-page
+ * bundle uses. Netflix history carries no progress and My List is not read, so the Stremio Continue Watching and
+ * Watchlist catalogs are covered by the server's StremioAddonTest instead.
  */
 const BASE = process.env.STREAMSYNC_E2E_URL;
 
@@ -20,14 +21,41 @@ const l3: TmdbSource = {
     const hits: Record<string, { tmdbId: number; mediaType: 'movie' | 'series'; title: string; year: number }> = {
       'Synthetic Movie': { tmdbId: 603, mediaType: 'movie', title: 'Synthetic Movie', year: 1999 },
       'Synthetic Show': { tmdbId: 1399, mediaType: 'series', title: 'Synthetic Show', year: 2011 },
-      'Synthetic Watchlist Film': { tmdbId: 604, mediaType: 'movie', title: 'Synthetic Watchlist Film', year: 2003 },
     };
     return hits[q] ? [hits[q]] : [];
   },
   async details(type, id) {
-    if (type === 'movie') return { imdbId: id === 603 ? 'tt0133093' : 'tt0234215', tvdbId: null, episodes: [] };
+    if (type === 'movie') return { imdbId: 'tt0133093', tvdbId: null, episodes: [] };
     return { imdbId: 'tt0944947', tvdbId: 121361, episodes: [{ season: 2, episode: 2, name: 'The Second Thing' }, { season: 2, episode: 3, name: 'The Third Thing' }] };
   },
+};
+
+const show = { title: 'Synthetic Show', videoId: 90000000 };
+const season = { title: 'Season 2', videoId: 90000002 };
+const node = (videoId: number, title: string, at: string, parents = {}) => ({ node: { lastWatchedTimeMs: Date.parse(at), video: { title, videoId, ...parents } } });
+const fixture = {
+  entries: [
+    {
+      method: 'POST',
+      url: 'https://www.netflix.com/graphql',
+      status: 200,
+      body: {
+        data: {
+          profile: {
+            viewingHistoryPaginated: {
+              edges: [
+                node(90000003, 'The Third Thing', '2026-12-03T21:00:00Z', { parentShow: show, parentSeason: season }),
+                node(90000002, 'The Second Thing', '2026-12-03T20:00:00Z', { parentShow: show, parentSeason: season }),
+                node(90000010, 'Synthetic Movie', '2026-12-02T19:00:00Z'),
+                node(90000099, 'Nothing Matches This', '2026-12-01T19:00:00Z'),
+              ],
+              pageInfo: { endCursor: 'c1' },
+            },
+          },
+        },
+      },
+    },
+  ],
 };
 
 async function device(email: string, register: boolean, id: string) {
@@ -40,7 +68,7 @@ async function device(email: string, register: boolean, id: string) {
 
 describe.skipIf(!BASE)('M5: SVOD sync on one device, SKIP_COOLDOWN + pull on the other, Stremio catalogs', () => {
   const g = globalThis as { netflix?: unknown };
-  beforeAll(() => void (g.netflix = { reactContext: { models: { userInfo: { data: { guid: 'SYNTH-PROFILE' } }, serverDefs: { data: { BUILD_IDENTIFIER: 'vSYNTH' } } } } }));
+  beforeAll(() => void (g.netflix = { reactContext: { models: { userInfo: { data: { guid: 'SYNTH-PROFILE' } } } } }));
   afterAll(() => void delete g.netflix);
 
   it('runs end to end', async () => {
@@ -72,7 +100,7 @@ describe.skipIf(!BASE)('M5: SVOD sync on one device, SKIP_COOLDOWN + pull on the
       emit: (items) => void (chain = chain.then(async () => void (await ingest(web.library, web.store, await resolver.resolve(items), 'UTC')))),
     });
     await chain;
-    expect(result.requests).toBe(2);
+    expect(result.requests).toBe(1);
     await web.engine.sync(result.release);
 
     // The other device is locked out by the cooldown and gets the history through the server instead.
@@ -82,16 +110,10 @@ describe.skipIf(!BASE)('M5: SVOD sync on one device, SKIP_COOLDOWN + pull on the
     await mobile.engine.sync();
     const keys = (await mobile.store.all('watch_events')).map((e) => e.canonicalKey);
     expect(keys).toEqual(expect.arrayContaining(['movie:tmdb:603', 'show:tmdb:1399:s2:e2', 'show:tmdb:1399:s2:e3', null]));
-    expect((await mobile.store.get('canonical_media_state', 'show:tmdb:1399:s2:e3'))?.status).toBe('in_progress');
+    expect((await mobile.store.get('canonical_media_state', 'show:tmdb:1399:s2:e3'))?.status).toBe('completed');
 
     // Shared catalog learned the mapping for everyone.
     const shared = await mobile.api.request('POST', '/api/v1/catalog/resolve-batch', { items: [{ provider: 'netflix', providerItemId: '90000010' }] }, z.object({ mappings: z.array(MappingSchema) }));
     expect(shared.mappings[0]).toMatchObject({ tmdbId: 603, imdbId: 'tt0133093' });
-
-    // Stremio addon: Continue Watching carries the half-watched episode's show; Watchlist carries My List.
-    const { token } = await web.api.request('POST', '/api/v1/tokens', { scope: 'STREMIO_ADDON', label: 'e2e' }, z.object({ token: z.string() }));
-    const catalog = async (type: string, id: string) => ((await (await globalThis.fetch(`${BASE}/stremio/${token}/catalog/${type}/${id}.json`)).json()) as { metas: { id: string }[] }).metas.map((m) => m.id);
-    expect(await catalog('series', 'streamsync-continue')).toEqual(expect.arrayContaining([expect.stringMatching(/^(tt0944947|streamsync:tmdb:1399)$/)]));
-    expect(await catalog('movie', 'streamsync-watchlist-movies')).toEqual(expect.arrayContaining([expect.stringMatching(/^(tt0234215|streamsync:tmdb:604)$/)]));
   });
 });

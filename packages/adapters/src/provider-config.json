@@ -4,25 +4,24 @@
     "netflix": {
       "name": "Netflix",
       "tier": 1,
-      "verified": false,
+      "verified": true,
       "hosts": [
         "www.netflix.com"
       ],
       "allow": [
         {
-          "method": "GET",
-          "path": "^/api/shakti/[^/]+/viewingactivity$"
-        },
-        {
-          "method": "GET",
-          "path": "^/api/shakti/[^/]+/mylist$"
+          "method": "POST",
+          "path": "^/graphql$",
+          "graphql": true,
+          "operations": [
+            "ViewingHistoryPaginated"
+          ]
         }
       ],
-      "startUrl": "https://www.netflix.com/viewingactivity",
+      "startUrl": "https://www.netflix.com/settings/viewed",
       "loginUrl": "https://www.netflix.com/login",
       "endpoints": {
-        "viewingActivity": "/api/shakti/{build}/viewingactivity",
-        "myList": "/api/shakti/{build}/mylist"
+        "graphql": "/graphql"
       }
     },
     "primevideo": {

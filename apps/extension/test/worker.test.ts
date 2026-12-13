@@ -77,7 +77,7 @@ describe('MV3 service worker', () => {
     const w = createWorker(f.chrome, { uuid: () => 'n2' });
     const { p, sent } = f.port();
     await w.run(p as never, runMsg as never);
-    expect(f.log[0]).toBe('create https://www.netflix.com/viewingactivity active=false');
+    expect(f.log[0]).toBe('create https://www.netflix.com/settings/viewed active=false');
     expect(f.log[1]).toBe('update 100 muted=true');
     expect(f.log.at(-1)).toBe('remove 100');
     expect(sent).toEqual([{ type: 'error', invocationId: 'n2', message: 'boom', security: true }]);
