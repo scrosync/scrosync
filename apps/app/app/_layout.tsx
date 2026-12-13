@@ -8,7 +8,7 @@ export default function RootLayout() {
   return (
     <ThemeProvider value={dark ? DarkTheme : DefaultTheme}>
       <ServicesProvider>
-        <Stack>
+        <Stack screenOptions={{ headerBackTitle: 'Back' }}>
           <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
           <Stack.Screen name="login" options={{ headerShown: false }} />
           <Stack.Screen name="item/[key]" options={{ title: '' }} />
