@@ -37,6 +37,8 @@ export const RailItemSchema = z.object({
   season: z.number().int().nullish(),
   episode: z.number().int().nullish(),
   progressPct: z.number().min(0).max(100),
+  /** The provider's own last-watched time (ISO), when the rail carries one. */
+  watchedAt: z.string().nullish(),
 });
 export type RailItem = z.infer<typeof RailItemSchema>;
 

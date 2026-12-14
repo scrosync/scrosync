@@ -47,3 +47,12 @@ export function pageValue(path: string | undefined): string | null {
   for (const k of path.split('.')) v = v != null && typeof v === 'object' ? (v as Record<string, unknown>)[k] : undefined;
   return typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean' ? String(v) : null;
 }
+
+/** A cookie of the page itself, read in-page only to build a header for that same site (never sent anywhere else). */
+export function pageCookie(name: string): string | null {
+  for (const c of ((globalThis as { document?: { cookie?: string } }).document?.cookie ?? '').split('; ')) {
+    const i = c.indexOf('=');
+    if (i > 0 && c.slice(0, i) === name) return decodeURIComponent(c.slice(i + 1));
+  }
+  return null;
+}

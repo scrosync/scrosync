@@ -1,0 +1,159 @@
+{
+  "$comment": "Shape captured 2026-12-13 from tv.apple.com (UTS shelf uts.col.ChannelUpNext.tvs.sbd.4000); values synthetic, artwork and locale lists dropped.",
+  "provider": "appletv",
+  "capturedAt": "2026-12-13",
+  "body": {
+    "data": {
+      "channels": {
+        "tvs.sbd.4000": {
+          "id": "tvs.sbd.4000",
+          "isAppleTvPlus": true,
+          "type": "Brand"
+        }
+      },
+      "shelf": {
+        "cachingPolicy": {
+          "cache": true,
+          "maxAge": 0,
+          "type": "RefreshWithEvent"
+        },
+        "displayType": "lockupLarge",
+        "header": {
+          "supportsSeeAllView": true,
+          "title": "Continue Watching on Apple TV"
+        },
+        "id": "uts.col.ChannelUpNext.tvs.sbd.4000",
+        "items": [
+          {
+            "context": "Continue",
+            "duration": 2883,
+            "episodeNumber": 1,
+            "fractionalEpisodeNumber": 1,
+            "genres": [
+              {
+                "id": "umc.gnr.synthetic",
+                "name": "Drama",
+                "type": "Genre",
+                "url": "https://tv.apple.com/us/genre/synthetic"
+              }
+            ],
+            "id": "umc.cmc.synthep1",
+            "isAppleOriginal": true,
+            "isPurchase": false,
+            "isRental": false,
+            "localizedContext": "Continue",
+            "playable": {
+              "canonicalId": "umc.cmc.synthep1",
+              "canonicalMetadata": {
+                "duration": 2883,
+                "episodeNumber": 1,
+                "episodeTitle": "Circle of Synth",
+                "seasonNumber": 6,
+                "showTitle": "Synthetic Spy Show"
+              },
+              "contentType": "Episode",
+              "playEvent": {
+                "contentMediaLengthInSeconds": 2883,
+                "contentPlayCursorInSeconds": 142,
+                "isDone": false,
+                "mediaLengthInSeconds": 3003,
+                "occurredAt": 1794650400000,
+                "playCursorInSeconds": 202,
+                "showId": "123456"
+              },
+              "type": "Vod"
+            },
+            "releaseDate": 1789516800000,
+            "seasonId": "umc.cmc.synthep1.s",
+            "seasonNumber": 6,
+            "showId": "umc.cmc.synthshow1",
+            "showTitle": "Synthetic Spy Show",
+            "timestamp": 1794650400000,
+            "title": "Circle of Synth",
+            "type": "Episode",
+            "url": "https://tv.apple.com/us/episode/synthetic/umc.cmc.synthep1"
+          },
+          {
+            "context": "Continue",
+            "duration": 2880,
+            "episodeNumber": 1,
+            "fractionalEpisodeNumber": 1,
+            "genres": [
+              {
+                "id": "umc.gnr.synthetic",
+                "name": "Drama",
+                "type": "Genre",
+                "url": "https://tv.apple.com/us/genre/synthetic"
+              }
+            ],
+            "id": "umc.cmc.synthep2",
+            "isAppleOriginal": true,
+            "isPurchase": false,
+            "isRental": false,
+            "localizedContext": "Continue",
+            "playable": {
+              "canonicalId": "umc.cmc.synthep2",
+              "canonicalMetadata": {
+                "duration": 2880,
+                "episodeNumber": 1,
+                "episodeTitle": "Pilot",
+                "seasonNumber": 1,
+                "showTitle": "Synthetic Comedy"
+              },
+              "contentType": "Episode",
+              "playEvent": {
+                "contentMediaLengthInSeconds": 2880,
+                "contentPlayCursorInSeconds": 2740,
+                "isDone": false,
+                "mediaLengthInSeconds": 3000,
+                "occurredAt": 1787853600000,
+                "playCursorInSeconds": 2800,
+                "showId": "123456"
+              },
+              "type": "Vod"
+            },
+            "releaseDate": 1789516800000,
+            "seasonId": "umc.cmc.synthep2.s",
+            "seasonNumber": 1,
+            "showId": "umc.cmc.synthshow2",
+            "showTitle": "Synthetic Comedy",
+            "timestamp": 1787853600000,
+            "title": "Pilot",
+            "type": "Episode",
+            "url": "https://tv.apple.com/us/episode/synthetic/umc.cmc.synthep2"
+          },
+          {
+            "context": "Continue",
+            "duration": 9658,
+            "id": "umc.cmc.synthmv1",
+            "isAppleOriginal": true,
+            "isPurchase": false,
+            "isRental": false,
+            "localizedContext": "Continue",
+            "playable": {
+              "canonicalId": "umc.cmc.synthmv1",
+              "canonicalMetadata": {
+                "duration": 9658,
+                "movieTitle": "Synthetic Racing Movie"
+              },
+              "contentType": "Movie",
+              "playEvent": {
+                "contentMediaLengthInSeconds": 9658,
+                "contentPlayCursorInSeconds": -65,
+                "isDone": false,
+                "mediaLengthInSeconds": 9658,
+                "occurredAt": 1774382400000,
+                "playCursorInSeconds": 0
+              },
+              "type": "Vod"
+            },
+            "timestamp": 1774382400000,
+            "title": "Synthetic Racing Movie",
+            "type": "Movie",
+            "url": "https://tv.apple.com/us/movie/synthetic/umc.cmc.synthmv1"
+          }
+        ]
+      }
+    }
+  }
+}

@@ -26,7 +26,8 @@ function advancedByOne(prev: RailItem, cur: RailItem): boolean {
  *   2. vanished and T-1 >= 70 %       -> completed (inferred)
  *   3. series moved to the next ep    -> previous episode completed (inferred), new one in progress
  *   4. vanished and T-1 < 20 %        -> dismissed; nothing
- * Anything else present is in progress. Rails carry no timestamps, so everything is day_only at "now".
+ * Anything else present is in progress. A tile with the provider's own last-watched time keeps it (exact); everything
+ * else, and every inference from a vanished or replaced tile, is day_only at "now".
  */
 export function diffRails(prev: RailSnapshot | null, railNow: RailItem[], opts: DiffOptions): { items: SvodItem[]; snapshot: RailSnapshot } {
   const keep = (i: RailItem) => !(opts.excludeKinds ?? []).includes(i.kind) && (i.kind === 'movie' || i.kind === 'episode');
@@ -34,7 +35,8 @@ export function diffRails(prev: RailSnapshot | null, railNow: RailItem[], opts: 
   const before = new Map((prev?.items ?? []).filter(keep).map((i) => [identity(i), i]));
   const watchedAt = opts.now.toISOString();
   const items: SvodItem[] = [];
-  const emit = (i: RailItem, status: SvodItem['status'], confidence: SvodItem['confidence'], pct: number) =>
+  const emit = (i: RailItem, status: SvodItem['status'], confidence: SvodItem['confidence'], pct: number) => {
+    const exact = confidence !== 'inferred' && i.watchedAt != null;
     items.push({
       provider: opts.provider,
       providerItemId: i.id,
@@ -46,12 +48,13 @@ export function diffRails(prev: RailSnapshot | null, railNow: RailItem[], opts: 
       season: i.season ?? null,
       episode: i.episode ?? null,
       episodeTitle: i.kind === 'episode' ? i.title : null,
-      watchedAt,
-      precision: 'day_only',
+      watchedAt: exact ? i.watchedAt! : watchedAt,
+      precision: exact ? 'exact' : 'day_only',
       status,
       progressPct: pct,
       confidence,
     });
+  };
 
   const seen = new Set<string>();
   for (const cur of current) {

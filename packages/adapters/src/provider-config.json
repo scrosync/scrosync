@@ -27,7 +27,7 @@
     "primevideo": {
       "name": "Prime Video",
       "tier": 1,
-      "verified": false,
+      "verified": true,
       "hosts": [
         "www.primevideo.com",
         "www.amazon.com",
@@ -38,20 +38,19 @@
       "allow": [
         {
           "method": "GET",
-          "path": "^(/region/[a-z]{2})?(/gp/video)?/api/getWatchHistory$"
+          "path": "^(/region/[a-z]{2})?(/gp/video)?/api/getWatchHistorySettingsPage$"
         }
       ],
       "startUrl": "https://www.primevideo.com/settings/watch-history",
       "loginUrl": "https://www.primevideo.com/auth-redirect",
       "endpoints": {
-        "history": "{prefix}/api/getWatchHistory"
-      },
-      "profile": "__PV_CONTEXT__.profile.id"
+        "history": "{prefix}/api/getWatchHistorySettingsPage"
+      }
     },
     "crunchyroll": {
       "name": "Crunchyroll",
       "tier": 1,
-      "verified": false,
+      "verified": true,
       "hosts": [
         "www.crunchyroll.com"
       ],
@@ -72,32 +71,31 @@
         "token": "/auth/v1/token",
         "history": "/content/v2/{account}/watch-history"
       },
-      "profile": "__CR_CONTEXT__.profile.id",
       "clientAuth": "__APP_CONFIG__.cxApiParams.accountAuthClientId"
     },
     "youtube": {
       "name": "YouTube",
       "tier": 1,
-      "verified": false,
+      "verified": true,
       "hosts": [
         "www.youtube.com"
       ],
       "allow": [],
       "startUrl": "https://www.youtube.com/feed/history",
       "loginUrl": "https://accounts.google.com/ServiceLogin?service=youtube",
-      "profile": "ytcfg.data_.DELEGATED_SESSION_ID"
+      "profile": "ytcfg.data_.DATASYNC_ID"
     },
     "jiohotstar": {
       "name": "JioHotstar",
       "tier": 2,
-      "verified": false,
+      "verified": true,
       "hosts": [
         "www.hotstar.com"
       ],
       "allow": [
         {
           "method": "GET",
-          "path": "^/api/internal/bff/v2/continue-watching$"
+          "path": "^/api/internal/bff/v2/pages/\\d+/spaces/\\d+/widgets/\\d+$"
         }
       ],
       "excludeKinds": [
@@ -108,9 +106,8 @@
       "startUrl": "https://www.hotstar.com/in/home",
       "loginUrl": "https://www.hotstar.com/in/mypage",
       "endpoints": {
-        "rail": "/api/internal/bff/v2/continue-watching"
-      },
-      "profile": "__HS_CONTEXT__.profile.id"
+        "rail": "/api/internal/bff/v2/pages/1601/spaces/4578/widgets/27076?page_enum=home&wti_name=ContinueWatchingTray"
+      }
     },
     "disneyplus": {
       "name": "Disney+",
@@ -215,22 +212,21 @@
     "appletv": {
       "name": "Apple TV+",
       "tier": 2,
-      "verified": false,
+      "verified": true,
       "hosts": [
         "tv.apple.com"
       ],
       "allow": [
         {
           "method": "GET",
-          "path": "^/api/v1/continue-watching$"
+          "path": "^/api/uts/v3/shelves/[\\w.]+$"
         }
       ],
       "startUrl": "https://tv.apple.com/",
       "loginUrl": "https://tv.apple.com/",
       "endpoints": {
-        "rail": "/api/v1/continue-watching"
+        "rail": "/api/uts/v3/shelves/uts.col.ChannelUpNext.tvs.sbd.4000?caller=web&ctx_brand=tvs.sbd.4000&ctx_cvs=uts.tcvs.tv-plus-canvas&ctx_shelf=uts.shlf.gen.UpNextMarker_tvs.sbd.4000&locale=en-US&pfm=web&sf=143441&utscf=OjAAAAEAAAAAAAQAEAAAACMAKwAsAC0AOAA~&utsk=6e3013c6d6fae3c2::::::35566130d03837d7&v=102"
       },
-      "profile": "__APPLETV_CONTEXT__.profile.id",
       "excludeKinds": [
         "live",
         "sport",

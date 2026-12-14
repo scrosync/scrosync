@@ -6,11 +6,19 @@ import type { SvodItem } from '../types';
 export const SHORTS_MAX_S = 60;
 export const PREVIEW_MAX_PCT = 15;
 
-interface Video {
-  videoId?: string;
-  title?: { runs?: { text?: string }[]; simpleText?: string };
-  lengthText?: { simpleText?: string };
-  thumbnailOverlays?: { thumbnailOverlayResumePlaybackRenderer?: { percentDurationWatched?: number } }[];
+// Captured 2026-12-13 from www.youtube.com/feed/history (fixture youtube.json): videos are lockupViewModel tiles; the
+// duration is a thumbnail badge and the watched share a progress-bar overlay. Shorts sit in reelShelfRenderer shelves.
+interface Overlay {
+  thumbnailBottomOverlayViewModel?: {
+    progressBar?: { thumbnailOverlayProgressBarViewModel?: { startPercent?: number } };
+    badges?: { thumbnailBadgeViewModel?: { text?: string } }[];
+  };
+}
+interface Lockup {
+  contentId?: string;
+  contentType?: string;
+  metadata?: { lockupMetadataViewModel?: { title?: { content?: string } } };
+  contentImage?: { thumbnailViewModel?: { overlays?: Overlay[] } };
 }
 
 export function seconds(length: string | undefined): number | null {
@@ -40,29 +48,30 @@ export function sectionDay(header: string, now: Date): Date | null {
   return new Date(Date.UTC(year, month, date));
 }
 
-/** Walks ytInitialData of /feed/history (classic renderer shape) into dated videos. */
+/** Walks ytInitialData of /feed/history into dated videos. */
 export function historyFromPage(data: unknown, profileHash: string, now: Date): SvodItem[] {
   const out: SvodItem[] = [];
   const tabs = (data as { contents?: { twoColumnBrowseResultsRenderer?: { tabs?: unknown[] } } })?.contents?.twoColumnBrowseResultsRenderer?.tabs ?? [];
   for (const tab of tabs as { tabRenderer?: { content?: { sectionListRenderer?: { contents?: unknown[] } } } }[]) {
-    for (const section of (tab.tabRenderer?.content?.sectionListRenderer?.contents ?? []) as { itemSectionRenderer?: { header?: { itemSectionHeaderRenderer?: { title?: { simpleText?: string; runs?: { text?: string }[] } } }; contents?: { videoRenderer?: Video; reelShelfRenderer?: unknown }[] } }[]) {
+    for (const section of (tab.tabRenderer?.content?.sectionListRenderer?.contents ?? []) as { itemSectionRenderer?: { header?: { itemSectionHeaderRenderer?: { title?: { simpleText?: string; runs?: { text?: string }[] } } }; contents?: { lockupViewModel?: Lockup }[] } }[]) {
       const isr = section.itemSectionRenderer;
       if (!isr) continue;
       const title = isr.header?.itemSectionHeaderRenderer?.title;
       const day = sectionDay(title?.simpleText ?? title?.runs?.map((r) => r.text).join('') ?? '', now);
       for (const c of isr.contents ?? []) {
-        const v = c.videoRenderer; // reelShelfRenderer (Shorts shelves) is skipped outright
-        if (!v?.videoId) continue;
-        const length = seconds(v.lengthText?.simpleText);
+        const v = c.lockupViewModel; // reelShelfRenderer (Shorts shelves) is skipped outright
+        if (!v?.contentId || v.contentType !== 'LOCKUP_CONTENT_TYPE_VIDEO') continue;
+        const bottom = v.contentImage?.thumbnailViewModel?.overlays?.map((o) => o.thumbnailBottomOverlayViewModel).find(Boolean);
+        const length = seconds(bottom?.badges?.map((b) => b.thumbnailBadgeViewModel?.text).find(Boolean));
         if (length != null && length <= SHORTS_MAX_S) continue;
-        const pct = v.thumbnailOverlays?.find((o) => o.thumbnailOverlayResumePlaybackRenderer)?.thumbnailOverlayResumePlaybackRenderer?.percentDurationWatched ?? null;
+        const pct = bottom?.progressBar?.thumbnailOverlayProgressBarViewModel?.startPercent ?? null;
         if (pct != null && pct < PREVIEW_MAX_PCT) continue;
         out.push({
           provider: 'youtube',
-          providerItemId: v.videoId,
+          providerItemId: v.contentId,
           profileHash,
           kind: 'movie',
-          title: v.title?.runs?.map((r) => r.text).join('') ?? v.title?.simpleText ?? v.videoId,
+          title: v.metadata?.lockupMetadataViewModel?.title?.content ?? v.contentId,
           watchedAt: (day ?? now).toISOString(),
           precision: day ? 'day_only' : 'unknown',
           status: pct == null || pct >= 80 ? 'completed' : 'in_progress',

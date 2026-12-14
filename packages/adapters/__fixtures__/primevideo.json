@@ -1,0 +1,378 @@
+{
+  "$comment": "Shape captured 2026-12-13 from www.primevideo.com/settings/watch-history (desktop) and one page-2 call; every value is synthetic (titles, gtis, times, tokens, profile id).",
+  "provider": "primevideo",
+  "capturedAt": "2026-12-13",
+  "document": {
+    "dv-web-page-hydration-data": {
+      "init": {
+        "path": "/settings/watch-history",
+        "preparations": {
+          "body": {
+            "notifications": [],
+            "subPage": "watchHistory",
+            "homeRegion": "EU",
+            "widgets": [
+              {
+                "widgetType": "page-title",
+                "content": {
+                  "__type": "atv.wps#PageTitleOutput",
+                  "title": "Account & Settings"
+                }
+              },
+              {
+                "widgetType": "navigation-tabs",
+                "content": {
+                  "__type": "atv.wps#NavigationTabsOutput",
+                  "tabs": [
+                    {
+                      "active": true,
+                      "href": "/settings/watch-history",
+                      "subPage": "watchHistory",
+                      "text": "Watch History"
+                    }
+                  ]
+                }
+              },
+              {
+                "widgetType": "watch-history",
+                "content": {
+                  "__type": "atv.wps#ActivityHistoryOutput",
+                  "content": {
+                    "__type": "atv.wps#ActivityHistoryItems",
+                    "nextToken": "synthetic-next-2",
+                    "seeMoreLink": {
+                      "href": "/settings/watch-history?nextToken=synthetic-next-2&ref_=atv_set_wh_more",
+                      "text": "See more"
+                    },
+                    "strings": {
+                      "heading": "Watch History",
+                      "episodesWatched": "Episodes watched"
+                    },
+                    "titles": [
+                      {
+                        "date": "December 12, 2026",
+                        "titles": [
+                          {
+                            "actions": {
+                              "REMOVE": {
+                                "partialURL": "/api/watchHistory/remove",
+                                "query": {
+                                  "titleIds": "amzn1.dv.gti.00000000-0000-0000-0000-000000000001",
+                                  "tag": "REMOVE",
+                                  "token": "synthetic-token",
+                                  "ref_": "atv_set_wh_rm"
+                                }
+                              }
+                            },
+                            "children": [
+                              {
+                                "actions": {
+                                  "REMOVE": {
+                                    "partialURL": "/api/watchHistory/remove",
+                                    "query": {
+                                      "titleIds": "amzn1.dv.gti.00000000-0000-0000-0000-000000000002",
+                                      "tag": "REMOVE",
+                                      "token": "synthetic-token",
+                                      "ref_": "atv_set_wh_rm"
+                                    }
+                                  }
+                                },
+                                "children": [],
+                                "gti": "amzn1.dv.gti.00000000-0000-0000-0000-000000000002",
+                                "liveEventQualityMetrics": [],
+                                "removeAriaLabel": "Delete Episode 4: The Synthetic Fourth",
+                                "time": 1797076800000,
+                                "title": {
+                                  "href": "/detail/SYNTH0002",
+                                  "text": "Episode 4: The Synthetic Fourth"
+                                },
+                                "titleType": "episode"
+                              },
+                              {
+                                "actions": {
+                                  "REMOVE": {
+                                    "partialURL": "/api/watchHistory/remove",
+                                    "query": {
+                                      "titleIds": "amzn1.dv.gti.00000000-0000-0000-0000-000000000003",
+                                      "tag": "REMOVE",
+                                      "token": "synthetic-token",
+                                      "ref_": "atv_set_wh_rm"
+                                    }
+                                  }
+                                },
+                                "children": [],
+                                "gti": "amzn1.dv.gti.00000000-0000-0000-0000-000000000003",
+                                "liveEventQualityMetrics": [],
+                                "removeAriaLabel": "Delete Episode 3: Third Synthetic, With Comma",
+                                "time": 1797073200000,
+                                "title": {
+                                  "href": "/detail/SYNTH0003",
+                                  "text": "Episode 3: Third Synthetic, With Comma"
+                                },
+                                "titleType": "episode"
+                              }
+                            ],
+                            "gti": "amzn1.dv.gti.00000000-0000-0000-0000-000000000001",
+                            "imageSrc": "https://images.example/synthetic.jpg",
+                            "liveEventQualityMetrics": [],
+                            "removeAriaLabel": "Delete Synthetic Show A - Season 3 from Watch History",
+                            "time": 1797073200000,
+                            "title": {
+                              "href": "/detail/SYNTH0001",
+                              "text": "Synthetic Show A - Season 3"
+                            },
+                            "titleType": "season"
+                          }
+                        ]
+                      },
+                      {
+                        "date": "December 10, 2026",
+                        "titles": [
+                          {
+                            "actions": {
+                              "REMOVE": {
+                                "partialURL": "/api/watchHistory/remove",
+                                "query": {
+                                  "titleIds": "amzn1.dv.gti.00000000-0000-0000-0000-000000000004",
+                                  "tag": "REMOVE",
+                                  "token": "synthetic-token",
+                                  "ref_": "atv_set_wh_rm"
+                                }
+                              }
+                            },
+                            "children": [],
+                            "gti": "amzn1.dv.gti.00000000-0000-0000-0000-000000000004",
+                            "imageSrc": "https://images.example/synthetic.jpg",
+                            "liveEventQualityMetrics": [],
+                            "removeAriaLabel": "Delete Synthetic Movie One from Watch History",
+                            "time": 1796900400000,
+                            "title": {
+                              "href": "/detail/SYNTH0004",
+                              "text": "Synthetic Movie One"
+                            },
+                            "titleType": "movie"
+                          },
+                          {
+                            "actions": {
+                              "REMOVE": {
+                                "partialURL": "/api/watchHistory/remove",
+                                "query": {
+                                  "titleIds": "amzn1.dv.gti.00000000-0000-0000-0000-000000000005",
+                                  "tag": "REMOVE",
+                                  "token": "synthetic-token",
+                                  "ref_": "atv_set_wh_rm"
+                                }
+                              }
+                            },
+                            "children": [],
+                            "gti": "amzn1.dv.gti.00000000-0000-0000-0000-000000000005",
+                            "imageSrc": "https://images.example/synthetic.jpg",
+                            "liveEventQualityMetrics": [],
+                            "removeAriaLabel": "Delete Synthetic Live Match from Watch History",
+                            "time": 1796896800000,
+                            "title": {
+                              "href": "/detail/SYNTH0005",
+                              "text": "Synthetic Live Match"
+                            },
+                            "titleType": "live_event"
+                          }
+                        ]
+                      },
+                      {
+                        "date": "December 8, 2026",
+                        "titles": [
+                          {
+                            "actions": {
+                              "REMOVE": {
+                                "partialURL": "/api/watchHistory/remove",
+                                "query": {
+                                  "titleIds": "amzn1.dv.gti.00000000-0000-0000-0000-000000000006",
+                                  "tag": "REMOVE",
+                                  "token": "synthetic-token",
+                                  "ref_": "atv_set_wh_rm"
+                                }
+                              }
+                            },
+                            "children": [
+                              {
+                                "actions": {
+                                  "REMOVE": {
+                                    "partialURL": "/api/watchHistory/remove",
+                                    "query": {
+                                      "titleIds": "amzn1.dv.gti.00000000-0000-0000-0000-000000000007",
+                                      "tag": "REMOVE",
+                                      "token": "synthetic-token",
+                                      "ref_": "atv_set_wh_rm"
+                                    }
+                                  }
+                                },
+                                "children": [],
+                                "gti": "amzn1.dv.gti.00000000-0000-0000-0000-000000000007",
+                                "liveEventQualityMetrics": [],
+                                "removeAriaLabel": "Delete Episode 1: Pilot of B",
+                                "time": 1796727600000,
+                                "title": {
+                                  "href": "/detail/SYNTH0007",
+                                  "text": "Episode 1: Pilot of B"
+                                },
+                                "titleType": "episode"
+                              }
+                            ],
+                            "gti": "amzn1.dv.gti.00000000-0000-0000-0000-000000000006",
+                            "imageSrc": "https://images.example/synthetic.jpg",
+                            "liveEventQualityMetrics": [],
+                            "removeAriaLabel": "Delete Synthetic Show B from Watch History",
+                            "time": 1796727600000,
+                            "title": {
+                              "href": "/detail/SYNTH0006",
+                              "text": "Synthetic Show B"
+                            },
+                            "titleType": "season"
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                }
+              }
+            ]
+          }
+        }
+      }
+    },
+    "dv-web-global-store-data": {
+      "Profile": {
+        "ageGroup": "ADULT",
+        "currentProfileID": "amzn1.actor.person.oid.SYNTHETIC",
+        "isChild": false
+      },
+      "HomeRegion": "EU"
+    }
+  },
+  "entries": [
+    {
+      "method": "GET",
+      "url": "https://www.primevideo.com/api/getWatchHistorySettingsPage?widgetArgs=%7B%22nextToken%22%3A%22synthetic-next-2%22%7D",
+      "status": 200,
+      "body": {
+        "__type": "atv.wps#GetWatchHistorySettingsPageOutput",
+        "notifications": [],
+        "widgets": [
+          {
+            "widgetType": "page-title",
+            "content": {
+              "__type": "atv.wps#PageTitleOutput",
+              "title": "Account & Settings"
+            }
+          },
+          {
+            "widgetType": "navigation-tabs",
+            "content": {
+              "__type": "atv.wps#NavigationTabsOutput",
+              "tabs": [
+                {
+                  "active": true,
+                  "href": "/settings/watch-history",
+                  "subPage": "watchHistory",
+                  "text": "Watch History"
+                }
+              ]
+            }
+          },
+          {
+            "widgetType": "watch-history",
+            "content": {
+              "__type": "atv.wps#ActivityHistoryOutput",
+              "content": {
+                "__type": "atv.wps#ActivityHistoryItems",
+                "strings": {
+                  "heading": "Watch History",
+                  "episodesWatched": "Episodes watched"
+                },
+                "titles": [
+                  {
+                    "date": "November 2, 2026",
+                    "titles": [
+                      {
+                        "actions": {
+                          "REMOVE": {
+                            "partialURL": "/api/watchHistory/remove",
+                            "query": {
+                              "titleIds": "amzn1.dv.gti.00000000-0000-0000-0000-000000000008",
+                              "tag": "REMOVE",
+                              "token": "synthetic-token",
+                              "ref_": "atv_set_wh_rm"
+                            }
+                          }
+                        },
+                        "children": [],
+                        "gti": "amzn1.dv.gti.00000000-0000-0000-0000-000000000008",
+                        "imageSrc": "https://images.example/synthetic.jpg",
+                        "liveEventQualityMetrics": [],
+                        "removeAriaLabel": "Delete Older Synthetic Movie from Watch History",
+                        "time": 1793617200000,
+                        "title": {
+                          "href": "/detail/SYNTH0008",
+                          "text": "Older Synthetic Movie"
+                        },
+                        "titleType": "movie"
+                      },
+                      {
+                        "actions": {
+                          "REMOVE": {
+                            "partialURL": "/api/watchHistory/remove",
+                            "query": {
+                              "titleIds": "amzn1.dv.gti.00000000-0000-0000-0000-000000000009",
+                              "tag": "REMOVE",
+                              "token": "synthetic-token",
+                              "ref_": "atv_set_wh_rm"
+                            }
+                          }
+                        },
+                        "children": [
+                          {
+                            "actions": {
+                              "REMOVE": {
+                                "partialURL": "/api/watchHistory/remove",
+                                "query": {
+                                  "titleIds": "amzn1.dv.gti.00000000-0000-0000-0000-000000000010",
+                                  "tag": "REMOVE",
+                                  "token": "synthetic-token",
+                                  "ref_": "atv_set_wh_rm"
+                                }
+                              }
+                            },
+                            "children": [],
+                            "gti": "amzn1.dv.gti.00000000-0000-0000-0000-000000000010",
+                            "liveEventQualityMetrics": [],
+                            "removeAriaLabel": "Delete Episode 9",
+                            "time": 1793610000000,
+                            "title": {
+                              "href": "/detail/SYNTH0010",
+                              "text": "Episode 9"
+                            },
+                            "titleType": "episode"
+                          }
+                        ],
+                        "gti": "amzn1.dv.gti.00000000-0000-0000-0000-000000000009",
+                        "imageSrc": "https://images.example/synthetic.jpg",
+                        "liveEventQualityMetrics": [],
+                        "removeAriaLabel": "Delete Synthetic Show-C - Season 1 from Watch History",
+                        "time": 1793610000000,
+                        "title": {
+                          "href": "/detail/SYNTH0009",
+                          "text": "Synthetic Show-C - Season 1"
+                        },
+                        "titleType": "season"
+                      }
+                    ]
+                  }
+                ]
+              }
+            }
+          }
+        ]
+      }
+    }
+  ]
+}

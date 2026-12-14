@@ -18,7 +18,9 @@ export async function run(provider: string, opts: InvokeOptions): Promise<RunRes
   const config = PROVIDERS[provider];
   if (!adapter || !config) throw new Error(`no adapter for ${provider}`);
   if (!config.hosts.includes(globalThis.location.hostname)) throw new SecurityViolationError(`${provider} adapter on ${globalThis.location.hostname}`);
-  const profile = adapter.profile();
+  // Some pages sign in after load (Apple TV's MusicKit): re-read the page for up to 5 s. No requests.
+  let profile = adapter.profile();
+  for (let i = 0; !profile && i < 10; i++) profile = await new Promise<void>((r) => setTimeout(r, 500)).then(() => adapter.profile());
   if (!profile) {
     // Signed out or sitting on the profile picker: ask the user, send nothing.
     return {

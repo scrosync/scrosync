@@ -1,0 +1,466 @@
+{
+  "$comment": "Shape captured 2026-12-13 from www.hotstar.com/in/home (CWTrayWidget) and one widget refresh GET; values synthetic. days = three daily snapshots for the rail diff. The LIVE card is synthetic: no live card was in the capture.",
+  "provider": "jiohotstar",
+  "capturedAt": "2026-12-13",
+  "days": [
+    {
+      "success": {
+        "widget_wrapper": {
+          "template": "CWTrayWidget",
+          "widget": {
+            "@type": "type.googleapis.com/widget.CWTrayWidget",
+            "template": {
+              "name": "CWTrayWidget",
+              "version": "1"
+            },
+            "widget_commons": {
+              "id": "CWTrayWidget",
+              "name": "CWTrayWidget",
+              "refresh_info": {
+                "max_age_ms": "0",
+                "refresh_url": "/v2/pages/1601/spaces/4578/widgets/27076?page_enum=home&wti_name=ContinueWatchingTray"
+              }
+            },
+            "data": {
+              "header": {
+                "title": "Continue Watching for Synthetic"
+              },
+              "items": [
+                {
+                  "cw_card": {
+                    "template": {
+                      "name": "CWCardWidget",
+                      "version": "1"
+                    },
+                    "widget_commons": {
+                      "version": "1",
+                      "name": "CWCardWidget"
+                    },
+                    "data": {
+                      "image": {
+                        "src": "sources/r1/cms/prod/0000/1000000000-h",
+                        "alt": "Synthetic image",
+                        "dimension": {
+                          "width": 1920,
+                          "height": 1080
+                        }
+                      },
+                      "cw_info": {
+                        "content_id": "1271000011",
+                        "duration": "1800000",
+                        "timestamp": "1796137200000",
+                        "resume_at": "720000",
+                        "watch_state": "WATCHING",
+                        "watch_ratio": 0.4,
+                        "parent_content_id": "1260000001"
+                      },
+                      "footer": {
+                        "title": "S1 E1",
+                        "kebab_menu": {
+                          "kebab_menu_title": "More options",
+                          "items": []
+                        }
+                      },
+                      "meta_info": {
+                        "content_type": "EPISODE",
+                        "continue_watching_type": "CONTINUE",
+                        "content_key": "1271000011",
+                        "season_number": 1,
+                        "episode_number": 1
+                      },
+                      "alt": {
+                        "label": "Synthetic Drama, Part One, Show, Season 1, Episode 1, 20 minutes left"
+                      }
+                    }
+                  }
+                },
+                {
+                  "cw_card": {
+                    "template": {
+                      "name": "CWCardWidget",
+                      "version": "1"
+                    },
+                    "widget_commons": {
+                      "version": "1",
+                      "name": "CWCardWidget"
+                    },
+                    "data": {
+                      "image": {
+                        "src": "sources/r1/cms/prod/0000/1000000000-h",
+                        "alt": "Synthetic image",
+                        "dimension": {
+                          "width": 1920,
+                          "height": 1080
+                        }
+                      },
+                      "cw_info": {
+                        "content_id": "1271000101",
+                        "duration": "1800000",
+                        "timestamp": "1796126400000",
+                        "resume_at": "990000",
+                        "watch_state": "WATCHING",
+                        "watch_ratio": 0.55
+                      },
+                      "footer": {
+                        "title": "Synthetic Film",
+                        "kebab_menu": {
+                          "kebab_menu_title": "More options",
+                          "items": []
+                        }
+                      },
+                      "meta_info": {
+                        "content_type": "MOVIE",
+                        "continue_watching_type": "CONTINUE",
+                        "content_key": "1271000101"
+                      },
+                      "alt": {
+                        "label": "Synthetic Film, Movie, 1 hours, 10 minutes left"
+                      }
+                    }
+                  }
+                },
+                {
+                  "cw_card": {
+                    "template": {
+                      "name": "CWCardWidget",
+                      "version": "1"
+                    },
+                    "widget_commons": {
+                      "version": "1",
+                      "name": "CWCardWidget"
+                    },
+                    "data": {
+                      "image": {
+                        "src": "sources/r1/cms/prod/0000/1000000000-h",
+                        "alt": "Synthetic image",
+                        "dimension": {
+                          "width": 1920,
+                          "height": 1080
+                        }
+                      },
+                      "cw_info": {
+                        "content_id": "1271000102",
+                        "duration": "1800000",
+                        "timestamp": "1796119200000",
+                        "resume_at": "90000",
+                        "watch_state": "WATCHING",
+                        "watch_ratio": 0.05
+                      },
+                      "footer": {
+                        "title": "Abandoned Film",
+                        "kebab_menu": {
+                          "kebab_menu_title": "More options",
+                          "items": []
+                        }
+                      },
+                      "meta_info": {
+                        "content_type": "MOVIE",
+                        "continue_watching_type": "CONTINUE",
+                        "content_key": "1271000102"
+                      },
+                      "alt": {
+                        "label": "Abandoned Film, Movie, 1 hours, 10 minutes left"
+                      }
+                    }
+                  }
+                },
+                {
+                  "cw_card": {
+                    "template": {
+                      "name": "CWCardWidget",
+                      "version": "1"
+                    },
+                    "widget_commons": {
+                      "version": "1",
+                      "name": "CWCardWidget"
+                    },
+                    "data": {
+                      "image": {
+                        "src": "sources/r1/cms/prod/0000/1000000000-h",
+                        "alt": "Synthetic image",
+                        "dimension": {
+                          "width": 1920,
+                          "height": 1080
+                        }
+                      },
+                      "cw_info": {
+                        "content_id": "1271000201",
+                        "duration": "1800000",
+                        "timestamp": "1796115600000",
+                        "parent_content_id": "1260000002"
+                      },
+                      "footer": {
+                        "title": "S2 E1",
+                        "kebab_menu": {
+                          "kebab_menu_title": "More options",
+                          "items": []
+                        }
+                      },
+                      "meta_info": {
+                        "content_type": "EPISODE",
+                        "continue_watching_type": "NEW",
+                        "content_key": "1271000201",
+                        "season_number": 2,
+                        "episode_number": 1
+                      },
+                      "alt": {
+                        "label": "Synthetic Other Show, Show, Season 2, Episode 1, 20 minutes left"
+                      }
+                    }
+                  }
+                },
+                {
+                  "cw_card": {
+                    "template": {
+                      "name": "CWCardWidget",
+                      "version": "1"
+                    },
+                    "widget_commons": {
+                      "version": "1",
+                      "name": "CWCardWidget"
+                    },
+                    "data": {
+                      "image": {
+                        "src": "sources/r1/cms/prod/0000/1000000000-h",
+                        "alt": "Synthetic image",
+                        "dimension": {
+                          "width": 1920,
+                          "height": 1080
+                        }
+                      },
+                      "cw_info": {
+                        "content_id": "1271000301",
+                        "duration": "1800000",
+                        "timestamp": "1796112000000",
+                        "resume_at": "1800000",
+                        "watch_state": "WATCHING",
+                        "watch_ratio": 1
+                      },
+                      "footer": {
+                        "title": "Synthetic Channel",
+                        "kebab_menu": {
+                          "kebab_menu_title": "More options",
+                          "items": []
+                        }
+                      },
+                      "meta_info": {
+                        "content_type": "LIVE",
+                        "continue_watching_type": "CONTINUE",
+                        "content_key": "1271000301"
+                      },
+                      "alt": {
+                        "label": "Synthetic Channel, Live"
+                      }
+                    }
+                  }
+                }
+              ],
+              "next_cw_tray_url": "/v2/pages/1601/spaces/4578/widgets/27076/items?page_enum=home&token=synthetic"
+            }
+          }
+        }
+      }
+    },
+    {
+      "success": {
+        "widget_wrapper": {
+          "template": "CWTrayWidget",
+          "widget": {
+            "@type": "type.googleapis.com/widget.CWTrayWidget",
+            "template": {
+              "name": "CWTrayWidget",
+              "version": "1"
+            },
+            "widget_commons": {
+              "id": "CWTrayWidget",
+              "name": "CWTrayWidget",
+              "refresh_info": {
+                "max_age_ms": "0",
+                "refresh_url": "/v2/pages/1601/spaces/4578/widgets/27076?page_enum=home&wti_name=ContinueWatchingTray"
+              }
+            },
+            "data": {
+              "header": {
+                "title": "Continue Watching for Synthetic"
+              },
+              "items": [
+                {
+                  "cw_card": {
+                    "template": {
+                      "name": "CWCardWidget",
+                      "version": "1"
+                    },
+                    "widget_commons": {
+                      "version": "1",
+                      "name": "CWCardWidget"
+                    },
+                    "data": {
+                      "image": {
+                        "src": "sources/r1/cms/prod/0000/1000000000-h",
+                        "alt": "Synthetic image",
+                        "dimension": {
+                          "width": 1920,
+                          "height": 1080
+                        }
+                      },
+                      "cw_info": {
+                        "content_id": "1271000011",
+                        "duration": "1800000",
+                        "timestamp": "1796227200000",
+                        "resume_at": "1620000",
+                        "watch_state": "WATCHING",
+                        "watch_ratio": 0.9,
+                        "parent_content_id": "1260000001"
+                      },
+                      "footer": {
+                        "title": "S1 E1",
+                        "kebab_menu": {
+                          "kebab_menu_title": "More options",
+                          "items": []
+                        }
+                      },
+                      "meta_info": {
+                        "content_type": "EPISODE",
+                        "continue_watching_type": "CONTINUE",
+                        "content_key": "1271000011",
+                        "season_number": 1,
+                        "episode_number": 1
+                      },
+                      "alt": {
+                        "label": "Synthetic Drama, Part One, Show, Season 1, Episode 1, 20 minutes left"
+                      }
+                    }
+                  }
+                },
+                {
+                  "cw_card": {
+                    "template": {
+                      "name": "CWCardWidget",
+                      "version": "1"
+                    },
+                    "widget_commons": {
+                      "version": "1",
+                      "name": "CWCardWidget"
+                    },
+                    "data": {
+                      "image": {
+                        "src": "sources/r1/cms/prod/0000/1000000000-h",
+                        "alt": "Synthetic image",
+                        "dimension": {
+                          "width": 1920,
+                          "height": 1080
+                        }
+                      },
+                      "cw_info": {
+                        "content_id": "1271000101",
+                        "duration": "1800000",
+                        "timestamp": "1796220000000",
+                        "resume_at": "1368000",
+                        "watch_state": "WATCHING",
+                        "watch_ratio": 0.76
+                      },
+                      "footer": {
+                        "title": "Synthetic Film",
+                        "kebab_menu": {
+                          "kebab_menu_title": "More options",
+                          "items": []
+                        }
+                      },
+                      "meta_info": {
+                        "content_type": "MOVIE",
+                        "continue_watching_type": "CONTINUE",
+                        "content_key": "1271000101"
+                      },
+                      "alt": {
+                        "label": "Synthetic Film, Movie, 1 hours, 10 minutes left"
+                      }
+                    }
+                  }
+                }
+              ],
+              "next_cw_tray_url": "/v2/pages/1601/spaces/4578/widgets/27076/items?page_enum=home&token=synthetic"
+            }
+          }
+        }
+      }
+    },
+    {
+      "success": {
+        "widget_wrapper": {
+          "template": "CWTrayWidget",
+          "widget": {
+            "@type": "type.googleapis.com/widget.CWTrayWidget",
+            "template": {
+              "name": "CWTrayWidget",
+              "version": "1"
+            },
+            "widget_commons": {
+              "id": "CWTrayWidget",
+              "name": "CWTrayWidget",
+              "refresh_info": {
+                "max_age_ms": "0",
+                "refresh_url": "/v2/pages/1601/spaces/4578/widgets/27076?page_enum=home&wti_name=ContinueWatchingTray"
+              }
+            },
+            "data": {
+              "header": {
+                "title": "Continue Watching for Synthetic"
+              },
+              "items": [
+                {
+                  "cw_card": {
+                    "template": {
+                      "name": "CWCardWidget",
+                      "version": "1"
+                    },
+                    "widget_commons": {
+                      "version": "1",
+                      "name": "CWCardWidget"
+                    },
+                    "data": {
+                      "image": {
+                        "src": "sources/r1/cms/prod/0000/1000000000-h",
+                        "alt": "Synthetic image",
+                        "dimension": {
+                          "width": 1920,
+                          "height": 1080
+                        }
+                      },
+                      "cw_info": {
+                        "content_id": "1271000012",
+                        "duration": "1800000",
+                        "timestamp": "1796317200000",
+                        "resume_at": "180000",
+                        "watch_state": "WATCHING",
+                        "watch_ratio": 0.1,
+                        "parent_content_id": "1260000001"
+                      },
+                      "footer": {
+                        "title": "S1 E2",
+                        "kebab_menu": {
+                          "kebab_menu_title": "More options",
+                          "items": []
+                        }
+                      },
+                      "meta_info": {
+                        "content_type": "EPISODE",
+                        "continue_watching_type": "CONTINUE",
+                        "content_key": "1271000012",
+                        "season_number": 1,
+                        "episode_number": 2
+                      },
+                      "alt": {
+                        "label": "Synthetic Drama, Part One, Show, Season 1, Episode 2, 20 minutes left"
+                      }
+                    }
+                  }
+                }
+              ],
+              "next_cw_tray_url": "/v2/pages/1601/spaces/4578/widgets/27076/items?page_enum=home&token=synthetic"
+            }
+          }
+        }
+      }
+    }
+  ]
+}

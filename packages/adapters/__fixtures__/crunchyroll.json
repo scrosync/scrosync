@@ -1,0 +1,40 @@
+{
+  "$comment": "Shape captured 2026-12-13 from www.crunchyroll.com/history (token mint + watch-history pages); values synthetic. The access token is a fake placeholder.",
+  "provider": "crunchyroll",
+  "capturedAt": "2026-12-13",
+  "entries": [
+    {
+      "method": "POST",
+      "url": "https://www.crunchyroll.com/auth/v1/token",
+      "status": 200,
+      "body": { "access_token": "SYNTHETIC-EPHEMERAL", "refresh_token": "SYNTHETIC-REFRESH", "expires_in": 300, "token_type": "Bearer", "scope": "account content", "country": "IN", "account_id": "acct-synth", "profile_id": "prof-synth" }
+    },
+    {
+      "method": "GET",
+      "url": "https://www.crunchyroll.com/content/v2/acct-synth/watch-history?page_size=100&locale=en-US",
+      "status": 200,
+      "body": {
+        "total": 100,
+        "data": [
+          { "id": "GLONG181", "date_played": "2026-12-03T19:12:00Z", "parent_id": "GSERIES1", "parent_type": "series", "playhead": 1345, "fully_watched": false, "panel": { "type": "episode", "id": "GLONG181", "title": "Partner", "episode_metadata": { "series_id": "GSERIES1", "series_title": "Synthetic Long Runner", "season_number": 6, "season_sequence_number": 6, "episode": "181", "episode_number": 181, "sequence_number": 11, "duration_ms": 1429886 } } },
+          { "id": "GSEAS203", "date_played": "2026-12-02T18:00:00Z", "parent_id": "GSERIES2", "parent_type": "series", "playhead": 300, "fully_watched": false, "panel": { "type": "episode", "id": "GSEAS203", "title": "Third Night", "episode_metadata": { "series_id": "GSERIES2", "series_title": "Synthetic Seasonal", "season_number": 2, "season_sequence_number": 2, "episode": "3", "episode_number": 3, "sequence_number": 3, "duration_ms": 1440000 } } },
+          { "id": "GGONE001", "date_played": "2026-12-01T20:00:00Z", "parent_id": "GSERIES3", "parent_type": "series", "playhead": 1400, "fully_watched": true }
+        ],
+        "meta": { "prev_page": "", "next_page": "/content/v2/acct-synth/watch-history?locale=en-US&page=c3ludGgtY3Vyc29y&page_size=100" }
+      }
+    },
+    {
+      "method": "GET",
+      "url": "https://www.crunchyroll.com/content/v2/acct-synth/watch-history?page_size=100&locale=en-US&page=c3ludGgtY3Vyc29y",
+      "status": 200,
+      "body": {
+        "total": 100,
+        "data": [
+          { "id": "GSEAS112", "date_played": "2026-11-30T18:00:00Z", "parent_id": "GSERIES2", "parent_type": "series", "playhead": 1420, "fully_watched": true, "panel": { "type": "episode", "id": "GSEAS112", "title": "Twelve", "episode_metadata": { "series_id": "GSERIES2", "series_title": "Synthetic Seasonal", "season_number": 1, "season_sequence_number": 1, "episode": "12", "episode_number": 12, "sequence_number": 12, "duration_ms": 1440000 } } },
+          { "id": "GSEAS1R", "date_played": "2026-11-29T18:00:00Z", "parent_id": "GSERIES2", "parent_type": "series", "playhead": 600, "fully_watched": false, "panel": { "type": "episode", "id": "GSEAS1R", "title": "Recap", "episode_metadata": { "series_id": "GSERIES2", "series_title": "Synthetic Seasonal", "season_number": 1, "season_sequence_number": 1, "episode": "", "episode_number": null, "sequence_number": 12.5, "duration_ms": 1440000 } } }
+        ],
+        "meta": { "prev_page": "", "next_page": "" }
+      }
+    }
+  ]
+}

@@ -5,7 +5,7 @@ import WebView, { type WebViewMessageEvent, type WebViewNavigation } from 'react
 import bundle from '@stream-sync/adapters/bundle';
 import { PROVIDERS, SvodItemSchema } from '@stream-sync/adapters';
 import * as z from 'zod';
-import { Button, Row, T } from '@/components/ui';
+import { Button, Row, T, useTheme } from '@/components/ui';
 import { TransportError, WATCHDOG_MS, pageScript, type BridgeMessage } from './protocol';
 import { host, type Job } from './transport.native';
 
@@ -89,9 +89,10 @@ function HiddenRunner({ job }: { job: Job }) {
 
 function LoginModal({ provider, onDone }: { provider: string; onDone: () => void }) {
   const config = PROVIDERS[provider]!;
+  const t = useTheme();
   return (
     <Modal visible animationType="slide" onRequestClose={onDone}>
-      <SafeAreaView style={{ flex: 1 }}>
+      <SafeAreaView style={{ flex: 1, backgroundColor: t.bg }}>
         <Row style={{ padding: 12, justifyContent: 'space-between', flexWrap: 'nowrap' }}>
           <T style={{ flex: 1 }}>Sign in to {config.name}, pick your profile, then tap Done. StreamSync never sees your password.</T>
           <Button label="Done" small onPress={onDone} />

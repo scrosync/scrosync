@@ -11,7 +11,7 @@ describe('in-page IIFE bundle', () => {
     expect(code).not.toMatch(/\brequire\(|\bimport\s*\(|^import /m);
     expect(code.length).toBeLessThan(250_000);
     const calls: string[] = [];
-    const sandbox = { fetch: async (u: string) => (calls.push(u), json({})), location: { origin: 'https://www.netflix.com', hostname: 'www.netflix.com' }, TextEncoder, URL, Response, Intl, setTimeout, console };
+    const sandbox = { fetch: async (u: string) => (calls.push(u), json({})), location: { origin: 'https://www.netflix.com', hostname: 'www.netflix.com' }, TextEncoder, URL, Response, Intl, setTimeout: (f: () => void) => (f(), 0), console };
     const ctx = createContext({ ...sandbox, globalThis: undefined });
     runInContext('globalThis = this;', ctx);
     runInContext(code, ctx);
