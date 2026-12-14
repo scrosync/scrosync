@@ -6,18 +6,22 @@ import static com.streamsync.catalog.TmdbClient.text;
 import java.time.Duration;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import com.streamsync.ApiException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
+import org.springframework.web.client.HttpClientErrorException;
 import org.springframework.web.client.RestClientException;
 import tools.jackson.core.type.TypeReference;
 import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.node.ObjectNode;
 import tools.jackson.databind.json.JsonMapper;
 
 /**
@@ -29,6 +33,9 @@ public class MetadataService {
 
     private static final Logger log = LoggerFactory.getLogger(MetadataService.class);
     static final Duration TTL = Duration.ofHours(24);
+    /** The crew jobs the person detail shows as credits; everything else (Sound, ...) is noise in the Search tab. */
+    private static final Set<String> CREW_JOBS = Set.of("Director", "Writer", "Screenplay", "Creator", "Producer");
+    private static final Duration TRENDING_TTL = Duration.ofHours(1);
 
     public record Episode(int season, int episode, String airDate, String name, Integer runtime) {}
 
@@ -48,6 +55,10 @@ public class MetadataService {
     private final TmdbClient tmdb;
     private final OpenMetadata open;
     private final JsonMapper json;
+    /** Trending cache holder: value plus fetch time, guarded so one TMDB call is in flight at most. */
+    private final Object trendingLock = new Object();
+    private JsonNode trendingCache;
+    private long trendingFetchedAt;
 
     MetadataService(JdbcClient db, TmdbClient tmdb, OpenMetadata open, JsonMapper json) {
         this.db = db;
@@ -88,6 +99,132 @@ public class MetadataService {
             log.warn("Metadata search failed: {}", e.getMessage());
             throw new ApiException(HttpStatus.SERVICE_UNAVAILABLE, "METADATA_UNAVAILABLE");
         }
+    }
+
+    /** Search-tab people: TMDB people search, or the Wikidata fallback shaped the same way. */
+    public Optional<JsonNode> searchPeople(String query, String language) {
+        try {
+            if (!tmdb.enabled()) return open.enabled() ? Optional.of(open.searchPeople(query, language)) : Optional.empty();
+            var params = new java.util.HashMap<String, String>(Map.of("query", query));
+            if (language != null) params.put("language", language);
+            var out = json.createObjectNode();
+            var results = out.putArray("results");
+            tmdb.get("/search/person", params).path("results").forEach(p -> {
+                var r = results.addObject();
+                r.put("id", String.valueOf(p.path("id").asInt()));
+                r.put("name", text(p, "name"));
+                r.put("profile_path", text(p, "profile_path"));
+                r.put("known_for", text(p, "known_for_department"));
+                var titles = r.putArray("known_for_titles");
+                p.path("known_for").forEach(kf -> {
+                    String title = firstNonNull(text(kf, "title"), text(kf, "name"));
+                    if (titles.size() < 3 && title != null) titles.add(title);
+                });
+            });
+            return Optional.of(out);
+        } catch (RestClientException e) {
+            log.warn("People search failed: {}", e.getMessage());
+            throw new ApiException(HttpStatus.SERVICE_UNAVAILABLE, "METADATA_UNAVAILABLE");
+        }
+    }
+
+    /** Person detail: numeric id from TMDB, Q-id from Wikidata; both end in the same credits shape. */
+    public Optional<JsonNode> person(String id, String language) {
+        try {
+            if (id.startsWith("Q")) {
+                if (!open.enabled()) throw new ApiException(HttpStatus.SERVICE_UNAVAILABLE, "TMDB_NOT_CONFIGURED");
+                return open.person(id, language);
+            }
+            if (!tmdb.enabled()) throw new ApiException(HttpStatus.SERVICE_UNAVAILABLE, "TMDB_NOT_CONFIGURED");
+            var p = tmdb.get("/person/" + id, Map.of("append_to_response", "combined_credits"));
+            var out = json.createObjectNode().put("id", id).put("name", text(p, "name"))
+                    .put("profile_path", text(p, "profile_path")).put("biography", text(p, "biography"));
+            var credits = out.putArray("credits");
+            var combined = p.path("combined_credits");
+            combined.path("cast").forEach(c -> {
+                if (movieOrTv(c)) credits.add(credit(c, text(c, "character")));
+            });
+            combined.path("crew").forEach(c -> {
+                String job = text(c, "job");
+                if (job != null && CREW_JOBS.contains(job) && movieOrTv(c)) credits.add(credit(c, job));
+            });
+            normalizeCredits(out);
+            return Optional.of(out);
+        } catch (HttpClientErrorException.NotFound e) {
+            return Optional.empty();
+        } catch (RestClientException e) {
+            log.warn("Person lookup failed for {}: {}", id, e.getMessage());
+            throw new ApiException(HttpStatus.SERVICE_UNAVAILABLE, "METADATA_UNAVAILABLE");
+        }
+    }
+
+    /** Weekly trending, cached an hour; an outage serves the stale copy rather than an empty row. */
+    public JsonNode trending() {
+        if (!tmdb.enabled()) return json.createObjectNode().putArray("results");
+        synchronized (trendingLock) {
+            if (trendingCache != null && trendingFetchedAt > System.currentTimeMillis() - TRENDING_TTL.toMillis()) {
+                return trendingOf(trendingCache);
+            }
+            try {
+                trendingCache = tmdb.get("/trending/all/week", Map.of());
+                trendingFetchedAt = System.currentTimeMillis();
+                return trendingOf(trendingCache);
+            } catch (RestClientException e) {
+                // Stale beats empty: the app hides the row only when there was never anything to show.
+                log.warn("Trending fetch failed: {}", e.getMessage());
+                return trendingCache != null ? trendingOf(trendingCache) : json.createObjectNode().putArray("results");
+            }
+        }
+    }
+
+    /** Drops person results; movie and tv entries pass through untouched. */
+    private JsonNode trendingOf(JsonNode cached) {
+        var out = json.createObjectNode();
+        var results = out.putArray("results");
+        cached.path("results").forEach(r -> {
+            String mediaType = r.path("media_type").asString("");
+            if ("movie".equals(mediaType) || "tv".equals(mediaType)) results.add(r);
+        });
+        return out;
+    }
+
+    private JsonNode credit(JsonNode c, String role) {
+        return json.createObjectNode().put("id", c.path("id").asInt()).put("media_type", text(c, "media_type"))
+                .put("title", firstNonNull(text(c, "title"), text(c, "name")))
+                .put("date", firstNonNull(text(c, "release_date"), text(c, "first_air_date")))
+                .put("poster_path", text(c, "poster_path")).put("role", role);
+    }
+
+    private static boolean movieOrTv(JsonNode c) {
+        String mediaType = text(c, "media_type");
+        return "movie".equals(mediaType) || "tv".equals(mediaType);
+    }
+
+    /** Shared with {@link OpenMetadata}: dedupe by (media_type, id) keeping the first, newest first with undated last, cap 60. */
+    static void normalizeCredits(ObjectNode person) {
+        var credits = new ArrayList<JsonNode>();
+        person.path("credits").forEach(credits::add);
+        var seen = new HashSet<String>();
+        credits.removeIf(c -> !seen.add(c.path("media_type").asString("") + ":" + c.path("id").asInt()));
+        credits.sort((a, b) -> {
+            String da = creditDate(a), db = creditDate(b);
+            if (da == null) return db == null ? 0 : 1;
+            if (db == null) return -1;
+            return db.compareTo(da);
+        });
+        if (credits.size() > 60) credits.subList(60, credits.size()).clear();
+        person.remove("credits");
+        var array = person.putArray("credits");
+        credits.forEach(array::add);
+    }
+
+    private static String creditDate(JsonNode c) {
+        var d = c.path("date");
+        return d.isNull() || d.isMissingNode() ? null : d.asString();
+    }
+
+    private static <T> T firstNonNull(T a, T b) {
+        return a != null ? a : b;
     }
 
     /** Maps an episode-level IMDb/TVDB id (as Plex and Emby send) to its show and S/E. */

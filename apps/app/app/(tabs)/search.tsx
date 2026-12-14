@@ -1,11 +1,11 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Pressable, ScrollView, View } from 'react-native';
 import { router } from 'expo-router';
 import { z } from 'zod';
 import { ApiError, showKeyOf } from '@stream-sync/core';
-import { Badge, Card, Divider, Empty, Field, Icon, Poster, Screen, Section, Segmented, Txt, useTheme } from '@/components/ui';
+import { Avatar, Badge, Card, Divider, Empty, Field, Icon, Poster, Row, Screen, Section, Segmented, Txt, useTheme } from '@/components/ui';
 import { libraryEntries } from '@/components/media';
-import { today, useLibrary, useServices } from '@/storage/ServicesProvider';
+import { today, useLibrary, useLive, useServices } from '@/storage/ServicesProvider';
 
 const Results = z.object({
   results: z.array(
@@ -21,6 +21,56 @@ const Results = z.object({
   ),
 });
 
+const People = z
+  .object({
+    results: z.array(
+      z
+        .object({
+          id: z.string(),
+          name: z.string(),
+          profile_path: z.string().nullish(),
+          known_for: z.string().nullish(),
+          known_for_titles: z.array(z.string()).nullish(),
+        })
+        .passthrough(),
+    ),
+  })
+  .passthrough();
+
+const Trending = z
+  .object({
+    results: z.array(
+      z
+        .object({
+          id: z.number(),
+          media_type: z.string(),
+          title: z.string().optional(),
+          name: z.string().optional(),
+          poster_path: z.string().nullish(),
+        })
+        .passthrough(),
+    ),
+  })
+  .passthrough();
+
+type PersonResult = z.infer<typeof People>['results'][number];
+type TrendingResult = z.infer<typeof Trending>['results'][number];
+
+/** Same canonical keys as the title rows: movie -> movie:tmdb:<id>, tv -> show:tmdb:<id>. */
+const keyOf = (r: { id: number; media_type?: string }) => `${r.media_type === 'movie' ? 'movie' : 'show'}:tmdb:${r.id}`;
+
+const MAX_RECENT = 8;
+
+function parseRecent(raw: string | null | undefined): string[] {
+  if (!raw) return [];
+  try {
+    const value: unknown = JSON.parse(raw);
+    return Array.isArray(value) ? value.filter((x): x is string => typeof x === 'string') : [];
+  } catch {
+    return [];
+  }
+}
+
 export default function Search() {
   const s = useServices();
   const t = useTheme();
@@ -28,30 +78,98 @@ export default function Search() {
   const [q, setQ] = useState('');
   const [kind, setKind] = useState(0);
   const [results, setResults] = useState<z.infer<typeof Results>['results']>([]);
+  const [people, setPeople] = useState<PersonResult[]>([]);
+  const [trending, setTrending] = useState<TrendingResult[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [searched, setSearched] = useState<string | null>(null);
 
-  const run = async () => {
-    setError(null);
-    try {
-      const r = await s.api.request('GET', `/api/v1/metadata/search?q=${encodeURIComponent(q.trim())}&type=multi`, undefined, Results);
-      setResults(r.results.filter((x) => x.media_type === 'movie' || x.media_type === 'tv'));
-      setSearched(q.trim());
-    } catch (e) {
-      setError(e instanceof ApiError ? e.code : 'Search needs a connection to your server.');
-    }
+  const recent = parseRecent(useLive((x) => x.store.getMeta('recentSearches')));
+
+  // Trending needs a TMDB token on the server; an empty list hides the whole section.
+  useEffect(() => {
+    let alive = true;
+    void s.api
+      .request('GET', '/api/v1/metadata/trending', undefined, Trending)
+      .then((r) => {
+        if (alive) setTrending(r.results);
+      })
+      .catch(() => undefined);
+    return () => {
+      alive = false;
+    };
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const saveRecent = async (term: string) => {
+    const text = term.trim();
+    if (!text) return;
+    const current = parseRecent(await s.store.getMeta('recentSearches'));
+    const next = [text, ...current.filter((x) => x.toLowerCase() !== text.toLowerCase())].slice(0, MAX_RECENT);
+    await s.store.setMeta('recentSearches', JSON.stringify(next));
   };
 
-  const shown = results.filter((r) => (kind === 1 ? r.media_type === 'tv' : kind === 2 ? r.media_type === 'movie' : true));
+  const run = async (term = q) => {
+    const text = term.trim();
+    setError(null);
+    const [titles, found] = await Promise.allSettled([
+      s.api.request('GET', `/api/v1/metadata/search?q=${encodeURIComponent(text)}&type=multi`, undefined, Results),
+      s.api.request('GET', `/api/v1/metadata/people?q=${encodeURIComponent(text)}`, undefined, People),
+    ]);
+    if (titles.status === 'fulfilled') {
+      setResults(titles.value.results.filter((x) => x.media_type === 'movie' || x.media_type === 'tv'));
+      setSearched(text);
+      void saveRecent(text);
+    } else {
+      setError(titles.reason instanceof ApiError ? titles.reason.code : 'Search needs a connection to your server.');
+    }
+    // A people failure (no TMDB token on the server) just means no people.
+    setPeople(found.status === 'fulfilled' ? found.value.results : []);
+  };
+
+  const shown = kind === 3 ? [] : results.filter((r) => (kind === 1 ? r.media_type === 'tv' : kind === 2 ? r.media_type === 'movie' : true));
+  const peopleShown = kind === 3 ? people : kind === 0 ? people.slice(0, 3) : [];
   const entries = data ? libraryEntries(data, today()).filter((e) => e.status === 'plan_to_watch') : [];
+  const noResults = kind === 3 ? people.length === 0 : kind === 0 ? results.length === 0 && people.length === 0 : results.length === 0;
+
+  const personRow = (p: PersonResult) => {
+    const sub = [p.known_for, ...(p.known_for_titles ?? [])].filter(Boolean).join(' · ');
+    return (
+      <Pressable
+        onPress={() => {
+          void saveRecent(p.name);
+          router.push({ pathname: '/person/[id]', params: { id: p.id } });
+        }}
+        accessibilityRole="button"
+        accessibilityLabel={p.name}
+        style={({ pressed }) => [{ flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 16, paddingVertical: 10 }, pressed && { opacity: 0.7 }]}
+      >
+        {p.profile_path ? <Poster size={48} path={p.profile_path} /> : <Avatar name={p.name} />}
+        <View style={{ flex: 1, gap: 2 }}>
+          <Txt variant="headline" numberOfLines={1}>{p.name}</Txt>
+          {sub ? <Txt variant="sub" tone="muted" numberOfLines={1}>{sub}</Txt> : null}
+        </View>
+        <Icon name="chevron-right" size={18} color={t.muted} />
+      </Pressable>
+    );
+  };
+
+  const peopleCard = (list: PersonResult[]) => (
+    <Card padded={false}>
+      {list.map((p, i) => (
+        <View key={p.id}>
+          {i > 0 ? <Divider inset={76} /> : null}
+          {personRow(p)}
+        </View>
+      ))}
+    </Card>
+  );
 
   return (
     <Screen title="Search">
       <Field
-        label="Search shows and movies"
+        label="Search shows, movies and people"
         hideLabel
         icon="search"
-        placeholder="Shows and movies"
+        placeholder="Shows, movies, people"
         value={q}
         onChangeText={setQ}
         onSubmitEditing={() => void run()}
@@ -66,6 +184,7 @@ export default function Search() {
               onPress={() => {
                 setQ('');
                 setResults([]);
+                setPeople([]);
               }}
             >
               <Icon name="x" size={18} color={t.muted} />
@@ -75,36 +194,100 @@ export default function Search() {
       />
       {error ? <Txt tone="danger">{error}</Txt> : null}
       {!q ? (
-        entries.length > 0 ? (
-          <>
-            <Section title="Your watchlist" />
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginHorizontal: -20 }} contentContainerStyle={{ paddingHorizontal: 20, gap: 12 }}>
-              {entries.map((e) => (
-                <Pressable key={e.key} onPress={() => router.push({ pathname: '/item/[key]', params: { key: e.key } })} accessibilityRole="button" accessibilityLabel={e.title} style={{ gap: 6 }}>
-                  <Poster size={96} path={e.posterPath} />
-                  <Txt variant="sub" numberOfLines={1} style={{ width: 96 }}>
-                    {e.title}
-                  </Txt>
-                </Pressable>
-              ))}
-            </ScrollView>
-          </>
-        ) : (
-          <Empty icon="search">Search by title. Shows and movies you add to your watchlist appear here.</Empty>
-        )
+        <>
+          {recent.length > 0 ? (
+            <>
+              <Section
+                title="Recent"
+                action="Clear"
+                onAction={() => {
+                  void s.store.setMeta('recentSearches', '[]');
+                }}
+              />
+              <Card padded={false}>
+                {recent.map((item, i) => (
+                  <View key={item}>
+                    {i > 0 ? <Divider inset={48} /> : null}
+                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 16, paddingVertical: 10 }}>
+                      <Icon name="history" size={20} color={t.muted} />
+                      <Pressable
+                        onPress={() => {
+                          setQ(item);
+                          void run(item);
+                        }}
+                        accessibilityRole="button"
+                        style={{ flex: 1 }}
+                      >
+                        <Txt numberOfLines={1}>{item}</Txt>
+                      </Pressable>
+                      <Pressable
+                        onPress={() => {
+                          void s.store.setMeta('recentSearches', JSON.stringify(recent.filter((x) => x !== item)));
+                        }}
+                        accessibilityRole="button"
+                        accessibilityLabel={`Remove ${item}`}
+                        hitSlop={8}
+                      >
+                        <Icon name="x" size={18} color={t.muted} />
+                      </Pressable>
+                    </View>
+                  </View>
+                ))}
+              </Card>
+            </>
+          ) : null}
+          {entries.length > 0 ? (
+            <>
+              <Section title="Your watchlist" />
+              <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginHorizontal: -20 }} contentContainerStyle={{ paddingHorizontal: 20, gap: 12 }}>
+                {entries.map((e) => (
+                  <Pressable key={e.key} onPress={() => router.push({ pathname: '/item/[key]', params: { key: e.key } })} accessibilityRole="button" accessibilityLabel={e.title} style={{ gap: 6 }}>
+                    <Poster size={96} path={e.posterPath} />
+                    <Txt variant="sub" numberOfLines={1} style={{ width: 96 }}>
+                      {e.title}
+                    </Txt>
+                  </Pressable>
+                ))}
+              </ScrollView>
+            </>
+          ) : (
+            <Empty icon="search">Search by title. Shows and movies you add to your watchlist appear here.</Empty>
+          )}
+          {trending.length > 0 ? (
+            <>
+              <Row style={{ justifyContent: 'space-between', marginTop: 8 }}>
+                <Txt variant="section" accessibilityRole="header">Trending this week</Txt>
+                <Txt variant="sub" tone="muted">via TMDB</Txt>
+              </Row>
+              <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginHorizontal: -20 }} contentContainerStyle={{ paddingHorizontal: 20, gap: 12 }}>
+                {trending.map((r) => {
+                  const key = keyOf(r);
+                  return (
+                    <Pressable key={key} onPress={() => router.push({ pathname: '/item/[key]', params: { key } })} accessibilityRole="button" accessibilityLabel={r.title ?? r.name ?? key} style={{ gap: 6 }}>
+                      <Poster size={96} path={r.poster_path} />
+                      <Txt variant="sub" numberOfLines={1} style={{ width: 96 }}>
+                        {r.title ?? r.name}
+                      </Txt>
+                    </Pressable>
+                  );
+                })}
+              </ScrollView>
+            </>
+          ) : null}
+        </>
       ) : null}
-      {q && results.length === 0 && !error ? (
+      {q && noResults && !error ? (
         searched === q.trim() ? (
           <Empty art="empty-search" title="No matches">Check the spelling or try the original title.</Empty>
         ) : (
           <Empty>Press enter to search.</Empty>
         )
       ) : null}
-      {results.length > 0 ? <Segmented items={['All', 'Shows', 'Movies']} value={kind} onChange={setKind} /> : null}
+      {results.length > 0 || people.length > 0 ? <Segmented items={['All', 'Shows', 'Movies', 'People']} value={kind} onChange={setKind} /> : null}
       {shown.length > 0 ? (
         <Card padded={false}>
           {shown.map((r, i) => {
-            const key = `${r.media_type === 'movie' ? 'movie' : 'show'}:tmdb:${r.id}`;
+            const key = keyOf(r);
             const inLibrary = data?.states.some((x) => (showKeyOf(x.canonicalKey) ?? x.canonicalKey) === key) ?? false;
             return (
               <View key={key}>
@@ -128,7 +311,14 @@ export default function Search() {
           })}
         </Card>
       ) : null}
-      {q && results.length > 0 && shown.length === 0 ? <Empty>No titles match this filter.</Empty> : null}
+      {kind === 3 && people.length > 0 ? peopleCard(people) : null}
+      {kind === 0 && peopleShown.length > 0 ? (
+        <>
+          <Section title="People" />
+          {peopleCard(peopleShown)}
+        </>
+      ) : null}
+      {q && kind !== 3 && results.length > 0 && shown.length === 0 ? <Empty>No titles match this filter.</Empty> : null}
     </Screen>
   );
 }

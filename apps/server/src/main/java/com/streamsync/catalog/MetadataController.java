@@ -41,4 +41,23 @@ class MetadataController {
         if (language != null && !language.matches("[a-z]{2}-[A-Z]{2}")) throw new ApiException(HttpStatus.BAD_REQUEST, "INVALID_LANGUAGE");
         return metadata.search(q, type, language, year).orElseThrow(() -> new ApiException(HttpStatus.SERVICE_UNAVAILABLE, "TMDB_NOT_CONFIGURED"));
     }
+
+    @GetMapping("/people")
+    JsonNode people(@RequestParam String q, @RequestParam(required = false) String language) {
+        if (q.isBlank()) throw new ApiException(HttpStatus.BAD_REQUEST, "INVALID_QUERY");
+        if (language != null && !language.matches("[a-z]{2}-[A-Z]{2}")) throw new ApiException(HttpStatus.BAD_REQUEST, "INVALID_LANGUAGE");
+        return metadata.searchPeople(q, language).orElseThrow(() -> new ApiException(HttpStatus.SERVICE_UNAVAILABLE, "TMDB_NOT_CONFIGURED"));
+    }
+
+    /** Numeric id is TMDB's, Q-id is Wikidata's; the pattern rejects anything else before a handler is chosen. */
+    @GetMapping("/people/{id:\\d+|Q\\d+}")
+    JsonNode person(@PathVariable String id, @RequestParam(required = false) String language) {
+        if (language != null && !language.matches("[a-z]{2}-[A-Z]{2}")) throw new ApiException(HttpStatus.BAD_REQUEST, "INVALID_LANGUAGE");
+        return metadata.person(id, language).orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "PERSON_NOT_FOUND"));
+    }
+
+    @GetMapping("/trending")
+    JsonNode trending() {
+        return metadata.trending();
+    }
 }

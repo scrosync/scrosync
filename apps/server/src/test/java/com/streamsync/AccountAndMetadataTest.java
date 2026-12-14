@@ -71,6 +71,44 @@ class AccountAndMetadataTest extends ApiTest {
     }
 
     @Test
+    void peopleSearchPersonCreditsAndTrendingShapeTheSearchTab() throws Exception {
+        String access = accessToken();
+
+        var people = call("GET", "/api/v1/metadata/people?q=Brad%20Pitt", access, null);
+        assertThat(people.status()).isEqualTo(200);
+        var brad = people.body().get("results").get(0);
+        assertThat(brad.get("id").asString()).isEqualTo("287");
+        assertThat(brad.get("name").asString()).isEqualTo("Brad Pitt");
+        assertThat(brad.get("profile_path").asString()).isEqualTo("/kU3B75.jpg");
+        assertThat(brad.get("known_for").asString()).isEqualTo("Acting");
+        assertThat(brad.get("known_for_titles").size()).isEqualTo(2);
+        assertThat(brad.get("known_for_titles").get(0).asString()).isEqualTo("Fight Club");
+
+        var person = call("GET", "/api/v1/metadata/people/287", access, null);
+        assertThat(person.status()).isEqualTo(200);
+        assertThat(person.body().get("id").asString()).isEqualTo("287");
+        assertThat(person.body().get("biography").asString()).isEqualTo("Brad Pitt is an American actor.");
+        var credits = person.body().get("credits");
+        assertThat(credits.size()).isEqualTo(3); // Sound job dropped, crew duplicate of the cast entry dropped
+        assertThat(List.of(credits.get(0).get("title").asString(), credits.get(0).get("role").asString()))
+                .containsExactly("Game of Thrones", "Himself"); // newest first
+        assertThat(credits.get(1).get("role").asString()).isEqualTo("Tyler Durden");
+        assertThat(List.of(credits.get(2).get("title").asString(), credits.get(2).get("role").asString()))
+                .containsExactly("The Matrix", "Director");
+        assertThat(credits.get(2).get("date").asString()).isEqualTo("1999-03-30");
+
+        assertThat(call("GET", "/api/v1/metadata/people/999999", access, null).status()).isEqualTo(404);
+        assertThat(call("GET", "/api/v1/metadata/people/abc", access, null).status()).isEqualTo(404);
+        assertThat(call("GET", "/api/v1/metadata/people?q=", access, null).status()).isEqualTo(400);
+        assertThat(call("GET", "/api/v1/metadata/people?q=x&language=hindi", access, null).status()).isEqualTo(400);
+
+        var trending = call("GET", "/api/v1/metadata/trending", access, null);
+        assertThat(trending.status()).isEqualTo(200);
+        assertThat(trending.body().get("results").size()).isEqualTo(2); // person row dropped
+        assertThat(trending.body().get("results").get(0).get("media_type").asString()).isEqualTo("movie");
+    }
+
+    @Test
     void exportReturnsTheAccountInTheBackupFormatAndFindMapsImdbToTmdb() throws Exception {
         String access = accessToken();
         push(access, Map.of("deviceId", "d", "mediaStates", List.of(Map.of("canonicalKey", "movie:tmdb:603", "status", "completed",

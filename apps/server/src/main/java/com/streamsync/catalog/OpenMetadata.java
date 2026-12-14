@@ -4,12 +4,15 @@ import static com.streamsync.catalog.TmdbClient.integer;
 import static com.streamsync.catalog.TmdbClient.text;
 
 import com.streamsync.ApiException;
+import static com.streamsync.catalog.MetadataService.normalizeCredits;
+
 import com.streamsync.catalog.MetadataService.Episode;
 import com.streamsync.catalog.MetadataService.Metadata;
 import java.net.http.HttpClient;
 import java.time.Duration;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -25,6 +28,7 @@ import org.springframework.web.client.HttpClientErrorException;
 import org.springframework.web.client.RestClient;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
+import tools.jackson.databind.node.ArrayNode;
 
 /**
  * Keyless fallback used when no TMDB token is configured. Wikidata (CC0) finds titles and carries their TMDB, IMDb and
@@ -100,6 +104,98 @@ public class OpenMetadata {
             }
         }
         return out;
+    }
+
+    /** People (Q-ids) whose label or description match, humans only, in the Search-tab people shape. */
+    public JsonNode searchPeople(String query, String language) {
+        String lang = language == null ? "en" : language.split("-")[0].toLowerCase(Locale.ROOT);
+        var out = json.createObjectNode();
+        var results = out.putArray("results");
+        List<String> ids = new ArrayList<>();
+        wiki(Map.of("action", "wbsearchentities", "search", query, "language", lang, "uselang", lang, "type", "item", "limit", "20"))
+                .path("search").forEach(h -> ids.add(h.path("id").asString("")));
+        ids.removeIf(id -> !id.matches("Q\\d+"));
+        if (ids.isEmpty()) return out;
+        var entities = wiki(Map.of("action", "wbgetentities", "ids", String.join("|", ids), "props", "labels|descriptions|claims",
+                "languages", languages(lang))).path("entities");
+        for (String id : ids) {
+            var e = entities.path(id);
+            String name = field(e, "labels", lang);
+            if (name == null || !claimsContain(e, "P31", "Q5")) continue; // P31 (instance of) human; unlabeled items can't be shown
+            var r = results.addObject();
+            r.put("id", id);
+            r.put("name", name);
+            r.put("known_for", field(e, "descriptions", lang));
+            r.putNull("profile_path");
+            r.putArray("known_for_titles");
+        }
+        return out;
+    }
+
+    /** Person by Wikidata Q-id: must be human, then cast (P161) and director (P57) works mapped through their TMDB ids. */
+    public Optional<JsonNode> person(String qid, String language) {
+        String lang = language == null ? "en" : language.split("-")[0].toLowerCase(Locale.ROOT);
+        var e = wiki(Map.of("action", "wbgetentities", "ids", qid, "props", "labels|descriptions|claims", "languages", languages(lang)))
+                .path("entities").path(qid);
+        if (!claimsContain(e, "P31", "Q5")) return Optional.empty();
+        Map<String, String> works = new LinkedHashMap<>(); // work -> role; first wins, so a cast+direct credit keeps "Cast"
+        collectWorks(qid, "P161", "Cast", works);
+        collectWorks(qid, "P57", "Director", works);
+        var out = json.createObjectNode();
+        out.put("id", qid);
+        out.put("name", firstNonNull(field(e, "labels", lang), qid));
+        out.putNull("profile_path");
+        out.put("biography", field(e, "descriptions", lang));
+        var credits = out.putArray("credits");
+        var ids = List.copyOf(works.keySet());
+        for (int i = 0; i < ids.size(); i += 50) { // Wikidata accepts at most 50 ids per wbgetentities call
+            var chunk = ids.subList(i, Math.min(i + 50, ids.size()));
+            var entities = wiki(Map.of("action", "wbgetentities", "ids", String.join("|", chunk), "props", "labels|claims",
+                    "languages", languages(lang))).path("entities");
+            for (String id : chunk) addWorkCredits(entities.path(id), works.get(id), lang, credits);
+        }
+        normalizeCredits(out);
+        return Optional.of(out);
+    }
+
+    private void collectWorks(String qid, String prop, String role, Map<String, String> works) {
+        wiki(Map.of("action", "query", "list", "search", "srsearch", "haswbstatement:" + prop + "=" + qid, "srlimit", "50"))
+                .path("query").path("search").forEach(h -> {
+                    String id = h.path("title").asString("");
+                    if (id.matches("Q\\d+")) works.putIfAbsent(id, role);
+                });
+    }
+
+    /** One work can be both a movie and a show on TMDB; a work with neither id is skipped. */
+    private void addWorkCredits(JsonNode e, String role, String lang, ArrayNode credits) {
+        String title = field(e, "labels", lang);
+        if (title == null) return; // the app needs a title to show a credit
+        Integer movieId = number(claimText(e, TMDB_MOVIE));
+        Integer tvId = number(claimText(e, TMDB_TV));
+        if (movieId != null) credits.addObject().put("id", movieId).put("media_type", "movie").put("title", title)
+                .put("date", date(e, PUBLISHED, true)).putNull("poster_path").put("role", role);
+        if (tvId != null) credits.addObject().put("id", tvId).put("media_type", "tv").put("title", title)
+                .put("date", firstNonNull(date(e, STARTED, true), date(e, PUBLISHED, true))).putNull("poster_path").put("role", role);
+    }
+
+    private static String languages(String lang) {
+        return lang.equals("en") ? "en" : lang + "|en";
+    }
+
+    /** Label or description in the requested language, falling back to English. */
+    private static String field(JsonNode entity, String group, String lang) {
+        return firstNonNull(text(entity.path(group).path(lang), "value"), text(entity.path(group).path("en"), "value"));
+    }
+
+    /** True when any non-deprecated claim of prop holds value; entity-valued claims carry it in value.id, not as a string. */
+    private static boolean claimsContain(JsonNode entity, String prop, String value) {
+        for (var s : entity.path("claims").path(prop)) {
+            var v = s.path("mainsnak").path("datavalue").path("value");
+            if ("deprecated".equals(text(s, "rank"))) continue;
+            String id = v.isString() ? v.asString() : v.path("id").asString("");
+            if (value.equals(id)) return true;
+        }
+        return false;
     }
 
     /** Metadata for a TMDB id, or empty when no Wikidata item carries it. */

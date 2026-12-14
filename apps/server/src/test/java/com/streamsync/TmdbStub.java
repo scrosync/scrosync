@@ -57,6 +57,22 @@ final class TmdbStub {
                 {"season/1":{"episodes":[
                    {"season_number":1,"episode_number":1,"air_date":"2020-01-01","name":"Pilot","runtime":30},
                    {"season_number":1,"episode_number":2,"air_date":"%s","name":"Soon","runtime":30}]}}""".formatted(java.time.LocalDate.now().plusDays(3)));
+        // Search-tab people: person search, person detail with combined credits, weekly trending.
+        ROUTES.put("/search/person?query=Brad Pitt", """
+                {"results":[{"id":287,"name":"Brad Pitt","profile_path":"/kU3B75.jpg","known_for_department":"Acting",
+                 "known_for":[{"id":550,"media_type":"movie","title":"Fight Club"},{"id":655,"media_type":"tv","name":"Growing Pains"}]}]}""");
+        ROUTES.put("/person/287?append_to_response=combined_credits", """
+                {"id":287,"name":"Brad Pitt","profile_path":"/kU3B75.jpg","biography":"Brad Pitt is an American actor.",
+                 "combined_credits":{
+                  "cast":[{"id":550,"media_type":"movie","title":"Fight Club","release_date":"1999-10-15","poster_path":"/fight.jpg","character":"Tyler Durden"},
+                          {"id":1399,"media_type":"tv","name":"Game of Thrones","first_air_date":"2011-04-17","poster_path":"/got.jpg","character":"Himself"}],
+                  "crew":[{"id":603,"media_type":"movie","title":"The Matrix","release_date":"1999-03-30","job":"Director"},
+                          {"id":999,"media_type":"movie","title":"Soundcheck","release_date":"2001-01-01","job":"Sound"},
+                          {"id":550,"media_type":"movie","title":"Fight Club","release_date":"1999-10-15","job":"Director"}]}}""");
+        ROUTES.put("/trending/all/week", """
+                {"results":[{"id":603,"media_type":"movie","title":"The Matrix"},
+                            {"id":1399,"media_type":"tv","name":"Game of Thrones"},
+                            {"id":287,"media_type":"person","name":"Brad Pitt"}]}""");
     }
 
     private static String baseUrl;
