@@ -96,6 +96,16 @@ export function libraryEntries(data: LibraryData, today: string): Entry[] {
   return out.sort((a, b) => b.lastWatchedAt.localeCompare(a.lastWatchedAt));
 }
 
+/** Monogram tiles stand in for service logos (design/figcraft/directions/s_onboarding.py SERVICES), keyed by registry provider id. */
+export const BRAND: Record<string, { mono: string; color: string }> = {
+  netflix: { mono: 'N', color: '#E50914' },
+  primevideo: { mono: 'P', color: '#1A98FF' },
+  jiohotstar: { mono: 'JH', color: '#2438B8' },
+  crunchyroll: { mono: 'CR', color: '#F47521' },
+  youtube: { mono: 'YT', color: '#FF0033' },
+  appletv: { mono: 'tv', color: '#3A3A3C' },
+};
+
 export const STATUS_LABEL: Record<string, string> = {
   plan_to_watch: 'Watchlist',
   in_progress: 'Watching',

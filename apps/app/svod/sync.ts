@@ -1,4 +1,4 @@
-import { CheckpointSchema, successCooldownMs, type RailSnapshot, type RunResult, type SvodItem } from '@stream-sync/adapters';
+import { CheckpointSchema, registry, successCooldownMs, type RailSnapshot, type RunResult, type SvodItem } from '@stream-sync/adapters';
 import { LeaseResultSchema, type LeaseRelease } from '@stream-sync/core';
 import { ingest } from '@stream-sync/resolver';
 import { transport } from '@/bridge/transport';
@@ -27,6 +27,47 @@ function failed(provider: string, e: unknown, checkpointJson: string | null): Le
   if (kind === 'signed_out') return { provider, status: 'NEEDS_REAUTH', cooldownUntil: null, checkpointJson };
   if (kind === 'security') return { provider, status: 'SCHEMA_DRIFT_PAUSED', cooldownUntil: null, checkpointJson };
   return { provider, status: 'COOLDOWN', cooldownUntil: new Date(Date.now() + successCooldownMs(Math.random)).toISOString(), checkpointJson };
+}
+
+const CONNECTED = (provider: string) => `svod-connected:${provider}`;
+
+/**
+ * Services this device should sync. Web: the extension's host permissions. Native: every adapter can run in the
+ * shared WebView, so only services the user signed in to here, or that synced successfully before.
+ */
+export async function connectedProviders(s: Services): Promise<string[]> {
+  const st = await transport.status();
+  if (!st.available) return [];
+  if (transport.kind !== 'native') return st.granted;
+  const out: string[] = [];
+  for (const id of st.granted) if (await s.store.getMeta(CONNECTED(id))) out.push(id);
+  return out;
+}
+
+/** Connected services whose last sync found them signed out: the user must sign in again. */
+export async function signedOutProviders(s: Services): Promise<string[]> {
+  const out: string[] = [];
+  for (const id of registry.keys()) {
+    if (!(await s.store.getMeta(CONNECTED(id)))) continue;
+    try {
+      if (JSON.parse((await s.store.getMeta(`svod:${id}`)) ?? '{}').status === 'NEEDS_REAUTH') out.push(id);
+    } catch {
+      // unreadable meta: treat as not signed out
+    }
+  }
+  return out;
+}
+
+/** Sign in to a service (native: login sheet; web: extension permission) and remember it as connected. */
+export async function connectProvider(s: Services, provider: string): Promise<void> {
+  await transport.connect(provider);
+  await s.store.setMeta(CONNECTED(provider), '1');
+}
+
+/** Native sign-out clears the one shared cookie store, so every service stops counting as connected. */
+export async function disconnectProvider(s: Services, provider: string): Promise<void> {
+  await transport.disconnect(provider);
+  for (const id of transport.kind === 'native' ? [...registry.keys()] : [provider]) await s.store.setMeta(CONNECTED(id), null);
 }
 
 /**
@@ -82,5 +123,6 @@ export async function syncProvider(s: Services, provider: string, timeZone: stri
   await s.engine.sync(release);
   await s.store.setMeta(`svod:${provider}`, JSON.stringify({ at: new Date().toISOString(), status: release.status, error, ...totals }));
   const outcome = release.status === 'NEEDS_REAUTH' || release.status === 'SCHEMA_DRIFT_PAUSED' ? release.status : result ? 'SYNCED' : 'FAILED';
+  if (outcome === 'SYNCED') await s.store.setMeta(CONNECTED(provider), '1');
   return { provider, outcome, status: release.status, ...totals, error };
 }

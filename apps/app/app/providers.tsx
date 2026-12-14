@@ -8,7 +8,7 @@ import type { TransportStatus } from '@/bridge/protocol';
 import { Badge, Button, Card, Chip, ListRow, Row, Screen, Txt } from '@/components/ui';
 import { confirm } from '@/components/media';
 import { timeZone, useLive, useServices } from '@/storage/ServicesProvider';
-import { syncProvider, type SvodReport } from '@/svod/sync';
+import { connectProvider, disconnectProvider, syncProvider, type SvodReport } from '@/svod/sync';
 
 const Status = z.array(z.object({ provider: z.string(), status: z.string(), cooldownUntil: z.string().nullish(), lastSyncedAt: z.string().nullish() }));
 type ProviderStatus = z.infer<typeof Status>[number];
@@ -104,7 +104,7 @@ export default function Providers() {
                 <Badge label={badge.label} tone={badge.tone} />
               </View>
               <Row style={{ gap: 8 }}>
-                <Button size="sm" kind="secondary" label={Platform.OS === 'web' ? (granted ? 'Access granted' : 'Grant access') : 'Sign in'} disabled={busy != null} onPress={() => void act(id, () => transport.connect(id))} />
+                <Button size="sm" kind="secondary" label={Platform.OS === 'web' ? (granted ? 'Access granted' : 'Grant access') : 'Sign in'} disabled={busy != null} onPress={() => void act(id, () => connectProvider(s, id))} />
                 {paused ? (
                   <Button size="sm" kind="outline" label="Resume" disabled={busy != null} onPress={() => void act(id, () => resume(id))} />
                 ) : (
@@ -124,7 +124,7 @@ export default function Providers() {
                 disabled={busy != null}
                 onPress={async () => {
                   const msg = Platform.OS === 'web' ? `Remove the extension's access to ${config.name}?` : 'This signs the app’s browser out of every connected streaming service.';
-                  if (await confirm('Disconnect', msg)) void act(id, () => transport.disconnect(id));
+                  if (await confirm('Disconnect', msg)) void act(id, () => disconnectProvider(s, id));
                 }}
               />
             </Row>

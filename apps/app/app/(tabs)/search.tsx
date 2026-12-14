@@ -29,12 +29,14 @@ export default function Search() {
   const [kind, setKind] = useState(0);
   const [results, setResults] = useState<z.infer<typeof Results>['results']>([]);
   const [error, setError] = useState<string | null>(null);
+  const [searched, setSearched] = useState<string | null>(null);
 
   const run = async () => {
     setError(null);
     try {
       const r = await s.api.request('GET', `/api/v1/metadata/search?q=${encodeURIComponent(q.trim())}&type=multi`, undefined, Results);
       setResults(r.results.filter((x) => x.media_type === 'movie' || x.media_type === 'tv'));
+      setSearched(q.trim());
     } catch (e) {
       setError(e instanceof ApiError ? e.code : 'Search needs a connection to your server.');
     }
@@ -91,7 +93,13 @@ export default function Search() {
           <Empty icon="search">Search by title. Shows and movies you add to your watchlist appear here.</Empty>
         )
       ) : null}
-      {q && results.length === 0 && !error ? <Empty>Press enter to search.</Empty> : null}
+      {q && results.length === 0 && !error ? (
+        searched === q.trim() ? (
+          <Empty art="empty-search" title="No matches">Check the spelling or try the original title.</Empty>
+        ) : (
+          <Empty>Press enter to search.</Empty>
+        )
+      ) : null}
       {results.length > 0 ? <Segmented items={['All', 'Shows', 'Movies']} value={kind} onChange={setKind} /> : null}
       {shown.length > 0 ? (
         <Card padded={false}>

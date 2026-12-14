@@ -2,7 +2,8 @@ import { useEffect, useState } from 'react';
 import { Linking, Pressable, View } from 'react-native';
 import { Stack, useLocalSearchParams } from 'expo-router';
 import { parseCanonicalKey, showProgress, type EpisodeMeta } from '@stream-sync/core';
-import { Button, Card, Chip, Chips, Divider, Field, Icon, type IconName, Loading, PosterHero, Progress, Row, Screen, Section, Txt, useTheme } from '@/components/ui';
+import { Button, Card, Chip, Chips, Divider, Field, Icon, type IconName, Loading, PosterHero, Progress, Row, Screen, Section, Txt, useTheme, useToast } from '@/components/ui';
+import { EpisodeSheet } from '@/components/EpisodeSheet';
 import { STATUS_LABEL, idsOf, stremioUrl, titleOf } from '@/components/media';
 import { today, useLibrary, useServices } from '@/storage/ServicesProvider';
 
@@ -13,6 +14,8 @@ export default function Item() {
   const t = useTheme();
   const [notes, setNotes] = useState<string | null>(null);
   const [seasonSel, setSeasonSel] = useState<number | null>(null);
+  const [sheet, setSheet] = useState<{ season: number; episode: number } | null>(null);
+  const toast = useToast();
   const parsed = parseCanonicalKey(key);
 
   // Titles opened from search have no cached metadata yet.
@@ -36,8 +39,19 @@ export default function Item() {
   const seasons = isShow && meta ? [...new Set(meta.episodes.map((e) => e.season))].sort((a, b) => (a === 0 ? 1 : b === 0 ? -1 : a - b)) : [];
   const aired = (e: EpisodeMeta) => e.airDate != null && e.airDate <= today();
   const epKey = (e: EpisodeMeta) => `${key}:s${e.season}:e${e.episode}`;
-  const toggleEpisode = (e: EpisodeMeta) =>
-    episodeStates.has(`${e.season}:${e.episode}`) ? s.library.markUnwatched(epKey(e)) : s.library.markWatched({ ...ids, mediaType: 'episode', season: e.season, episode: e.episode });
+  const toggleEpisode = (e: EpisodeMeta) => {
+    const k = epKey(e);
+    if (episodeStates.has(`${e.season}:${e.episode}`)) {
+      void s.library.markUnwatched(k);
+      toast({ message: 'Marked unwatched' });
+    } else {
+      void s.library.markWatched({ ...ids, mediaType: 'episode', season: e.season, episode: e.episode });
+      toast({
+        message: `Marked S${e.season} · E${e.episode} watched`,
+        action: { label: 'Undo', onPress: () => void s.library.markUnwatched(k) },
+      });
+    }
+  };
   const markSeason = async (season: number) => {
     for (const e of meta!.episodes) if (e.season === season && aired(e) && !episodeStates.has(`${e.season}:${e.episode}`)) await s.library.markWatched({ ...ids, mediaType: 'episode', season: e.season, episode: e.episode });
   };
@@ -100,7 +114,14 @@ export default function Item() {
           icon="check"
           label={`Mark S${nextEp.season} · E${nextEp.episode} watched`}
           style={{ alignSelf: 'stretch' }}
-          onPress={() => void s.library.markWatched({ ...ids, mediaType: 'episode', season: nextEp.season, episode: nextEp.episode })}
+          onPress={() => {
+            const k = epKey(nextEp);
+            void s.library.markWatched({ ...ids, mediaType: 'episode', season: nextEp.season, episode: nextEp.episode });
+            toast({
+              message: `Marked S${nextEp.season} · E${nextEp.episode} watched`,
+              action: { label: 'Undo', onPress: () => void s.library.markUnwatched(k) },
+            });
+          }}
         />
       ) : null}
 
@@ -152,21 +173,31 @@ export default function Item() {
                 return (
                   <View key={e.episode}>
                     {i > 0 ? <Divider inset={16} /> : null}
-                    <Pressable
-                      onPress={() => void toggleEpisode(e)}
-                      disabled={!canWatch}
-                      accessibilityRole="checkbox"
-                      accessibilityState={{ checked: done, disabled: !canWatch }}
-                      style={{ flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 16, paddingVertical: 10, opacity: canWatch ? 1 : 0.5 }}
-                    >
-                      <View style={{ flex: 1, gap: 2 }}>
-                        <Txt variant="headline">
-                          {e.episode} · {e.name ?? 'Episode'}
-                        </Txt>
-                        {sub ? <Txt variant="sub" tone="muted">{sub}</Txt> : null}
-                      </View>
-                      <Icon name={done ? 'circle-check' : 'circle'} size={22} color={done ? t.link : t.muted} />
-                    </Pressable>
+                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 16, paddingVertical: 10, opacity: canWatch ? 1 : 0.5 }}>
+                      <Pressable
+                        onPress={() => setSheet({ season: e.season, episode: e.episode })}
+                        accessibilityRole="button"
+                        accessibilityLabel={`${title} S${e.season} E${e.episode}`}
+                        style={{ flexDirection: 'row', alignItems: 'center', gap: 12, flex: 1 }}
+                      >
+                        <View style={{ flex: 1, gap: 2 }}>
+                          <Txt variant="headline">
+                            {e.episode} · {e.name ?? 'Episode'}
+                          </Txt>
+                          {sub ? <Txt variant="sub" tone="muted">{sub}</Txt> : null}
+                        </View>
+                      </Pressable>
+                      <Pressable
+                        onPress={() => toggleEpisode(e)}
+                        disabled={!canWatch}
+                        hitSlop={8}
+                        accessibilityRole="checkbox"
+                        accessibilityLabel={`Episode ${e.episode} watched`}
+                        accessibilityState={{ checked: done, disabled: !canWatch }}
+                      >
+                        <Icon name={done ? 'circle-check' : 'circle'} size={22} color={done ? t.link : t.muted} />
+                      </Pressable>
+                    </View>
                   </View>
                 );
               })}
@@ -219,6 +250,8 @@ export default function Item() {
           </Card>
         </>
       ) : null}
+
+      {sheet ? <EpisodeSheet showKey={key} season={sheet.season} episode={sheet.episode} fromDetail onClose={() => setSheet(null)} /> : null}
     </Screen>
   );
 }

@@ -1,8 +1,12 @@
-import { Linking, Pressable, ScrollView, View } from 'react-native';
+import { useState } from 'react';
+import { Pressable, ScrollView, View } from 'react-native';
 import { router } from 'expo-router';
 import { calendar, showKeyOf, upNext } from '@stream-sync/core';
-import { Artwork, Avatar, Banner, Button, Card, Divider, Empty, Loading, Poster, Progress, Screen, Section, Txt, useTheme } from '@/components/ui';
-import { STATUS_LABEL, idsOf, stremioUrl, titleOf } from '@/components/media';
+import { PROVIDERS } from '@stream-sync/adapters';
+import { signedOutProviders } from '@/svod/sync';
+import { Artwork, Avatar, Banner, Button, Card, Divider, Empty, ListRow, Loading, Poster, Progress, Screen, Section, Txt, useTheme, useToast } from '@/components/ui';
+import { EpisodeSheet } from '@/components/EpisodeSheet';
+import { STATUS_LABEL, idsOf, titleOf } from '@/components/media';
 import { today, useLibrary, useLive, useServices } from '@/storage/ServicesProvider';
 
 export default function Home() {
@@ -10,6 +14,11 @@ export default function Home() {
   const data = useLibrary();
   const account = useLive((s) => s.store.getMeta('account'));
   const t = useTheme();
+  const toast = useToast();
+  const [sheet, setSheet] = useState<{ showKey: string; season: number; episode: number } | null>(null);
+  const pending = useLive((x) => x.store.outboxSize());
+  const signedOut = useLive((x) => signedOutProviders(x));
+  const review = useLive((x) => x.store.allDocs('match_review').then((d) => d.length));
   if (!data) return <Loading />;
   const now = today();
   const watching = data.states
@@ -53,14 +62,35 @@ export default function Home() {
           action="Unlock"
           onPress={() => router.push('/settings')}
         />
-      ) : s.lastError ? (
+      ) : signedOut && signedOut.length > 0 ? (
+        <Banner
+          icon="plug"
+          tone="danger"
+          title={signedOut.length === 1 ? `${PROVIDERS[signedOut[0]!]!.name} signed out` : `${signedOut.length} services signed out`}
+          sub="Sign in again to keep your history syncing."
+          action="Sign in"
+          onPress={() => router.push('/providers')}
+        />
+      ) : s.lastError && pending && pending > 0 ? (
         <Banner icon="cloud-off" tone="accent" title="Offline" sub={`${s.lastError}. Changes are saved and will sync later.`} />
       ) : null}
 
+      {review && review > 0 ? (
+        <Card padded={false}>
+          <ListRow
+            icon="sparkles"
+            tile="accent"
+            title={`${review} title${review === 1 ? '' : 's'} need${review === 1 ? 's' : ''} a match`}
+            sub="Pick the right one in a few taps"
+            right="chevron"
+            onPress={() => router.push('/review')}
+          />
+        </Card>
+      ) : null}
+
       {nothing ? (
-        <Card>
-          <Empty
-            icon="popcorn"
+        <Empty
+            art="empty-home"
             title="Nothing to watch yet"
             actions={
               <>
@@ -71,7 +101,6 @@ export default function Home() {
           >
             Connect a streaming service or search for a show to start tracking.
           </Empty>
-        </Card>
       ) : (
         <>
           {hero ? (
@@ -125,7 +154,7 @@ export default function Home() {
                   {i > 0 ? <Divider inset={72} /> : null}
                   <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 16, paddingVertical: 12 }}>
                     <Pressable
-                      onPress={() => open(e.showKey)}
+                      onPress={() => setSheet({ showKey: e.showKey, season: e.next.season, episode: e.next.episode })}
                       accessibilityRole="button"
                       accessibilityLabel={e.title}
                       style={{ flexDirection: 'row', alignItems: 'center', gap: 16, flex: 1 }}
@@ -147,23 +176,21 @@ export default function Home() {
                       accessibilityLabel="Mark watched"
                       onPress={() => {
                         const ids = idsOf(e.showKey, data.meta.get(e.showKey));
-                        if (ids) void s.library.markWatched({ ...ids, mediaType: 'episode', season: e.next.season, episode: e.next.episode });
+                        if (!ids) return;
+                        const k = `${e.showKey}:s${e.next.season}:e${e.next.episode}`;
+                        void s.library.markWatched({ ...ids, mediaType: 'episode', season: e.next.season, episode: e.next.episode });
+                        toast({
+                          message: `Marked S${e.next.season} · E${e.next.episode} watched`,
+                          action: { label: 'Undo', onPress: () => void s.library.markUnwatched(k) },
+                        });
                       }}
                     />
-                    {e.imdbId ? (
-                      <Button
-                        icon="external-link"
-                        kind="ghost"
-                        size="sm"
-                        accessibilityLabel="Open in Stremio"
-                        onPress={() => void Linking.openURL(stremioUrl(e.imdbId!, e.next.season, e.next.episode))}
-                      />
-                    ) : null}
                   </View>
                 </View>
               ))}
             </Card>
           )}
+          {sheet ? <EpisodeSheet showKey={sheet.showKey} season={sheet.season} episode={sheet.episode} onClose={() => setSheet(null)} /> : null}
         </>
       )}
 

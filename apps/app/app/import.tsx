@@ -1,9 +1,9 @@
 import { useState } from 'react';
-import { applyImport, exportStreamSync, importStreamSync, parseImportFile } from '@stream-sync/resolver';
+import { exportStreamSync } from '@stream-sync/resolver';
 import { Button, Card, Icon, Row, Screen, Txt, useTheme } from '@/components/ui';
-import { pickTextFile, saveTextFile } from '@/storage/files';
-import { timeZone, useServices } from '@/storage/ServicesProvider';
-import { makeFindImdb, makeResolver } from '@/svod/sources';
+import { importFromFile } from '@/components/importer';
+import { saveTextFile } from '@/storage/files';
+import { useServices } from '@/storage/ServicesProvider';
 
 /** Imports run on this device and sync like any other change, so they work offline and in Strict E2EE. */
 export default function ImportExport() {
@@ -26,15 +26,7 @@ export default function ImportExport() {
     }
   };
 
-  const importFile = () =>
-    run(async () => {
-      const file = await pickTextFile();
-      if (!file) return null;
-      const parsed = parseImportFile(file.name, file.text);
-      if (parsed.source === 'streamsync') return `Restored ${await importStreamSync(s.store, parsed.backup)} rows from the backup.`;
-      const r = await applyImport(s.library, s.store, parsed.source, parsed.rows, { resolver: await makeResolver(s), findImdb: await makeFindImdb(s), timeZone });
-      return `${file.name}: ${r.plays} plays, ${r.ratings} ratings, ${r.watchlist} watchlist${r.review ? `, ${r.review} to review` : ''}${r.unmatched ? `, ${r.unmatched} unmatched` : ''}.`;
-    });
+  const importFile = () => run(() => importFromFile(s));
 
   const exportFile = () =>
     run(async () => {

@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { Pressable, View } from 'react-native';
 import { Redirect } from 'expo-router';
 import { ApiError } from '@stream-sync/core';
-import { Button, Field, Icon, Screen, Segmented, Txt, useTheme } from '@/components/ui';
+import { Button, Field, Icon, Illustration, Screen, Segmented, Txt, useTheme } from '@/components/ui';
 import { useServices } from '@/storage/ServicesProvider';
 
 export default function Login() {
@@ -15,8 +15,9 @@ export default function Login() {
   const [error, setError] = useState<string | null>(null);
   const [mode, setMode] = useState(0);
   const [advanced, setAdvanced] = useState(false);
+  const [created, setCreated] = useState(false);
 
-  if (s.signedIn) return <Redirect href="/" />;
+  if (s.signedIn) return <Redirect href={created ? '/setup' : '/'} />;
 
   const submit = async (register: boolean) => {
     setBusy(true);
@@ -24,6 +25,7 @@ export default function Login() {
     try {
       const target = server.trim() !== s.serverUrl ? await s.setServerUrl(server.trim()) : s;
       await target.api.signIn(email.trim(), password, register);
+      if (register) setCreated(true);
       await s.markSignedIn(email.trim());
     } catch (e) {
       setError(e instanceof ApiError ? e.code : e instanceof Error ? e.message : String(e));
@@ -35,7 +37,7 @@ export default function Login() {
   const isDefaultServer = server.trim() === s.serverUrl;
 
   return (
-    <Screen>
+    <Screen hero={<Illustration name="welcome" />}>
       <Txt variant="largeTitle">StreamSync</Txt>
       <Txt tone="muted">Everything you watch, in one place.</Txt>
       <Segmented items={['Create account', 'Sign in']} value={mode} onChange={setMode} />

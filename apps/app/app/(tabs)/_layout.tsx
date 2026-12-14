@@ -1,8 +1,10 @@
 import { Redirect, Tabs } from 'expo-router';
 import { TabBar } from '@/components/ui';
 import { useServices } from '@/storage/ServicesProvider';
+import { useAutoSvodSync } from '@/svod/auto';
 
 export default function TabsLayout() {
+  useAutoSvodSync();
   const { signedIn } = useServices();
   if (!signedIn) return <Redirect href="/login" />;
   return (

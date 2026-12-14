@@ -16,7 +16,7 @@ export default function Calendar() {
   return (
     <Screen back="Home" title="Calendar" onRefresh={() => void s.sync()} refreshing={s.syncing}>
       <Txt tone="muted">Next 30 days of episodes and releases</Txt>
-      {days.length === 0 ? <Empty icon="calendar-days">Nothing scheduled.</Empty> : null}
+      {days.length === 0 ? <Empty art="empty-calendar" title="Nothing scheduled">New episodes of shows you watch and watchlisted movie releases appear here.</Empty> : null}
       {days.map((d) => (
         <View key={d} style={{ gap: 8 }}>
           {d === now ? <Badge label={`Today · ${label(d)}`} /> : <Txt variant="sub" tone="muted" weight={700}>{label(d)}</Txt>}

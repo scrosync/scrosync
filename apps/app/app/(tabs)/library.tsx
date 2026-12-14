@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Pressable, View } from 'react-native';
 import { router } from 'expo-router';
-import { Card, Chip, Chips, Divider, Empty, Loading, Poster, Progress, Screen, Segmented, Txt } from '@/components/ui';
+import { Button, Card, Chip, Chips, Divider, Empty, Loading, Poster, Progress, Screen, Segmented, Txt } from '@/components/ui';
 import { LibraryLists } from '@/components/LibraryLists';
 import { STATUS_LABEL, libraryEntries, type Entry } from '@/components/media';
 import { today, useLibrary, useServices } from '@/storage/ServicesProvider';
@@ -51,7 +51,15 @@ export default function Library() {
               <Chip key={f.label} label={f.label} active={i === filter} onPress={() => setFilter(i)} />
             ))}
           </Chips>
-          {entries.length === 0 ? <Empty icon="library">No titles here yet.</Empty> : null}
+          {entries.length === 0 ? (
+            seg === 0 && filter === 0 ? (
+              <Empty art="empty-library" title="Your library is empty" actions={<Button icon="search" label="Search for a show" onPress={() => router.push('/search')} />}>
+                Titles you watch or add to your watchlist appear here.
+              </Empty>
+            ) : (
+              <Empty icon="library">No titles here yet.</Empty>
+            )
+          ) : null}
           {grid ? (
             <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 12 }}>
               {entries.map((e) => (

@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react';
 import { router } from 'expo-router';
-import { ApiError, deriveMaster, fromBase64, keysFromMaster, newSalt, toBase64, type Account } from '@stream-sync/core';
+import { ApiError, type Account } from '@stream-sync/core';
 import { Button, Card, Field, Icon, Loading, Row, Screen, Section, Txt, useTheme } from '@/components/ui';
 import { confirm } from '@/components/media';
+import { setPassphrase, setPrivacyMode } from '@/components/privacy';
 import { useServices } from '@/storage/ServicesProvider';
 import { secrets } from '@/storage/secrets';
 import { TMDB_TOKEN } from '@/svod/sources';
@@ -38,18 +39,9 @@ export default function Settings() {
   /** First device picks the salt (set-once on the server); later devices derive from it and must match existing ciphertext. */
   const unlock = () =>
     run(async () => {
-      if (pass.length < 8) throw new Error('Use at least 8 characters.');
-      let acct = await s.engine.account();
-      if (!acct.e2eeSalt) {
-        await s.api.request('PUT', '/api/v1/account/privacy', { privacyMode: acct.privacyMode, e2eeSalt: toBase64(newSalt()) });
-        acct = await s.engine.account(); // another device may have won the race; use the stored salt
-      }
-      const master = await deriveMaster(pass, fromBase64(acct.e2eeSalt!));
-      if ((await s.engine.checkKeys(keysFromMaster(master))) === false) throw new Error('Wrong passphrase: it does not decrypt your existing data.');
-      await s.setMasterKey(master);
+      const acct = await setPassphrase(s, pass);
       setPass('');
       setAccount(acct);
-      await s.sync();
       setMsg('Unlocked on this device.');
     });
 
@@ -62,10 +54,7 @@ export default function Settings() {
           : 'The server deletes its ciphertext and devices re-upload ids and statuses in plaintext (notes stay encrypted). Stremio catalogs and webhooks work again.',
       );
       if (!ok) return;
-      // Pull everything first: the switch wipes the server copy, and this device re-uploads what it holds.
-      await s.engine.sync();
-      await s.api.request('PUT', '/api/v1/account/privacy', { privacyMode: mode, e2eeSalt: account!.e2eeSalt });
-      await s.engine.sync();
+      await setPrivacyMode(s, mode, account!.e2eeSalt);
       await load();
       setMsg(`Now in ${mode === 'E2EE' ? 'Strict E2EE' : 'Hybrid'} mode.`);
     });

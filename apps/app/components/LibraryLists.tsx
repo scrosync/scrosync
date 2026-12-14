@@ -26,7 +26,7 @@ export function LibraryLists() {
         </Row>
       </Card>
       {data.lists.length === 0 ? (
-        <Empty icon="list">No lists yet.</Empty>
+        <Empty art="empty-lists" title="No lists yet">Group titles into lists, or make a smart list from rules.</Empty>
       ) : (
         <Card padded={false}>
           {data.lists.map((l, i) => (
