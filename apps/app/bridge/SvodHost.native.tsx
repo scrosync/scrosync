@@ -5,7 +5,7 @@ import WebView, { type WebViewMessageEvent, type WebViewNavigation } from 'react
 import bundle from '@stream-sync/adapters/bundle';
 import { PROVIDERS, SvodItemSchema } from '@stream-sync/adapters';
 import * as z from 'zod';
-import { Button, Row, T, useTheme } from '@/components/ui';
+import { Button, Row, Txt, useTheme } from '@/components/ui';
 import { TransportError, WATCHDOG_MS, pageScript, type BridgeMessage } from './protocol';
 import { host, type Job } from './transport.native';
 
@@ -93,9 +93,9 @@ function LoginModal({ provider, onDone }: { provider: string; onDone: () => void
   return (
     <Modal visible animationType="slide" onRequestClose={onDone}>
       <SafeAreaView style={{ flex: 1, backgroundColor: t.bg }}>
-        <Row style={{ padding: 12, justifyContent: 'space-between', flexWrap: 'nowrap' }}>
-          <T style={{ flex: 1 }}>Sign in to {config.name}, pick your profile, then tap Done. StreamSync never sees your password.</T>
-          <Button label="Done" small onPress={onDone} />
+        <Row style={{ paddingHorizontal: 16, paddingVertical: 10, justifyContent: 'space-between', flexWrap: 'nowrap', borderBottomWidth: StyleSheet.hairlineWidth, borderColor: t.border }}>
+          <Txt variant="sub" style={{ flex: 1 }}>Sign in to {config.name}, pick your profile, then tap Done. StreamSync never sees your password.</Txt>
+          <Button label="Done" size="sm" onPress={onDone} />
         </Row>
         <WebView<object> source={{ uri: config.loginUrl }} style={{ flex: 1 }} setSupportMultipleWindows={false} />
       </SafeAreaView>

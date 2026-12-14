@@ -1,7 +1,7 @@
-import { Platform } from 'react-native';
+import { Platform, View } from 'react-native';
 import { ENTITIES } from '@stream-sync/core';
 import { PROVIDERS } from '@stream-sync/adapters';
-import { Button, Card, H2, Loading, Screen, T } from '@/components/ui';
+import { Button, Card, Divider, ListRow, Loading, Screen, Section, Txt } from '@/components/ui';
 import { saveTextFile } from '@/storage/files';
 import { useLive, useServices } from '@/storage/ServicesProvider';
 
@@ -38,20 +38,25 @@ export default function Diagnostics() {
     ...info.counts.map(([e, n]) => [e, n] as [string, number]),
   ];
   return (
-    <Screen onRefresh={() => void s.sync()} refreshing={s.syncing}>
-      <Card>
-        <H2>Sync</H2>
-        {rows.map(([k, v]) => (
-          <T key={k}>
-            <T muted>{k}: </T>
-            {v ?? '—'}
-          </T>
+    <Screen back="You" title="Diagnostics" onRefresh={() => void s.sync()} refreshing={s.syncing}>
+      <Section title="Sync" />
+      <Card padded={false}>
+        {rows.map(([k, v], i) => (
+          <View key={k}>
+            {i > 0 ? <Divider inset={16} /> : null}
+            <ListRow title={k} right={String(v ?? '—')} />
+          </View>
         ))}
       </Card>
+
+      <Section title="Streaming services" />
       <Card>
-        <H2>Streaming services</H2>
-        <T muted>Debug report: last run status and schema-drift shapes per service. No titles, ids, cookies or tokens.</T>
-        <Button small label="Export debug report" onPress={() => void saveTextFile('streamsync-debug.json', JSON.stringify({ platform: Platform.OS, at: new Date().toISOString(), svod: info.svod }, null, 2), 'application/json')} />
+        <Txt variant="sub" tone="muted">Debug report: last run status and schema-drift shapes per service. No titles, ids, cookies or tokens.</Txt>
+        <Button
+          size="sm"
+          label="Export debug report"
+          onPress={() => void saveTextFile('streamsync-debug.json', JSON.stringify({ platform: Platform.OS, at: new Date().toISOString(), svod: info.svod }, null, 2), 'application/json')}
+        />
       </Card>
     </Screen>
   );

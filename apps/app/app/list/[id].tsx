@@ -1,9 +1,9 @@
 import { useState } from 'react';
-import { Pressable, View } from 'react-native';
+import { Pressable, Switch, View } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
-import { matchesFilter, parseSmartFilter } from '@stream-sync/core';
-import { Button, Card, Chip, Empty, Field, H1, Loading, Row, Screen, T } from '@/components/ui';
-import { confirm, libraryEntries, titleOf } from '@/components/media';
+import { matchesFilter, parseCanonicalKey, parseSmartFilter, showKeyOf } from '@stream-sync/core';
+import { Button, Card, Divider, Empty, Field, ListRow, Loading, Poster, Screen, Txt } from '@/components/ui';
+import { confirm, libraryEntries, STATUS_LABEL, titleOf } from '@/components/media';
 import { today, useLibrary, useServices } from '@/storage/ServicesProvider';
 
 const EXAMPLE = '{"all":[{"field":"status","op":"neq","value":"completed"},{"field":"runtime","op":"lte","value":105},{"field":"genres","op":"contains","value":"Science Fiction"}]}';
@@ -28,16 +28,47 @@ export default function ListScreen() {
     next.splice(to, 0, ...next.splice(from, 1));
     void s.library.reorder(list.id, next);
   };
+  const entryByKey = new Map(libraryEntries(data, today()).map((e) => [e.key, e]));
 
   return (
-    <Screen>
-      <H1>{list.name}</H1>
-      <Card>
-        <Field label="Name" value={name ?? list.name ?? ''} onChangeText={setName} onBlur={() => name?.trim() && void save({ name: name.trim() }).then(() => setName(null))} />
-        <Row>
-          <Chip label={list.exposeInStremio ? 'Shown in Stremio' : 'Hidden from Stremio'} active={list.exposeInStremio} onPress={() => void save({ name: list.name ?? '', exposeInStremio: !list.exposeInStremio })} />
+    <Screen back="Library" title={list.name ?? 'List'}>
+      <Txt variant="sub" tone="muted">
+        {`${keys.length} ${keys.length === 1 ? 'title' : 'titles'} · ${list.isSmart ? 'Smart list' : 'Manual list'}`}
+      </Txt>
+      <Card padded={false}>
+        <View style={{ padding: 16, gap: 10 }}>
+          <Field
+            label="Name"
+            value={name ?? list.name ?? ''}
+            onChangeText={setName}
+            onBlur={() => name?.trim() && void save({ name: name.trim() }).then(() => setName(null))}
+          />
+        </View>
+        <Divider inset={16} />
+        <ListRow
+          title="Show in Stremio"
+          sub={list.exposeInStremio ? 'Shown in Stremio' : 'Hidden from Stremio'}
+          right={
+            <Switch value={!!list.exposeInStremio} onValueChange={(v) => void save({ name: list.name ?? '', exposeInStremio: v })} />
+          }
+        />
+        {list.isSmart ? (
+          <>
+            <Divider inset={16} />
+            <View style={{ padding: 16, gap: 10 }}>
+              <Txt variant="sub" tone="muted">
+                Rules (JSON). Fields: status, mediaType, runtime, genres, rating, year, title. Ops: eq, neq, lt, lte, gt, gte, in, contains.
+              </Txt>
+              <Field label="Filter" value={filterText} onChangeText={setFilter} multiline autoCapitalize="none" autoCorrect={false} style={{ minHeight: 100 }} placeholder={EXAMPLE} />
+              {!parsed ? <Txt tone="danger">Not a valid filter; the list shows nothing until fixed.</Txt> : null}
+              {filter != null && parsed ? <Button size="sm" label="Save rules" onPress={() => void save({ name: list.name ?? '', smartFilterJson: filterText }).then(() => setFilter(null))} /> : null}
+            </View>
+          </>
+        ) : null}
+        <Divider inset={16} />
+        <View style={{ padding: 16 }}>
           <Button
-            small
+            size="sm"
             kind="danger"
             label="Delete list"
             onPress={async () => {
@@ -47,33 +78,40 @@ export default function ListScreen() {
               }
             }}
           />
-        </Row>
+        </View>
       </Card>
-      {list.isSmart ? (
-        <Card>
-          <T muted>Rules (JSON). Fields: status, mediaType, runtime, genres, rating, year, title. Ops: eq, neq, lt, lte, gt, gte, in, contains.</T>
-          <Field label="Filter" value={filterText} onChangeText={setFilter} multiline autoCapitalize="none" autoCorrect={false} style={{ minHeight: 100, fontFamily: 'monospace' }} placeholder={EXAMPLE} />
-          {!parsed ? <T style={{ color: '#c62828' }}>Not a valid filter; the list shows nothing until fixed.</T> : null}
-          {filter != null && parsed ? <Button small label="Save rules" onPress={() => void save({ name: list.name ?? '', smartFilterJson: filterText }).then(() => setFilter(null))} /> : null}
+      {keys.length === 0 ? <Empty>{list.isSmart ? 'No titles match.' : 'Add titles from their detail page.'}</Empty> : null}
+      {keys.length > 0 ? (
+        <Card padded={false}>
+          {keys.map((key, i) => {
+            const state = data.states.find((x) => x.canonicalKey === key);
+            const entry = entryByKey.get(key);
+            const status = entry?.status ?? state?.status;
+            const kindLabel = parseCanonicalKey(key)?.kind === 'movie' ? 'Movie' : 'Show';
+            const meta = status ? `${kindLabel} · ${STATUS_LABEL[status] ?? status}` : kindLabel;
+            const poster = entry?.posterPath ?? data.meta.get(showKeyOf(key) ?? key)?.posterPath ?? null;
+            return (
+              <View key={key}>
+                {i > 0 ? <Divider inset={76} /> : null}
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 16, paddingVertical: 10 }}>
+                  <Poster size={44} path={poster} />
+                  <Pressable style={{ flex: 1, gap: 2 }} onPress={() => router.push({ pathname: '/item/[key]', params: { key } })} accessibilityRole="button">
+                    <Txt variant="headline" numberOfLines={1}>{titleOf(key, state, data.meta)}</Txt>
+                    <Txt variant="sub" tone="muted">{meta}</Txt>
+                  </Pressable>
+                  {!list.isSmart ? (
+                    <View style={{ flexDirection: 'row', gap: 4 }}>
+                      <Button size="sm" kind="outline" label="↑" onPress={() => move(i, i - 1)} disabled={i === 0} accessibilityLabel="Move up" />
+                      <Button size="sm" kind="outline" label="↓" onPress={() => move(i, i + 1)} disabled={i === keys.length - 1} accessibilityLabel="Move down" />
+                      <Button size="sm" kind="danger" label="Remove" onPress={() => void s.library.removeFromList(list.id, key)} />
+                    </View>
+                  ) : null}
+                </View>
+              </View>
+            );
+          })}
         </Card>
       ) : null}
-      {keys.length === 0 ? <Empty>{list.isSmart ? 'No titles match.' : 'Add titles from their detail page.'}</Empty> : null}
-      {keys.map((key, i) => (
-        <Card key={key}>
-          <Row style={{ flexWrap: 'nowrap' }}>
-            <Pressable style={{ flex: 1 }} onPress={() => router.push({ pathname: '/item/[key]', params: { key } })} accessibilityRole="button">
-              <T numberOfLines={1}>{titleOf(key, data.states.find((x) => x.canonicalKey === key), data.meta)}</T>
-            </Pressable>
-            {!list.isSmart ? (
-              <View style={{ flexDirection: 'row', gap: 4 }}>
-                <Button small kind="plain" label="↑" onPress={() => move(i, i - 1)} disabled={i === 0} />
-                <Button small kind="plain" label="↓" onPress={() => move(i, i + 1)} disabled={i === keys.length - 1} />
-                <Button small kind="plain" label="Remove" onPress={() => void s.library.removeFromList(list.id, key)} />
-              </View>
-            ) : null}
-          </Row>
-        </Card>
-      ))}
     </Screen>
   );
 }

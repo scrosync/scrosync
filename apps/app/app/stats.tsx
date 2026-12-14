@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { View } from 'react-native';
-import { computeStats, parseCanonicalKey, showKeyOf } from '@stream-sync/core';
-import { Bar, Card, Chip, H1, H2, Loading, Row, Screen, T, useTheme } from '@/components/ui';
+import { Card, Chip, Chips, Loading, Progress, Screen, Txt, alpha, useTheme } from '@/components/ui';
+import { statsOf } from '@/components/media';
 import { timeZone, today, useLibrary } from '@/storage/ServicesProvider';
 
 const DAY = 86_400_000;
@@ -13,19 +13,7 @@ export default function Stats() {
   const [year, setYear] = useState<number | undefined>(undefined);
   if (!data) return <Loading />;
   const now = today();
-  const stats = computeStats(data.events, {
-    timeZone,
-    today: now,
-    ...(year != null ? { year } : {}),
-    details: (key) => {
-      if (!key) return undefined;
-      const meta = data.meta.get(showKeyOf(key) ?? key);
-      if (!meta) return undefined;
-      const p = parseCanonicalKey(key);
-      const ep = p?.season != null ? meta.episodes.find((e) => e.season === p.season && e.episode === p.episode) : undefined;
-      return { runtime: ep?.runtime ?? meta.runtimeMins, genres: meta.genres };
-    },
-  });
+  const stats = statsOf(data, now, timeZone, year);
 
   // GitHub-style grid: 53 Monday-based week columns ending this week (or Dec 31 of the chosen year).
   const end = year != null ? `${year}-12-31` : now;
@@ -43,66 +31,75 @@ export default function Stats() {
   const providers = Object.entries(stats.byProvider).sort((a, b) => b[1].plays - a[1].plays);
   const genres = Object.entries(stats.byGenre).sort((a, b) => b[1] - a[1]).slice(0, 10);
   const topGenre = Math.max(1, ...genres.map((g) => g[1]));
+  const numbers: [string, number][] = [
+    ['Hours', Math.round(stats.minutes / 60)],
+    ['Episodes', stats.episodes],
+    ['Movies', stats.movies],
+    ['Plays', stats.plays],
+  ];
 
   return (
-    <Screen>
-      <H1>{year != null ? `${year} in review` : 'Stats'}</H1>
-      <Row>
+    <Screen back="You" title={year != null ? `${year} in review` : 'Stats'}>
+      <Chips>
         <Chip label="All time" active={year == null} onPress={() => setYear(undefined)} />
         <Chip label={String(thisYear)} active={year === thisYear} onPress={() => setYear(thisYear)} />
         <Chip label={String(thisYear - 1)} active={year === thisYear - 1} onPress={() => setYear(thisYear - 1)} />
-      </Row>
-      <Row>
-        {[
-          ['Plays', stats.plays],
-          ['Movies', stats.movies],
-          ['Episodes', stats.episodes],
-          ['Hours', Math.round(stats.minutes / 60)],
-        ].map(([label, n]) => (
-          <Card key={label} style={{ minWidth: 130, flexGrow: 1 }}>
-            <T muted>{label}</T>
-            <T style={{ fontSize: 26, fontWeight: '700' }}>{n}</T>
-          </Card>
+      </Chips>
+      <View style={{ gap: 12 }}>
+        {[numbers.slice(0, 2), numbers.slice(2)].map((pair, i) => (
+          <View key={i} style={{ flexDirection: 'row', gap: 12 }}>
+            {pair.map(([label, n]) => (
+              <Card key={label} style={{ flex: 1, gap: 2 }}>
+                <Txt variant="section">{n}</Txt>
+                <Txt variant="sub" tone="muted">{label}</Txt>
+              </Card>
+            ))}
+          </View>
         ))}
-      </Row>
+      </View>
       <Card>
-        <H2>Activity</H2>
+        <Txt variant="headline">Activity</Txt>
         <View style={{ flexDirection: 'row', gap: 2 }} accessibilityLabel={`${stats.plays} plays over the last year`}>
           {weeks.map((week, w) => (
             <View key={w} style={{ gap: 2 }}>
               {week.map((c, d) => (
                 <View
                   key={d}
-                  style={{ width: 9, height: 9, borderRadius: 2, backgroundColor: c == null ? 'transparent' : c.n === 0 ? t.border : t.accent, opacity: c && c.n > 0 ? 0.35 + 0.65 * (c.n / max) : 1 }}
+                  style={{
+                    width: 9,
+                    height: 9,
+                    borderRadius: 2,
+                    backgroundColor: c == null ? 'transparent' : c.n === 0 ? t.border : alpha(t.accent, 0.35 + 0.65 * (c.n / max)),
+                  }}
                 />
               ))}
             </View>
           ))}
         </View>
-        <T muted>
+        <Txt variant="sub" tone="muted">
           Daily streak {stats.currentDailyStreak} (best {stats.longestDailyStreak}) · Weekly streak {stats.currentWeeklyStreak} (best {stats.longestWeeklyStreak})
-        </T>
+        </Txt>
       </Card>
       <Card>
-        <H2>By source</H2>
+        <Txt variant="headline">By source</Txt>
         {providers.map(([p, v]) => (
           <View key={p} style={{ gap: 4 }}>
-            <T>
+            <Txt>
               {p} · {v.plays} plays · {Math.round(v.minutes / 60)} h
-            </T>
-            <Bar pct={(v.plays / Math.max(1, stats.plays)) * 100} />
+            </Txt>
+            <Progress pct={(v.plays / Math.max(1, stats.plays)) * 100} />
           </View>
         ))}
       </Card>
       <Card>
-        <H2>Top genres</H2>
-        {genres.length === 0 ? <T muted>Genres appear once metadata is fetched.</T> : null}
+        <Txt variant="headline">Top genres</Txt>
+        {genres.length === 0 ? <Txt tone="muted">Genres appear once metadata is fetched.</Txt> : null}
         {genres.map(([g, n]) => (
           <View key={g} style={{ gap: 4 }}>
-            <T>
+            <Txt>
               {g} · {n}
-            </T>
-            <Bar pct={(n / topGenre) * 100} />
+            </Txt>
+            <Progress pct={(n / topGenre) * 100} />
           </View>
         ))}
       </Card>

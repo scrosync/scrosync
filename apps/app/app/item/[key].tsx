@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { Linking, Pressable, View } from 'react-native';
 import { Stack, useLocalSearchParams } from 'expo-router';
 import { parseCanonicalKey, showProgress, type EpisodeMeta } from '@stream-sync/core';
-import { Bar, Button, Card, Chip, Field, H1, H2, Loading, Poster, Row, Screen, T } from '@/components/ui';
+import { Button, Card, Chip, Chips, Divider, Field, Icon, type IconName, Loading, PosterHero, Progress, Row, Screen, Section, Txt, useTheme } from '@/components/ui';
 import { STATUS_LABEL, idsOf, stremioUrl, titleOf } from '@/components/media';
 import { today, useLibrary, useServices } from '@/storage/ServicesProvider';
 
@@ -10,7 +10,9 @@ export default function Item() {
   const { key } = useLocalSearchParams<{ key: string }>();
   const s = useServices();
   const data = useLibrary();
+  const t = useTheme();
   const [notes, setNotes] = useState<string | null>(null);
+  const [seasonSel, setSeasonSel] = useState<number | null>(null);
   const parsed = parseCanonicalKey(key);
 
   // Titles opened from search have no cached metadata yet.
@@ -21,7 +23,7 @@ export default function Item() {
   }, [key, data == null]); // eslint-disable-line react-hooks/exhaustive-deps
 
   if (!data) return <Loading />;
-  if (!parsed) return <T>Unknown item {key}</T>;
+  if (!parsed) return <Txt>Unknown item {key}</Txt>;
   const meta = data.meta.get(key);
   const state = data.states.find((x) => x.canonicalKey === key);
   const ids = idsOf(key, meta)!;
@@ -41,33 +43,139 @@ export default function Item() {
   };
   const inList = new Set(data.items.filter((i) => i.canonicalKey === key).map((i) => i.listId));
 
+  // Hero copy: kind · year · up to 2 genres, then runtime/seasons and the user's rating.
+  const kindLabel = parsed.kind === 'movie' ? 'Movie' : parsed.season != null ? 'Episode' : 'Show';
+  const year = meta?.releaseDate?.slice(0, 4);
+  const genres = meta?.genres.slice(0, 2).join(', ');
+  const eyebrow = [kindLabel, year, genres].filter(Boolean).join(' · ');
+  const seasonCount = seasons.length;
+  const heroMeta = [meta?.runtimeMins ? `${meta.runtimeMins} min` : null, isShow && seasonCount ? `${seasonCount} season${seasonCount > 1 ? 's' : ''}` : null].filter(Boolean).join(' · ');
+  const statusLine = [STATUS_LABEL[state?.status ?? ''] ?? 'Not in library', state?.playCount ? `${state.playCount} play${state.playCount > 1 ? 's' : ''}` : null, state?.lastWatchedAt ? `last ${new Date(state.lastWatchedAt).toLocaleDateString()}` : null].filter(Boolean).join(' · ');
+
+  // Primary watch action: a movie marks itself watched; a show marks its next aired, unwatched episode (specials skipped).
+  const nextEp = isShow && meta ? meta.episodes.find((e) => e.season > 0 && aired(e) && !episodeStates.has(`${e.season}:${e.episode}`)) ?? null : null;
+
+  const epSub = (e: EpisodeMeta) => (!aired(e) && e.airDate ? `airs ${e.airDate}` : meta?.runtimeMins ? `${meta.runtimeMins} min` : e.airDate ?? null);
+
+  const tiles: { icon: IconName; label: string; onPress: () => void }[] = [
+    { icon: 'bookmark', label: state?.status === 'plan_to_watch' ? 'On watchlist' : 'Watchlist', onPress: () => void s.library.setStatus(ids, state?.status === 'plan_to_watch' ? null : 'plan_to_watch') },
+    ...(state?.playCount ? [{ icon: 'rotate-ccw' as IconName, label: 'Unwatch', onPress: () => void s.library.markUnwatched(key) }] : []),
+    ...(isShow ? [{ icon: 'ban' as IconName, label: state?.status === 'dropped' ? 'Resume' : 'Drop', onPress: () => void s.library.setStatus(ids, state?.status === 'dropped' ? null : 'dropped') }] : []),
+    ...(isShow ? [{ icon: 'eye-off' as IconName, label: state?.hiddenFromProgress ? 'Show in Up Next' : 'Hide from Up Next', onPress: () => void s.library.update(key, { hiddenFromProgress: !state?.hiddenFromProgress }) }] : []),
+    ...(ids.imdbId ? [{ icon: 'external-link' as IconName, label: 'Stremio', onPress: () => void Linking.openURL(stremioUrl(ids.imdbId!, parsed.season, parsed.episode)) }] : []),
+  ];
+
+  const activeSeason =
+    seasons.length === 0
+      ? null
+      : seasonSel != null && seasons.includes(seasonSel)
+        ? seasonSel
+        : (seasons.find((sn) => meta!.episodes.some((e) => e.season === sn && aired(e) && !episodeStates.has(`${e.season}:${e.episode}`))) ?? seasons[0] ?? null);
+
   return (
-    <Screen>
+    <Screen
+      hero={
+        <PosterHero path={meta?.posterPath}>
+          <Txt variant="label" tone="link">{eyebrow}</Txt>
+          <Txt variant="hero" numberOfLines={2}>{title}</Txt>
+          <Row style={{ gap: 8 }}>
+            {heroMeta ? <Txt variant="sub" tone="muted">{heroMeta}</Txt> : null}
+            {state?.userRating ? (
+              <Row style={{ gap: 4 }}>
+                <Icon name="star" size={14} color={t.link} />
+                <Txt variant="sub" tone="muted">{state.userRating}/10 your rating</Txt>
+              </Row>
+            ) : null}
+          </Row>
+          <Txt variant="sub" tone="muted">{statusLine}</Txt>
+        </PosterHero>
+      }
+    >
       <Stack.Screen options={{ title: '' }} />
-      <Row style={{ flexWrap: 'nowrap', alignItems: 'flex-start' }}>
-        <Poster path={meta?.posterPath} size={96} />
-        <View style={{ flex: 1, gap: 6 }}>
-          <H1>{title}</H1>
-          <T muted>
-            {[parsed.kind === 'movie' ? 'Movie' : parsed.season != null ? 'Episode' : 'Show', meta?.releaseDate?.slice(0, 4), meta?.runtimeMins ? `${meta.runtimeMins} min` : null, meta?.genres.slice(0, 3).join(', ')].filter(Boolean).join(' · ')}
-          </T>
-          <T muted>
-            {[STATUS_LABEL[state?.status ?? ''] ?? 'Not in library', state?.playCount ? `${state.playCount} play${state.playCount > 1 ? 's' : ''}` : null, state?.lastWatchedAt ? `last ${new Date(state.lastWatchedAt).toLocaleDateString()}` : null].filter(Boolean).join(' · ')}
-          </T>
+
+      {!isShow ? (
+        <Button icon="check" label={state?.playCount ? 'Watched again' : 'Mark watched'} style={{ alignSelf: 'stretch' }} onPress={() => void s.library.markWatched(ids)} />
+      ) : nextEp ? (
+        <Button
+          icon="check"
+          label={`Mark S${nextEp.season} · E${nextEp.episode} watched`}
+          style={{ alignSelf: 'stretch' }}
+          onPress={() => void s.library.markWatched({ ...ids, mediaType: 'episode', season: nextEp.season, episode: nextEp.episode })}
+        />
+      ) : null}
+
+      <Row style={{ gap: 8, alignItems: 'stretch' }}>
+        {tiles.map((a) => (
+          <Card key={a.label} onPress={a.onPress} style={{ flex: 1, minWidth: 76, alignItems: 'center', padding: 10, gap: 6 }}>
+            <Icon name={a.icon} size={22} color={t.link} />
+            <Txt variant="sub" tone="muted" numberOfLines={2} center>{a.label}</Txt>
+          </Card>
+        ))}
+      </Row>
+
+      {progress ? (
+        <View style={{ gap: 6 }}>
+          <Txt variant="sub" tone="muted">
+            {progress.watched} of {progress.aired} aired · {progress.pct}%
+          </Txt>
+          <Progress pct={progress.pct} height={6} />
         </View>
-      </Row>
+      ) : null}
 
-      <Row>
-        {!isShow ? <Button small label={state?.playCount ? 'Watched again' : 'Mark watched'} onPress={() => void s.library.markWatched(ids)} /> : null}
-        {state?.playCount ? <Button small kind="plain" label="Unwatch" onPress={() => void s.library.markUnwatched(key)} /> : null}
-        <Button small kind="plain" label={state?.status === 'plan_to_watch' ? 'On watchlist' : 'Watchlist'} onPress={() => void s.library.setStatus(ids, state?.status === 'plan_to_watch' ? null : 'plan_to_watch')} />
-        {isShow ? <Button small kind="plain" label={state?.status === 'dropped' ? 'Resume' : 'Drop'} onPress={() => void s.library.setStatus(ids, state?.status === 'dropped' ? null : 'dropped')} /> : null}
-        {isShow ? <Button small kind="plain" label={state?.hiddenFromProgress ? 'Show in Up Next' : 'Hide from Up Next'} onPress={() => void s.library.update(key, { hiddenFromProgress: !state?.hiddenFromProgress })} /> : null}
-        {ids.imdbId ? <Button small kind="plain" label="Stremio" onPress={() => void Linking.openURL(stremioUrl(ids.imdbId!, parsed.season, parsed.episode))} /> : null}
-      </Row>
+      {activeSeason != null ? (
+        <>
+          <Chips>
+            {seasons.map((sn) => (
+              <Chip key={sn} label={sn === 0 ? 'Specials' : `Season ${sn}`} active={sn === activeSeason} onPress={() => setSeasonSel(sn)} />
+            ))}
+          </Chips>
+          <Section
+            title={[
+              activeSeason === 0 ? 'Specials' : `Season ${activeSeason}`,
+              (() => {
+                const sp = progress?.seasons.find((x) => x.season === activeSeason);
+                return sp ? `${sp.watched}/${sp.aired} (${sp.pct}%)` : null;
+              })(),
+            ]
+              .filter(Boolean)
+              .join(' · ')}
+            action="Mark watched"
+            onAction={() => void markSeason(activeSeason)}
+          />
+          <Card padded={false}>
+            {meta!.episodes
+              .filter((e) => e.season === activeSeason)
+              .map((e, i) => {
+                const done = episodeStates.has(`${e.season}:${e.episode}`);
+                const canWatch = aired(e) || done;
+                const sub = epSub(e);
+                return (
+                  <View key={e.episode}>
+                    {i > 0 ? <Divider inset={16} /> : null}
+                    <Pressable
+                      onPress={() => void toggleEpisode(e)}
+                      disabled={!canWatch}
+                      accessibilityRole="checkbox"
+                      accessibilityState={{ checked: done, disabled: !canWatch }}
+                      style={{ flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 16, paddingVertical: 10, opacity: canWatch ? 1 : 0.5 }}
+                    >
+                      <View style={{ flex: 1, gap: 2 }}>
+                        <Txt variant="headline">
+                          {e.episode} · {e.name ?? 'Episode'}
+                        </Txt>
+                        {sub ? <Txt variant="sub" tone="muted">{sub}</Txt> : null}
+                      </View>
+                      <Icon name={done ? 'circle-check' : 'circle'} size={22} color={done ? t.link : t.muted} />
+                    </Pressable>
+                  </View>
+                );
+              })}
+          </Card>
+        </>
+      ) : null}
 
+      <Section title="Your rating" />
       <Card>
-        <H2>Your rating</H2>
         <Row>
           {Array.from({ length: 10 }, (_, i) => i + 1).map((n) => (
             <Chip
@@ -80,13 +188,14 @@ export default function Item() {
         </Row>
       </Card>
 
+      <Section title="Notes" />
       <Card>
-        <H2>Notes</H2>
-        {!keys() ? <T muted>Set an encryption passphrase in Settings to sync notes. Until then they stay on this device.</T> : <T muted>Encrypted on this device before upload.</T>}
+        {!keys() ? <Txt tone="muted">Set an encryption passphrase in Settings to sync notes. Until then they stay on this device.</Txt> : <Txt tone="muted">Encrypted on this device before upload.</Txt>}
         <Field label="Private notes" value={notes ?? state?.notes ?? ''} onChangeText={setNotes} multiline style={{ minHeight: 80 }} />
         {notes != null && notes !== (state?.notes ?? '') ? (
           <Button
-            small
+            size="sm"
+            kind="secondary"
             label="Save notes"
             onPress={async () => {
               await s.library.update(key, { notes });
@@ -97,62 +206,19 @@ export default function Item() {
       </Card>
 
       {data.lists.length > 0 ? (
-        <Card>
-          <H2>Lists</H2>
-          <Row>
-            {data.lists
-              .filter((l) => !l.isSmart)
-              .map((l) => (
-                <Chip key={l.id} label={l.name ?? 'Untitled'} active={inList.has(l.id)} onPress={() => void (inList.has(l.id) ? s.library.removeFromList(l.id, key) : s.library.addToList(l.id, key))} />
-              ))}
-          </Row>
-        </Card>
-      ) : null}
-
-      {progress ? (
-        <Card>
-          <H2>Progress</H2>
-          <Bar pct={progress.pct} />
-          <T muted>
-            {progress.watched}/{progress.aired} aired episodes · {progress.pct}%
-          </T>
-        </Card>
-      ) : null}
-      {seasons.map((season) => {
-        const eps = meta!.episodes.filter((e) => e.season === season);
-        return (
-          <Card key={season}>
-            <Row style={{ justifyContent: 'space-between' }}>
-              <H2>
-                {season === 0 ? 'Specials' : `Season ${season}`}
-                {(() => {
-                  const sp = progress?.seasons.find((x) => x.season === season);
-                  return sp ? ` · ${sp.watched}/${sp.aired} (${sp.pct}%)` : '';
-                })()}
-              </H2>
-              <Button small kind="plain" label="Mark season watched" onPress={() => void markSeason(season)} />
+        <>
+          <Section title="Lists" />
+          <Card>
+            <Row>
+              {data.lists
+                .filter((l) => !l.isSmart)
+                .map((l) => (
+                  <Chip key={l.id} label={l.name ?? 'Untitled'} active={inList.has(l.id)} onPress={() => void (inList.has(l.id) ? s.library.removeFromList(l.id, key) : s.library.addToList(l.id, key))} />
+                ))}
             </Row>
-            {eps.map((e) => {
-              const done = episodeStates.has(`${e.season}:${e.episode}`);
-              return (
-                <Pressable
-                  key={e.episode}
-                  onPress={() => void toggleEpisode(e)}
-                  disabled={!aired(e) && !done}
-                  accessibilityRole="checkbox"
-                  accessibilityState={{ checked: done, disabled: !aired(e) && !done }}
-                  style={{ paddingVertical: 6, opacity: aired(e) || done ? 1 : 0.5 }}
-                >
-                  <T>
-                    {done ? '✓ ' : '○ '}
-                    {e.episode}. {e.name ?? 'Episode'} {e.airDate && !aired(e) ? `· airs ${e.airDate}` : ''}
-                  </T>
-                </Pressable>
-              );
-            })}
           </Card>
-        );
-      })}
+        </>
+      ) : null}
     </Screen>
   );
 }

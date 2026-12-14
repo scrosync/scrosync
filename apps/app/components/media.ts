@@ -1,6 +1,23 @@
 import { Alert, Platform } from 'react-native';
-import { parseCanonicalKey, showKeyOf, showProgress, type Ids, type MediaState, type Metadata, type SmartItem } from '@stream-sync/core';
+import { computeStats, parseCanonicalKey, showKeyOf, showProgress, type Ids, type MediaState, type Metadata, type SmartItem } from '@stream-sync/core';
 import type { LibraryData } from '@/storage/ServicesProvider';
+
+/** Shared by Stats and the You summary: full or one-year stats with runtimes and genres per event. */
+export function statsOf(data: LibraryData, today: string, timeZone: string, year?: number) {
+  return computeStats(data.events, {
+    timeZone,
+    today,
+    ...(year != null ? { year } : {}),
+    details: (key) => {
+      if (!key) return undefined;
+      const meta = data.meta.get(showKeyOf(key) ?? key);
+      if (!meta) return undefined;
+      const p = parseCanonicalKey(key);
+      const ep = p?.season != null ? meta.episodes.find((e) => e.season === p.season && e.episode === p.episode) : undefined;
+      return { runtime: ep?.runtime ?? meta.runtimeMins, genres: meta.genres };
+    },
+  });
+}
 
 export function idsOf(key: string, meta?: Metadata): (Ids & { title?: string | null }) | null {
   const p = parseCanonicalKey(key);

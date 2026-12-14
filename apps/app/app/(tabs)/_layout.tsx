@@ -1,18 +1,16 @@
 import { Redirect, Tabs } from 'expo-router';
+import { TabBar } from '@/components/ui';
 import { useServices } from '@/storage/ServicesProvider';
 
 export default function TabsLayout() {
   const { signedIn } = useServices();
   if (!signedIn) return <Redirect href="/login" />;
-  const tab = (title: string) => ({ title, tabBarIcon: () => null, tabBarIconStyle: { display: 'none' as const }, tabBarLabelStyle: { fontSize: 13 } });
   return (
-    <Tabs screenOptions={{ headerShown: false }}>
-      <Tabs.Screen name="index" options={tab('Home')} />
-      <Tabs.Screen name="library" options={tab('Library')} />
-      <Tabs.Screen name="calendar" options={tab('Calendar')} />
-      <Tabs.Screen name="lists" options={tab('Lists')} />
-      <Tabs.Screen name="stats" options={tab('Stats')} />
-      <Tabs.Screen name="more" options={tab('More')} />
+    <Tabs screenOptions={{ headerShown: false }} tabBar={(props) => <TabBar {...props} />}>
+      <Tabs.Screen name="index" options={{ title: 'Home' }} />
+      <Tabs.Screen name="search" options={{ title: 'Search' }} />
+      <Tabs.Screen name="library" options={{ title: 'Library' }} />
+      <Tabs.Screen name="you" options={{ title: 'You' }} />
     </Tabs>
   );
 }

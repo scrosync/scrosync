@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Platform } from 'react-native';
+import { Platform, View } from 'react-native';
 import { router } from 'expo-router';
 import * as z from 'zod';
 import { PROVIDERS, registry } from '@stream-sync/adapters';
 import { transport } from '@/bridge/transport';
 import type { TransportStatus } from '@/bridge/protocol';
-import { Button, Card, Chip, H2, Row, Screen, T } from '@/components/ui';
+import { Badge, Button, Card, Chip, ListRow, Row, Screen, Txt } from '@/components/ui';
 import { confirm } from '@/components/media';
 import { timeZone, useLive, useServices } from '@/storage/ServicesProvider';
 import { syncProvider, type SvodReport } from '@/svod/sync';
@@ -49,27 +49,42 @@ export default function Providers() {
   };
   const resume = (provider: string) => s.api.request('PUT', '/api/v1/providers/status', { provider, status: 'IDLE' });
 
+  const badgeFor = (st?: ProviderStatus) =>
+    !st
+      ? ({ label: 'Never synced', tone: 'muted' } as const)
+      : st.status === 'NEEDS_REAUTH'
+        ? ({ label: 'Needs sign-in', tone: 'danger' } as const)
+        : st.status === 'SCHEMA_DRIFT_PAUSED'
+          ? ({ label: 'Paused', tone: 'danger' } as const)
+          : st.lastSyncedAt
+            ? ({ label: 'Synced', tone: 'good' } as const)
+            : ({ label: 'Connected', tone: 'good' } as const);
+
   return (
-    <Screen onRefresh={() => void refresh()}>
-      <T muted>
+    <Screen back="You" title="Streaming services" onRefresh={() => void refresh()}>
+      <Txt tone="muted">
         Syncs run only while StreamSync is open and in front, one service at a time, read-only, at most every 6–12 hours.
         {Platform.OS === 'web' ? ' On the web they run in your own signed-in browser tabs through the StreamSync extension.' : ' Sign-ins stay inside the app’s browser; StreamSync never sees your password.'}
-      </T>
+      </Txt>
       {Platform.OS === 'web' && bridge && !bridge.available ? (
         <Card>
-          <H2>Install the StreamSync extension</H2>
-          <T muted>Load apps/extension/dist as an unpacked extension in Chrome, then reload this page. ({bridge.detail})</T>
+          <Txt variant="headline">Install the StreamSync extension</Txt>
+          <Txt variant="sub" tone="muted">Load apps/extension/dist as an unpacked extension in Chrome, then reload this page. ({bridge.detail})</Txt>
         </Card>
       ) : null}
-      {review ? <Button kind="plain" label={`${review} title(s) need a match review`} onPress={() => router.push('/review')} /> : null}
-      {error ? <T muted>{error}</T> : null}
+      {review ? (
+        <Card padded={false}>
+          <ListRow icon="sparkles" title={`${review} title(s) need a match review`} right="chevron" onPress={() => router.push('/review')} />
+        </Card>
+      ) : null}
+      {error ? <Txt variant="sub" tone="muted">{error}</Txt> : null}
       {report ? (
         <Card>
-          <T>
+          <Txt>
             {PROVIDERS[report.provider]?.name}: {report.outcome}
             {report.retryAt ? ` until ${when(report.retryAt)}` : ''} · {report.recorded} plays · {report.review} to review · {report.unmatched} unmatched · {report.requests} requests
-          </T>
-          {report.error ? <T muted>{report.error}</T> : null}
+          </Txt>
+          {report.error ? <Txt variant="sub" tone="muted">{report.error}</Txt> : null}
         </Card>
       ) : null}
       {[...registry.keys()].map((id) => {
@@ -77,26 +92,33 @@ export default function Providers() {
         const st = statuses.get(id);
         const granted = bridge?.granted.includes(id) ?? false;
         const paused = st?.status === 'NEEDS_REAUTH' || st?.status === 'SCHEMA_DRIFT_PAUSED';
+        const badge = badgeFor(st);
+        const details = st
+          ? `${st.status} · last sync ${when(st.lastSyncedAt)}${st.cooldownUntil ? ` · next after ${when(st.cooldownUntil)}` : ''}`
+          : 'Never synced';
         return (
           <Card key={id}>
-            <Row style={{ justifyContent: 'space-between' }}>
-              <H2>{config.name}</H2>
-              {!config.verified ? <Chip label="Unverified" onPress={() => setError(`${config.name}: built from a synthetic fixture; no real capture has confirmed it yet.`)} /> : null}
+            <Row style={{ justifyContent: 'space-between', alignItems: 'flex-start' }}>
+              <View style={{ flex: 1, gap: 6 }}>
+                <Txt variant="headline">{config.name}</Txt>
+                <Badge label={badge.label} tone={badge.tone} />
+              </View>
+              <Row style={{ gap: 8 }}>
+                <Button size="sm" kind="secondary" label={Platform.OS === 'web' ? (granted ? 'Access granted' : 'Grant access') : 'Sign in'} disabled={busy != null} onPress={() => void act(id, () => transport.connect(id))} />
+                {paused ? (
+                  <Button size="sm" kind="outline" label="Resume" disabled={busy != null} onPress={() => void act(id, () => resume(id))} />
+                ) : (
+                  <Button size="sm" kind="primary" label={busy === id ? 'Syncing…' : 'Sync now'} disabled={busy != null || !granted} onPress={() => void act(id, async () => setReport(await syncProvider(s, id, timeZone)))} />
+                )}
+              </Row>
             </Row>
-            <T muted>
-              {st ? `${st.status} · last sync ${when(st.lastSyncedAt)}${st.cooldownUntil ? ` · next after ${when(st.cooldownUntil)}` : ''}` : 'Never synced'}
-            </T>
-            {st?.status === 'NEEDS_REAUTH' ? <T>Sign in again, then resume.</T> : null}
-            {st?.status === 'SCHEMA_DRIFT_PAUSED' ? <T>{config.name} changed its data format. Syncing is paused; export a redacted report from Diagnostics, then resume.</T> : null}
-            <Row>
-              <Button small kind="plain" label={Platform.OS === 'web' ? (granted ? 'Access granted' : 'Grant access') : 'Sign in'} disabled={busy != null} onPress={() => void act(id, () => transport.connect(id))} />
-              {paused ? (
-                <Button small kind="plain" label="Resume" disabled={busy != null} onPress={() => void act(id, () => resume(id))} />
-              ) : (
-                <Button small label={busy === id ? 'Syncing…' : 'Sync now'} disabled={busy != null || !granted} onPress={() => void act(id, async () => setReport(await syncProvider(s, id, timeZone)))} />
-              )}
+            <Txt variant="sub" tone="muted">{details}</Txt>
+            {st?.status === 'NEEDS_REAUTH' ? <Txt variant="sub">Sign in again, then resume.</Txt> : null}
+            {st?.status === 'SCHEMA_DRIFT_PAUSED' ? <Txt variant="sub">{config.name} changed its data format. Syncing is paused; export a redacted report from Diagnostics, then resume.</Txt> : null}
+            <Row style={{ justifyContent: 'flex-end' }}>
+              {!config.verified ? <Chip label="Unverified" onPress={() => setError(`${config.name}: built from a synthetic fixture; no real capture has confirmed it yet.`)} /> : null}
               <Button
-                small
+                size="sm"
                 kind="danger"
                 label="Disconnect"
                 disabled={busy != null}

@@ -1,8 +1,8 @@
-import { useCallback, useEffect, useState } from 'react';
-import { Linking } from 'react-native';
+import { Fragment, useCallback, useEffect, useState } from 'react';
+import { Linking, View } from 'react-native';
 import { z } from 'zod';
 import { ApiError } from '@stream-sync/core';
-import { Button, Card, Chip, Field, H2, Row, Screen, T } from '@/components/ui';
+import { Button, Card, Chip, Divider, Field, ListRow, Row, Screen, Section, Txt } from '@/components/ui';
 import { confirm } from '@/components/media';
 import { useServices } from '@/storage/ServicesProvider';
 
@@ -10,6 +10,9 @@ const SCOPES = ['STREMIO_ADDON', 'WEBHOOK_JELLYFIN', 'WEBHOOK_PLEX', 'WEBHOOK_EM
 type Scope = (typeof SCOPES)[number];
 const LABEL: Record<Scope, string> = { STREMIO_ADDON: 'Stremio addon', WEBHOOK_JELLYFIN: 'Jellyfin webhook', WEBHOOK_PLEX: 'Plex / Tautulli webhook', WEBHOOK_EMBY: 'Emby webhook', SCROBBLE_API: 'Scrobble API (mpv, Kodi)' };
 const DIRECTIONS = ['INBOUND', 'TWO_WAY', 'OUTBOUND'] as const;
+const DIR_LABEL: Record<string, string> = { INBOUND: 'Import only', TWO_WAY: 'Two-way', OUTBOUND: 'Export only' };
+const TRACKER_NAME: Record<string, string> = { TRAKT: 'Trakt', SIMKL: 'SIMKL', ANILIST: 'AniList' };
+const pretty = (type: string) => type.charAt(0) + type.slice(1).toLowerCase();
 
 const TokenInfo = z.array(z.object({ id: z.string(), scope: z.string(), label: z.string().nullish(), revoked: z.boolean(), lastUsedAt: z.string().nullish() }));
 const Created = z.object({ id: z.string(), scope: z.enum(SCOPES), token: z.string() });
@@ -62,61 +65,47 @@ export default function Integrations() {
       setMsg(`Imported ${r.imported}, pushed ${r.exported}, skipped ${r.skipped}.`);
       await load();
     });
+  const removeServer = (id: string) =>
+    run(async () => {
+      if (!(await confirm('Remove connection?', 'Its stored credentials are deleted from the server.'))) return;
+      await s.api.request('DELETE', `/api/v1/integrations/servers/${id}`);
+      await load();
+    });
+  const statusOf = (c: z.infer<typeof Connection>) =>
+    `${DIR_LABEL[c.syncDirection] ?? c.syncDirection}${c.lastSyncedAt ? ` · synced ${new Date(c.lastSyncedAt).toLocaleString()}` : ''}${c.status === 'ERROR' ? ' · last sync failed' : ''}`;
+  const serverActions = (c: z.infer<typeof Connection>) => (
+    <Row style={{ gap: 8 }}>
+      <Button size="sm" kind="outline" label="Sync now" onPress={() => void syncServer(c.id)} />
+      <Button size="sm" kind="outline" label="Remove" onPress={() => void removeServer(c.id)} />
+    </Row>
+  );
+
+  const mediaServers = servers.filter((c) => c.type !== 'STREMIO');
+  const stremioServers = servers.filter((c) => c.type === 'STREMIO');
 
   return (
-    <Screen>
-      {msg ? <T muted>{msg}</T> : null}
-      <Card>
-        <H2>Integration tokens</H2>
-        <T muted>Each token works for one purpose only and can be revoked here. It is shown once.</T>
-        <Row>
-          {SCOPES.map((scope) => (
-            <Button key={scope} small kind="plain" label={`+ ${LABEL[scope]}`} onPress={() => void run(async () => {
-              setCreated(await s.api.request('POST', '/api/v1/tokens', { scope, label: LABEL[scope] }, Created));
-              await load();
-            })} />
+    <Screen back="You" title="Integrations">
+      {msg ? <Txt variant="sub" tone="muted">{msg}</Txt> : null}
+
+      <Section title="Media servers" />
+      {mediaServers.length ? (
+        <Card padded={false}>
+          {mediaServers.map((c, i) => (
+            <Fragment key={c.id}>
+              {i ? <Divider inset={58} /> : null}
+              <ListRow icon="server" title={pretty(c.type)} sub={statusOf(c)} right={serverActions(c)} />
+            </Fragment>
           ))}
-        </Row>
-        {created ? (
-          <Card>
-            <T>{LABEL[created.scope]}</T>
-            <T selectable>{url(created)}</T>
-            {created.scope === 'STREMIO_ADDON' ? <Button small label="Install in Stremio" onPress={() => void Linking.openURL(url(created).replace(/^https?:/, 'stremio:'))} /> : null}
-            {created.scope.startsWith('WEBHOOK_') ? <T muted>Append ?user=&lt;your account name&gt; on shared servers. See docs/integrations.md.</T> : null}
-          </Card>
-        ) : null}
-        {tokens.map((t) => (
-          <Row key={t.id} style={{ justifyContent: 'space-between' }}>
-            <T>{LABEL[t.scope as Scope] ?? t.scope}{t.lastUsedAt ? ` · used ${new Date(t.lastUsedAt).toLocaleDateString()}` : ' · never used'}</T>
-            <Button small kind="plain" label="Revoke" onPress={() => void run(async () => {
-              if (!(await confirm('Revoke token?', 'Anything using it stops working immediately.'))) return;
-              await s.api.request('DELETE', `/api/v1/tokens/${t.id}`);
-              await load();
-            })} />
-          </Row>
-        ))}
-      </Card>
+        </Card>
+      ) : null}
 
       <Card>
-        <H2>Servers and accounts</H2>
-        {servers.map((c) => (
-          <Row key={c.id} style={{ justifyContent: 'space-between' }}>
-            <T>{c.type} · {c.syncDirection}{c.lastSyncedAt ? ` · synced ${new Date(c.lastSyncedAt).toLocaleString()}` : ''}{c.status === 'ERROR' ? ' · last sync failed' : ''}</T>
-            <Row>
-              <Button small label="Sync now" onPress={() => void syncServer(c.id)} />
-              <Button small kind="plain" label="Remove" onPress={() => void run(async () => {
-                if (!(await confirm('Remove connection?', 'Its stored credentials are deleted from the server.'))) return;
-                await s.api.request('DELETE', `/api/v1/integrations/servers/${c.id}`);
-                await load();
-              })} />
-            </Row>
-          </Row>
-        ))}
+        <Txt variant="label" tone="muted">Connect a server</Txt>
         <Row>
           {['JELLYFIN', 'EMBY', 'PLEX', 'STREMIO'].map((t) => <Chip key={t} label={t} active={form.type === t} onPress={() => setForm({ ...form, type: t })} />)}
         </Row>
         <Row>
-          {DIRECTIONS.map((d) => <Chip key={d} label={d === 'TWO_WAY' ? 'Two-way' : d === 'INBOUND' ? 'Import only' : 'Export only'} active={form.syncDirection === d} onPress={() => setForm({ ...form, syncDirection: d })} />)}
+          {DIRECTIONS.map((d) => <Chip key={d} label={DIR_LABEL[d] ?? d} active={form.syncDirection === d} onPress={() => setForm({ ...form, syncDirection: d })} />)}
         </Row>
         {form.type !== 'STREMIO' ? <Field label="Server URL" value={form.baseUrl} onChangeText={(baseUrl) => setForm({ ...form, baseUrl })} autoCapitalize="none" keyboardType="url" placeholder="http://192.168.1.10:8096" /> : null}
         {form.type === 'JELLYFIN' || form.type === 'EMBY' ? (
@@ -146,13 +135,13 @@ export default function Integrations() {
           <Card>
             {pending.kind === 'stremio' ? (
               <>
-                <T>Code {pending.code}: confirm it at link.stremio.com while signed in to Stremio.</T>
-                <Button small kind="plain" label="Open link.stremio.com" onPress={() => void Linking.openURL(pending.link)} />
+                <Txt>Code {pending.code}: confirm it at link.stremio.com while signed in to Stremio.</Txt>
+                <Button size="sm" kind="outline" label="Open link.stremio.com" onPress={() => void Linking.openURL(pending.link)} />
               </>
             ) : (
-              <T>Approve StreamSync in the Plex page that opened, then continue.</T>
+              <Txt>Approve StreamSync in the Plex page that opened, then continue.</Txt>
             )}
-            <Button small label="I've confirmed it" onPress={() => void run(async () => {
+            <Button size="sm" label="I've confirmed it" onPress={() => void run(async () => {
               const path = pending.kind === 'plex' ? `/api/v1/integrations/plex/pin/${pending.id}` : `/api/v1/integrations/stremio/link/${pending.code}?syncDirection=${form.syncDirection}`;
               const body = pending.kind === 'plex' ? { baseUrl: form.baseUrl, syncDirection: form.syncDirection } : undefined;
               const r = await s.api.request<{ status?: string }>('POST', path, body);
@@ -164,32 +153,95 @@ export default function Integrations() {
         ) : null}
       </Card>
 
-      <Card>
-        <H2>Trackers (push only)</H2>
-        <T muted>Copies your watch history to Trakt, SIMKL or AniList. Off in end-to-end encrypted mode.</T>
-        <Row>
-          {['TRAKT', 'SIMKL', 'ANILIST'].map((type) => (
-            <Button key={type} small kind="plain" label={`Connect ${type[0] + type.slice(1).toLowerCase()}`} onPress={() => void run(async () => {
-              const r = await s.api.request('POST', `/api/v1/integrations/trackers/${type}/start`, undefined, z.object({ userCode: z.string().nullish(), verificationUrl: z.string(), deviceCode: z.string().nullish() }));
-              setTracker({ type, ...r, token: '' });
-              await Linking.openURL(r.verificationUrl);
-            })} />
-          ))}
-        </Row>
-        {tracker ? (
-          <Card>
-            {tracker.userCode ? <T selectable>Enter code {tracker.userCode} at {tracker.verificationUrl}</T> : <T>Approve StreamSync on the AniList page, then paste the token it shows.</T>}
-            {tracker.type === 'ANILIST' ? <Field label="AniList token" value={tracker.token} onChangeText={(token) => setTracker({ ...tracker, token })} autoCapitalize="none" secureTextEntry /> : null}
-            <Button small label="I've approved it" onPress={() => void run(async () => {
-              const body = tracker.type === 'ANILIST' ? { token: tracker.token } : { deviceCode: tracker.deviceCode };
-              const r = await s.api.request<{ status?: string }>('POST', `/api/v1/integrations/trackers/${tracker.type}/complete`, body);
-              if (r?.status === 'PENDING') return setMsg('Not approved yet. Try again in a moment.');
-              setTracker(null);
-              await load();
-            })} />
+      {stremioServers.length ? (
+        <>
+          <Section title="Stremio" />
+          <Card padded={false}>
+            {stremioServers.map((c, i) => (
+              <Fragment key={c.id}>
+                {i ? <Divider inset={58} /> : null}
+                <ListRow icon="monitor-play" title={pretty(c.type)} sub={statusOf(c)} right={serverActions(c)} />
+              </Fragment>
+            ))}
           </Card>
-        ) : null}
+        </>
+      ) : null}
+
+      <View style={{ gap: 4 }}>
+        <Section title="Trackers (push only)" />
+        <Txt variant="sub" tone="muted">Copies your watch history to Trakt, SIMKL or AniList. Off in end-to-end encrypted mode.</Txt>
+      </View>
+      <Card padded={false}>
+        {['TRAKT', 'SIMKL', 'ANILIST'].map((type, i) => (
+          <Fragment key={type}>
+            {i ? <Divider inset={58} /> : null}
+            <ListRow
+              icon="external-link"
+              title={TRACKER_NAME[type] ?? type}
+              right={
+                <Button size="sm" kind="outline" label="Connect" accessibilityLabel={`Connect ${TRACKER_NAME[type] ?? type}`} onPress={() => void run(async () => {
+                  const r = await s.api.request('POST', `/api/v1/integrations/trackers/${type}/start`, undefined, z.object({ userCode: z.string().nullish(), verificationUrl: z.string(), deviceCode: z.string().nullish() }));
+                  setTracker({ type, ...r, token: '' });
+                  await Linking.openURL(r.verificationUrl);
+                })} />
+              }
+            />
+          </Fragment>
+        ))}
       </Card>
+      {tracker ? (
+        <Card>
+          {tracker.userCode ? <Txt selectable>Enter code {tracker.userCode} at {tracker.verificationUrl}</Txt> : <Txt>Approve StreamSync on the AniList page, then paste the token it shows.</Txt>}
+          {tracker.type === 'ANILIST' ? <Field label="AniList token" value={tracker.token} onChangeText={(token) => setTracker({ ...tracker, token })} autoCapitalize="none" secureTextEntry /> : null}
+          <Button size="sm" label="I've approved it" onPress={() => void run(async () => {
+            const body = tracker.type === 'ANILIST' ? { token: tracker.token } : { deviceCode: tracker.deviceCode };
+            const r = await s.api.request<{ status?: string }>('POST', `/api/v1/integrations/trackers/${tracker.type}/complete`, body);
+            if (r?.status === 'PENDING') return setMsg('Not approved yet. Try again in a moment.');
+            setTracker(null);
+            await load();
+          })} />
+        </Card>
+      ) : null}
+
+      <View style={{ gap: 4 }}>
+        <Section title="Tokens" />
+        <Txt variant="sub" tone="muted">Each token works for one purpose only and can be revoked here. It is shown once.</Txt>
+      </View>
+      <Row>
+        {SCOPES.map((scope) => (
+          <Button key={scope} size="sm" kind="outline" label={`+ ${LABEL[scope]}`} onPress={() => void run(async () => {
+            setCreated(await s.api.request('POST', '/api/v1/tokens', { scope, label: LABEL[scope] }, Created));
+            await load();
+          })} />
+        ))}
+      </Row>
+      {created ? (
+        <Card>
+          <Txt>{LABEL[created.scope]}</Txt>
+          <Txt selectable>{url(created)}</Txt>
+          {created.scope === 'STREMIO_ADDON' ? <Button size="sm" label="Install in Stremio" onPress={() => void Linking.openURL(url(created).replace(/^https?:/, 'stremio:'))} /> : null}
+          {created.scope.startsWith('WEBHOOK_') ? <Txt variant="sub" tone="muted">Append ?user=&lt;your account name&gt; on shared servers. See docs/integrations.md.</Txt> : null}
+        </Card>
+      ) : null}
+      {tokens.length ? (
+        <Card padded={false}>
+          {tokens.map((tok, i) => (
+            <Fragment key={tok.id}>
+              {i ? <Divider inset={58} /> : null}
+              <ListRow
+                icon="key-round"
+                title={LABEL[tok.scope as Scope] ?? tok.scope}
+                sub={tok.lastUsedAt ? `used ${new Date(tok.lastUsedAt).toLocaleDateString()}` : 'never used'}
+                right={<Button size="sm" kind="outline" label="Revoke" onPress={() => void run(async () => {
+                  if (!(await confirm('Revoke token?', 'Anything using it stops working immediately.'))) return;
+                  await s.api.request('DELETE', `/api/v1/tokens/${tok.id}`);
+                  await load();
+                })} />}
+              />
+            </Fragment>
+          ))}
+        </Card>
+      ) : null}
     </Screen>
   );
 }

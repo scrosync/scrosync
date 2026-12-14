@@ -1,77 +1,215 @@
-import type { ReactNode } from 'react';
-import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, TextInput, View, useColorScheme, type TextInputProps, type ViewStyle } from 'react-native';
+import type { ComponentProps, ReactNode } from 'react';
+import {
+  ActivityIndicator, Platform, Pressable, RefreshControl, ScrollView, StyleSheet, Text, TextInput, View,
+  type TextInputProps, type TextProps, type TextStyle, type ViewStyle,
+} from 'react-native';
 import { Image } from 'expo-image';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { router, type Tabs } from 'expo-router';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
+import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
+import { Icon, type IconName } from './Icon';
+import { FONT, RADIUS, SPACE, TYPE, alpha, useTheme, type Theme, type Variant, type Weight } from './theme';
 
-const palette = {
-  light: { bg: '#f6f7f9', card: '#ffffff', text: '#14161a', muted: '#5d6470', border: '#e2e5ea', accent: '#2f6fed', danger: '#c62828', good: '#2e7d32' },
-  dark: { bg: '#0f1115', card: '#181b21', text: '#eef0f3', muted: '#9aa2ae', border: '#2a2f38', accent: '#6c9bff', danger: '#ef6b6b', good: '#6fcf7a' },
-};
+export { Icon, type IconName } from './Icon';
+export { alpha, useTheme, type Theme } from './theme';
 
-export function useTheme() {
-  return palette[useColorScheme() === 'dark' ? 'dark' : 'light'];
-}
+// ---------------------------------------------------------------- text
 
-export function Screen({ children, scroll = true, onRefresh, refreshing }: { children: ReactNode; scroll?: boolean; onRefresh?: () => void; refreshing?: boolean }) {
+type Tone = 'text' | 'muted' | 'link' | 'onAccent' | 'danger' | 'good' | 'warn' | 'white';
+
+export function Txt({ variant = 'body', tone = 'text', weight, center, style, children, ...rest }: TextProps & { variant?: Variant; tone?: Tone; weight?: Weight; center?: boolean }) {
   const t = useTheme();
-  const body = <View style={styles.inner}>{children}</View>;
+  const { weight: w, ...type } = TYPE[variant];
   return (
-    <SafeAreaView edges={['top', 'left', 'right']} style={{ flex: 1, backgroundColor: t.bg }}>
-      {scroll ? (
-        <ScrollView contentContainerStyle={{ paddingBottom: 32 }} keyboardShouldPersistTaps="handled">
-          {onRefresh ? (
-            <View style={styles.refreshRow}>
-              <Button small label={refreshing ? 'Syncing…' : 'Sync'} onPress={onRefresh} disabled={refreshing} />
-            </View>
-          ) : null}
-          {body}
-        </ScrollView>
-      ) : (
-        body
-      )}
-    </SafeAreaView>
-  );
-}
-
-export function H1({ children }: { children: ReactNode }) {
-  return <Text style={[styles.h1, { color: useTheme().text }]}>{children}</Text>;
-}
-
-export function H2({ children }: { children: ReactNode }) {
-  return <Text style={[styles.h2, { color: useTheme().text }]}>{children}</Text>;
-}
-
-export function T({ children, muted, style, numberOfLines, selectable }: { children: ReactNode; muted?: boolean; style?: object; numberOfLines?: number; selectable?: boolean }) {
-  const t = useTheme();
-  return (
-    <Text selectable={selectable} numberOfLines={numberOfLines} style={[{ color: muted ? t.muted : t.text, fontSize: 15 }, style]}>
+    <Text {...rest} style={[type as TextStyle, { fontFamily: FONT[weight ?? w], color: tone === 'white' ? '#FFFFFF' : t[tone] }, center && { textAlign: 'center' }, style]}>
       {children}
     </Text>
   );
 }
 
-export function Card({ children, style }: { children: ReactNode; style?: ViewStyle }) {
+// ---------------------------------------------------------------- layout
+
+export function goBack() {
+  if (router.canGoBack()) router.back();
+  else router.replace('/');
+}
+
+export type Action = { icon: IconName; label: string; onPress: () => void };
+
+function Actions({ actions }: { actions: Action[] }) {
   const t = useTheme();
-  return <View style={[styles.card, { backgroundColor: t.card, borderColor: t.border }, style]}>{children}</View>;
+  return (
+    <View style={styles.actions}>
+      {actions.map((a) => (
+        <Pressable key={a.label} onPress={a.onPress} accessibilityRole="button" accessibilityLabel={a.label} hitSlop={8} style={({ pressed }) => [styles.action, pressed && styles.pressed]}>
+          <Icon name={a.icon} size={24} color={t.link} />
+        </Pressable>
+      ))}
+    </View>
+  );
+}
+
+/**
+ * Every screen. Tab roots pass `title` (large title) or a custom `header`; pushed screens pass `back`
+ * (the parent's name) and optionally `title`. `hero` renders edge to edge above the padded content.
+ */
+export function Screen({ children, title, back, actions = [], header, hero, scroll = true, onRefresh, refreshing = false }: {
+  children: ReactNode; title?: string; back?: string; actions?: Action[]; header?: ReactNode; hero?: ReactNode;
+  scroll?: boolean; onRefresh?: () => void; refreshing?: boolean;
+}) {
+  const t = useTheme();
+  // Pull to refresh does not exist on web: offer the same action in the header.
+  const acts = onRefresh && Platform.OS === 'web' ? [...actions, { icon: 'refresh-cw' as const, label: refreshing ? 'Syncing' : 'Sync', onPress: onRefresh }] : actions;
+  const body = (
+    <View style={styles.inner}>
+      {!back && title ? (
+        <View style={styles.largeHead}>
+          <Txt variant="largeTitle" numberOfLines={1} style={{ flex: 1 }} accessibilityRole="header">{title}</Txt>
+          <Actions actions={acts} />
+        </View>
+      ) : null}
+      {back && title ? <Txt variant="title" accessibilityRole="header">{title}</Txt> : null}
+      {header}
+      {children}
+    </View>
+  );
+  return (
+    <SafeAreaView edges={hero ? ['left', 'right'] : ['top', 'left', 'right']} style={{ flex: 1, backgroundColor: t.bg }}>
+      {back ? <BackBar label={back} actions={acts} /> : null}
+      {scroll ? (
+        <ScrollView
+          contentContainerStyle={{ paddingBottom: back || hero ? 40 : 120 }}
+          keyboardShouldPersistTaps="handled"
+          refreshControl={onRefresh && Platform.OS !== 'web' ? <RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={t.link} colors={[t.onAccent]} progressBackgroundColor={t.accent} /> : undefined}
+        >
+          {hero}
+          {body}
+        </ScrollView>
+      ) : (
+        <>
+          {hero}
+          {body}
+        </>
+      )}
+    </SafeAreaView>
+  );
+}
+
+function BackBar({ label, actions }: { label: string; actions: Action[] }) {
+  const t = useTheme();
+  return (
+    <View style={styles.backBar}>
+      <Pressable onPress={goBack} accessibilityRole="button" accessibilityLabel={`Back to ${label}`} hitSlop={8} style={({ pressed }) => [styles.backBtn, pressed && styles.pressed]}>
+        <Icon name="chevron-left" size={28} color={t.link} />
+        <Txt variant="body" tone="link" style={{ fontSize: 17 }}>{label}</Txt>
+      </Pressable>
+      <Actions actions={actions} />
+    </View>
+  );
 }
 
 export function Row({ children, style }: { children: ReactNode; style?: ViewStyle }) {
   return <View style={[styles.row, style]}>{children}</View>;
 }
 
-export function Button({ label, onPress, kind = 'primary', small, disabled }: { label: string; onPress: () => void; kind?: 'primary' | 'plain' | 'danger'; small?: boolean; disabled?: boolean }) {
+export function Section({ title, action, onAction }: { title: string; action?: string; onAction?: () => void }) {
+  return (
+    <View style={styles.section}>
+      <Txt variant="section" accessibilityRole="header">{title}</Txt>
+      {action && onAction ? (
+        <Pressable onPress={onAction} accessibilityRole="button" hitSlop={8}>
+          <Txt tone="link" weight={600}>{action}</Txt>
+        </Pressable>
+      ) : null}
+    </View>
+  );
+}
+
+type CardTone = 'surface' | 'surface2' | 'accent' | 'danger';
+
+function cardBg(t: Theme, tone: CardTone) {
+  return tone === 'accent' ? alpha(t.accent, 0.12) : tone === 'danger' ? alpha(t.danger, 0.14) : t[tone];
+}
+
+export function Card({ children, style, tone = 'surface', padded = true, onPress, accessibilityLabel }: {
+  children: ReactNode; style?: ViewStyle; tone?: CardTone; padded?: boolean; onPress?: () => void; accessibilityLabel?: string;
+}) {
   const t = useTheme();
-  const bg = kind === 'primary' ? t.accent : kind === 'danger' ? t.danger : 'transparent';
-  const fg = kind === 'plain' ? t.accent : '#fff';
+  const base = [styles.card, padded && styles.cardPad, { backgroundColor: cardBg(t, tone) }, style];
+  if (!onPress) return <View style={base}>{children}</View>;
+  return (
+    <Pressable onPress={onPress} accessibilityRole="button" accessibilityLabel={accessibilityLabel} style={({ pressed }) => [...base, pressed && styles.pressed]}>
+      {children}
+    </Pressable>
+  );
+}
+
+export function Divider({ inset = 0 }: { inset?: number }) {
+  const t = useTheme();
+  return <View style={{ height: StyleSheet.hairlineWidth, backgroundColor: t.border, marginLeft: inset }} />;
+}
+
+type TileTone = 'accent' | 'good' | 'danger' | 'muted';
+
+/** Settings/list row: optional icon tile, title, sub, right slot. Group rows in <Card padded={false}> with <Divider inset={58} />. */
+export function ListRow({ title, sub, icon, tile = 'accent', right, onPress, destructive }: {
+  title: string; sub?: string | null; icon?: IconName; tile?: TileTone; right?: 'chevron' | ReactNode; onPress?: () => void; destructive?: boolean;
+}) {
+  const t = useTheme();
+  const tileBg = { accent: t.accent, good: t.good, danger: t.danger, muted: t.surface2 }[tile];
+  const tileFg = { accent: t.onAccent, good: t.bg, danger: t.bg, muted: t.text }[tile];
+  const content = (
+    <>
+      {icon ? (
+        <View style={[styles.tile, { backgroundColor: tileBg }]}>
+          <Icon name={icon} size={18} color={tileFg} strokeWidth={2.2} />
+        </View>
+      ) : null}
+      <View style={{ flex: 1, gap: 2 }}>
+        <Txt tone={destructive ? 'danger' : 'text'} numberOfLines={1} style={{ fontSize: 16 }}>{title}</Txt>
+        {sub ? <Txt variant="sub" tone="muted" numberOfLines={2}>{sub}</Txt> : null}
+      </View>
+      {right === 'chevron' ? <Icon name="chevron-right" size={18} color={t.muted} /> : typeof right === 'string' ? <Txt tone="muted">{right}</Txt> : right}
+    </>
+  );
+  const style = [styles.listRow, { minHeight: sub ? 62 : 50 }];
+  if (!onPress) return <View style={style}>{content}</View>;
+  return (
+    <Pressable onPress={onPress} accessibilityRole="button" style={({ pressed }) => [...style, pressed && { backgroundColor: alpha(t.text, 0.05) }]}>
+      {content}
+    </Pressable>
+  );
+}
+
+// ---------------------------------------------------------------- controls
+
+type ButtonKind = 'primary' | 'secondary' | 'ghost' | 'outline' | 'danger';
+
+/** `plain` is the pre-overhaul name for `outline`. No label = round icon button. */
+export function Button({ label, onPress, kind = 'primary', size, icon, disabled, busy, style, accessibilityLabel }: {
+  label?: string; onPress: () => void; kind?: ButtonKind; size?: 'md' | 'sm'; icon?: IconName; disabled?: boolean; busy?: boolean; style?: ViewStyle; accessibilityLabel?: string;
+}) {
+  const t = useTheme();
+  const h = size === 'sm' ? 36 : 52;
+  const bg = { primary: t.accent, danger: t.danger, secondary: t.surface2, ghost: 'transparent', outline: 'transparent' }[kind];
+  const fg = { primary: t.onAccent, danger: t.bg, secondary: t.text, ghost: t.link, outline: t.link }[kind];
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityState={{ disabled }}
+      accessibilityLabel={accessibilityLabel ?? label}
+      accessibilityState={{ disabled: disabled || busy, busy }}
       onPress={onPress}
-      disabled={disabled}
-      style={({ pressed }) => [styles.button, small && styles.small, { backgroundColor: bg, borderColor: kind === 'plain' ? t.border : bg, opacity: disabled ? 0.5 : pressed ? 0.8 : 1 }]}
+      disabled={disabled || busy}
+      style={({ pressed }) => [
+        styles.button,
+        { height: h, minWidth: h, borderRadius: h / 2, paddingHorizontal: label ? (h > 40 ? 20 : 14) : 0, backgroundColor: bg },
+        kind === 'outline' && { borderWidth: 1, borderColor: t.border },
+        { opacity: disabled ? 0.45 : pressed ? 0.8 : 1 },
+        style,
+      ]}
     >
-      <Text style={{ color: fg, fontWeight: '600', fontSize: small ? 13 : 15 }}>{label}</Text>
+      {busy ? <ActivityIndicator color={fg} /> : icon ? <Icon name={icon} size={h > 40 ? 20 : 18} color={fg} /> : null}
+      {label ? <Txt weight={700} style={{ color: fg, fontSize: h > 40 ? 16 : 14 }}>{label}</Txt> : null}
     </Pressable>
   );
 }
@@ -79,57 +217,248 @@ export function Button({ label, onPress, kind = 'primary', small, disabled }: { 
 export function Chip({ label, active, onPress }: { label: string; active?: boolean; onPress: () => void }) {
   const t = useTheme();
   return (
-    <Pressable accessibilityRole="button" accessibilityState={{ selected: active }} onPress={onPress} style={[styles.chip, { borderColor: active ? t.accent : t.border, backgroundColor: active ? t.accent : 'transparent' }]}>
-      <Text style={{ color: active ? '#fff' : t.text, fontSize: 13 }}>{label}</Text>
+    <Pressable accessibilityRole="button" accessibilityState={{ selected: !!active }} onPress={onPress} style={({ pressed }) => [styles.chip, { backgroundColor: active ? t.accent : t.surface2 }, pressed && styles.pressed]}>
+      <Txt weight={active ? 700 : 500} style={{ fontSize: 14, color: active ? t.onAccent : t.text }}>{label}</Txt>
     </Pressable>
   );
 }
 
-export function Field(props: TextInputProps & { label: string }) {
+/** Horizontally scrolling row of chips, edge to edge. */
+export function Chips({ children }: { children: ReactNode }) {
+  return (
+    <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginHorizontal: -SPACE.margin, flexGrow: 0 }} contentContainerStyle={{ paddingHorizontal: SPACE.margin, gap: 8 }}>
+      {children}
+    </ScrollView>
+  );
+}
+
+export function Segmented({ items, value, onChange }: { items: string[]; value: number; onChange: (i: number) => void }) {
   const t = useTheme();
   return (
-    <View style={{ gap: 4 }}>
-      <Text style={{ color: t.muted, fontSize: 13 }}>{props.label}</Text>
-      <TextInput placeholderTextColor={t.muted} {...props} style={[styles.input, { color: t.text, borderColor: t.border, backgroundColor: t.card }, props.style]} />
+    <View style={[styles.segmented, { backgroundColor: t.surface2 }]} accessibilityRole="tablist">
+      {items.map((it, i) => {
+        const on = i === value;
+        return (
+          <Pressable key={it} onPress={() => onChange(i)} accessibilityRole="tab" accessibilityState={{ selected: on }} style={[styles.segment, on && { backgroundColor: t.mode === 'dark' ? alpha(t.text, 0.12) : t.surface }]}>
+            <Txt weight={on ? 700 : 500} tone={on ? 'text' : 'muted'} numberOfLines={1} style={{ fontSize: 14 }}>{it}</Txt>
+          </Pressable>
+        );
+      })}
     </View>
   );
 }
 
-export function Poster({ path, size = 64 }: { path?: string | null; size?: number }) {
-  const t = useTheme();
-  const style = { width: size, height: size * 1.5, borderRadius: 6, backgroundColor: t.border };
-  // TMDB paths are relative; the server's keyless fallback (TVmaze) stores absolute URLs.
-  const uri = path?.startsWith('https://') ? path : `https://image.tmdb.org/t/p/w185${path}`;
-  return path ? <Image source={{ uri }} style={style} contentFit="cover" accessibilityIgnoresInvertColors /> : <View style={style} />;
-}
-
-export function Bar({ pct }: { pct: number }) {
+/** Labelled input. `hideLabel` keeps the label for screen readers only (search boxes); `right` is a trailing slot (clear button). */
+export function Field({ label, icon, hideLabel, right, style, ...props }: TextInputProps & { label: string; icon?: IconName; hideLabel?: boolean; right?: ReactNode }) {
   const t = useTheme();
   return (
-    <View style={[styles.bar, { backgroundColor: t.border }]} accessibilityRole="progressbar" accessibilityValue={{ min: 0, max: 100, now: Math.round(pct) }}>
-      <View style={{ width: `${Math.min(100, Math.max(0, pct))}%`, height: '100%', backgroundColor: t.accent, borderRadius: 3 }} />
+    <View style={{ gap: 6 }}>
+      {hideLabel ? null : <Txt variant="sub" tone="muted" weight={600} style={{ marginLeft: 4 }}>{label}</Txt>}
+      <View style={[styles.input, { backgroundColor: t.surface2, borderColor: t.border }]}>
+        {icon ? <Icon name={icon} size={20} color={t.muted} /> : null}
+        <TextInput placeholderTextColor={t.muted} accessibilityLabel={label} {...props} style={[{ flex: 1, alignSelf: 'stretch', color: t.text, fontFamily: FONT[500], fontSize: 16 }, style]} />
+        {right}
+      </View>
     </View>
   );
 }
 
-export function Empty({ children }: { children: ReactNode }) {
-  return <T muted style={{ textAlign: 'center', paddingVertical: 24 }}>{children}</T>;
+// ---------------------------------------------------------------- media
+
+/** TMDB paths are relative; the server's keyless fallback (TVmaze) stores absolute URLs. */
+export function posterUri(path: string | null | undefined, size: 'w185' | 'w500' | 'w780' = 'w185') {
+  if (!path) return null;
+  return path.startsWith('https://') ? path : `https://image.tmdb.org/t/p/${size}${path}`;
+}
+
+export function Poster({ path, size = 64, radius }: { path?: string | null; size?: number; radius?: number }) {
+  const t = useTheme();
+  const uri = posterUri(path, size > 160 ? 'w500' : 'w185');
+  const style = { width: size, height: size * 1.5, borderRadius: radius ?? (size < 64 ? RADIUS.thumb : RADIUS.poster), backgroundColor: t.surface2, overflow: 'hidden' as const };
+  if (uri) return <Image source={{ uri }} style={style} contentFit="cover" accessibilityIgnoresInvertColors />;
+  return (
+    <View style={[style, styles.center]}>
+      <Icon name="film" size={Math.min(28, size / 2.5)} color={t.muted} />
+    </View>
+  );
+}
+
+function Fade({ id, color, from }: { id: string; color: string; from: number }) {
+  return (
+    <Svg width="100%" height="100%" style={StyleSheet.absoluteFill} pointerEvents="none">
+      <Defs>
+        <LinearGradient id={id} x1="0" y1="0" x2="0" y2="1">
+          <Stop offset={from} stopColor={color} stopOpacity={0} />
+          <Stop offset={1} stopColor={color} stopOpacity={1} />
+        </LinearGradient>
+      </Defs>
+      <Rect width="100%" height="100%" fill={`url(#${id})`} />
+    </Svg>
+  );
+}
+
+/** Artwork card (cover-cropped poster) with a dark bottom scrim; children sit at the bottom in white. Home's Continue hero. */
+export function Artwork({ path, height = 230, onPress, accessibilityLabel, children }: { path?: string | null; height?: number; onPress?: () => void; accessibilityLabel?: string; children?: ReactNode }) {
+  const t = useTheme();
+  const uri = posterUri(path, 'w500');
+  return (
+    <Pressable onPress={onPress} disabled={!onPress} accessibilityRole={onPress ? 'button' : undefined} accessibilityLabel={accessibilityLabel} style={{ height, borderRadius: RADIUS.card, overflow: 'hidden', backgroundColor: t.surface2 }}>
+      {uri ? <Image source={{ uri }} style={StyleSheet.absoluteFill} contentFit="cover" accessibilityIgnoresInvertColors /> : null}
+      <Fade id="artwork-scrim" color="#000000" from={0.3} />
+      <View style={[styles.heroBody, { left: 16, right: 16, bottom: 16 }]}>{children}</View>
+    </Pressable>
+  );
+}
+
+/** Full-bleed artwork fading into the background, with a back button. Children sit at the bottom. Use as <Screen hero>. */
+export function PosterHero({ path, height = 440, children }: { path?: string | null; height?: number; children?: ReactNode }) {
+  const t = useTheme();
+  const insets = useSafeAreaInsets();
+  const uri = posterUri(path, 'w780');
+  return (
+    <View style={{ height, backgroundColor: t.surface2 }}>
+      {uri ? <Image source={{ uri }} style={StyleSheet.absoluteFill} contentFit="cover" accessibilityIgnoresInvertColors /> : null}
+      <Fade id={`hero-fade-${t.mode}`} color={t.bg} from={0.4} />
+      <Pressable onPress={goBack} accessibilityRole="button" accessibilityLabel="Back" style={[styles.heroBtn, { top: insets.top + 8 }]}>
+        <Icon name="chevron-left" size={24} color="#FFFFFF" />
+      </Pressable>
+      <View style={styles.heroBody}>{children}</View>
+    </View>
+  );
+}
+
+export function Progress({ pct, height = 4 }: { pct: number; height?: number }) {
+  const t = useTheme();
+  const v = Math.min(100, Math.max(0, pct));
+  return (
+    <View style={{ height, borderRadius: height / 2, backgroundColor: t.border, overflow: 'hidden', width: '100%' }} accessibilityRole="progressbar" accessibilityValue={{ min: 0, max: 100, now: Math.round(v) }}>
+      <View style={{ width: `${v}%`, height: '100%', backgroundColor: t.accent, borderRadius: height / 2 }} />
+    </View>
+  );
+}
+
+type BadgeTone = 'accent' | 'good' | 'danger' | 'muted';
+
+export function Badge({ label, tone = 'accent' }: { label: string; tone?: BadgeTone }) {
+  const t = useTheme();
+  const c = { accent: t.accent, good: t.good, danger: t.danger, muted: t.muted }[tone];
+  const fg = { accent: t.link, good: t.good, danger: t.danger, muted: t.muted }[tone];
+  return (
+    <View style={[styles.badge, { backgroundColor: alpha(c, 0.16) }]}>
+      <Txt weight={700} style={{ fontSize: 12, color: fg }} numberOfLines={1}>{label}</Txt>
+    </View>
+  );
+}
+
+export function Avatar({ name, size = 40 }: { name: string; size?: number }) {
+  const t = useTheme();
+  const initials = name.includes('@') ? name[0]!.toUpperCase() : name.split(/\s+/).slice(0, 2).map((w) => w[0]?.toUpperCase() ?? '').join('');
+  return (
+    <View style={[styles.center, { width: size, height: size, borderRadius: size / 2, backgroundColor: t.accent }]} accessibilityElementsHidden>
+      <Txt weight={800} style={{ fontSize: size * 0.4, color: t.onAccent }}>{initials}</Txt>
+    </View>
+  );
+}
+
+// ---------------------------------------------------------------- feedback
+
+/** Home's problem banner: shown only when the user must act. */
+export function Banner({ title, sub, action, onPress, icon = 'triangle-alert', tone = 'danger' }: {
+  title: string; sub?: string; action?: string; onPress?: () => void; icon?: IconName; tone?: 'danger' | 'accent';
+}) {
+  const t = useTheme();
+  const c = tone === 'danger' ? t.danger : t.link;
+  return (
+    <Card tone={tone} onPress={onPress} style={styles.banner}>
+      <Icon name={icon} size={24} color={c} />
+      <View style={{ flex: 1, gap: 2 }}>
+        <Txt variant="headline" style={{ fontSize: 15 }}>{title}</Txt>
+        {sub ? <Txt variant="sub" tone="muted">{sub}</Txt> : null}
+      </View>
+      {action ? <Txt weight={700} style={{ color: c }}>{action}</Txt> : null}
+    </Card>
+  );
+}
+
+export function Empty({ icon, title, children, actions }: { icon?: IconName; title?: string; children?: ReactNode; actions?: ReactNode }) {
+  const t = useTheme();
+  return (
+    <View style={styles.empty}>
+      {icon ? <Icon name={icon} size={44} color={t.link} strokeWidth={1.75} /> : null}
+      {title ? <Txt variant="section" center>{title}</Txt> : null}
+      {children ? <Txt tone="muted" center>{children}</Txt> : null}
+      {actions ? <View style={{ alignSelf: 'stretch', gap: 8, marginTop: 8 }}>{actions}</View> : null}
+    </View>
+  );
 }
 
 export function Loading() {
-  return <ActivityIndicator style={{ marginTop: 32 }} />;
+  const t = useTheme();
+  return (
+    <View style={{ flex: 1, backgroundColor: t.bg }}>
+      <ActivityIndicator color={t.link} style={{ marginTop: 96 }} />
+    </View>
+  );
+}
+
+// ---------------------------------------------------------------- tab bar
+
+type TabBarProps = Parameters<NonNullable<ComponentProps<typeof Tabs>['tabBar']>>[0];
+const TAB_ICON: Record<string, IconName> = { index: 'house', search: 'search', library: 'library', you: 'circle-user' };
+
+/** Floating pill tab bar (icons + labels). Screens reserve 120 px at the bottom for it. */
+export function TabBar({ state, descriptors, emitter, navigateToTab }: TabBarProps) {
+  const t = useTheme();
+  const insets = useSafeAreaInsets();
+  return (
+    <View pointerEvents="box-none" style={[styles.tabWrap, { bottom: Math.max(insets.bottom, 12) }]}>
+      <View style={[styles.tabBar, { backgroundColor: t.surface, borderColor: alpha(t.text, 0.1) }]} accessibilityRole="tablist">
+        {state.routes.map((route, i) => {
+          const focused = state.index === i;
+          const c = focused ? t.link : t.muted;
+          const label = descriptors[route.key]?.options.title ?? route.name;
+          const onPress = () => {
+            const e = emitter.emit({ type: 'tabPress', target: route.key, canPreventDefault: true });
+            if (!focused && !e.defaultPrevented) navigateToTab(route.key);
+          };
+          return (
+            <Pressable key={route.key} onPress={onPress} accessibilityRole="tab" accessibilityState={{ selected: focused }} accessibilityLabel={label} style={styles.tab}>
+              <Icon name={TAB_ICON[route.name] ?? 'circle'} size={24} color={c} strokeWidth={focused ? 2.4 : 2} />
+              <Txt variant="tab" weight={focused ? 700 : 600} style={{ color: c }}>{label}</Txt>
+            </Pressable>
+          );
+        })}
+      </View>
+    </View>
+  );
 }
 
 const styles = StyleSheet.create({
-  inner: { padding: 16, gap: 12, width: '100%', maxWidth: 900, alignSelf: 'center' },
-  refreshRow: { flexDirection: 'row', justifyContent: 'flex-end', paddingHorizontal: 16, paddingTop: 8 },
-  h1: { fontSize: 28, fontWeight: '700' },
-  h2: { fontSize: 19, fontWeight: '700', marginTop: 8 },
-  card: { borderWidth: StyleSheet.hairlineWidth, borderRadius: 12, padding: 12, gap: 8 },
+  inner: { paddingHorizontal: SPACE.margin, paddingTop: 8, gap: SPACE.gap, width: '100%', maxWidth: 900, alignSelf: 'center' },
+  largeHead: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingTop: 8 },
+  backBar: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 8, height: 48, width: '100%', maxWidth: 916, alignSelf: 'center' },
+  backBtn: { flexDirection: 'row', alignItems: 'center', minHeight: 44 },
+  actions: { flexDirection: 'row', gap: 4 },
+  action: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
+  pressed: { opacity: 0.7 },
   row: { flexDirection: 'row', alignItems: 'center', gap: 10, flexWrap: 'wrap' },
-  button: { paddingHorizontal: 16, paddingVertical: 10, borderRadius: 8, borderWidth: 1, alignItems: 'center', minHeight: 44, justifyContent: 'center' },
-  small: { paddingHorizontal: 10, paddingVertical: 6, minHeight: 36 },
-  chip: { paddingHorizontal: 12, paddingVertical: 6, borderRadius: 16, borderWidth: 1, minHeight: 32, justifyContent: 'center' },
-  input: { borderWidth: 1, borderRadius: 8, paddingHorizontal: 12, paddingVertical: 10, fontSize: 15, minHeight: 44 },
-  bar: { height: 6, borderRadius: 3, overflow: 'hidden', width: '100%' },
+  section: { flexDirection: 'row', alignItems: 'baseline', justifyContent: 'space-between', marginTop: SPACE.section - SPACE.gap },
+  card: { borderRadius: RADIUS.card, overflow: 'hidden' },
+  cardPad: { padding: 16, gap: 10 },
+  listRow: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 16, paddingVertical: 8 },
+  tile: { width: 30, height: 30, borderRadius: 8, alignItems: 'center', justifyContent: 'center' },
+  button: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6 },
+  chip: { height: 32, paddingHorizontal: 14, borderRadius: RADIUS.pill, justifyContent: 'center' },
+  segmented: { flexDirection: 'row', height: 36, borderRadius: RADIUS.pill, padding: 3 },
+  segment: { flex: 1, borderRadius: RADIUS.pill, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 4 },
+  input: { flexDirection: 'row', alignItems: 'center', gap: 10, height: 48, borderRadius: 16, borderWidth: 1, paddingHorizontal: 14 },
+  center: { alignItems: 'center', justifyContent: 'center' },
+  heroBtn: { position: 'absolute', left: 16, width: 40, height: 40, borderRadius: 20, backgroundColor: '#00000066', alignItems: 'center', justifyContent: 'center' },
+  heroBody: { position: 'absolute', left: SPACE.margin, right: SPACE.margin, bottom: 12, gap: 6 },
+  badge: { height: 22, paddingHorizontal: 8, borderRadius: RADIUS.pill, justifyContent: 'center', alignSelf: 'flex-start' },
+  banner: { flexDirection: 'row', alignItems: 'center', gap: 12 },
+  empty: { alignItems: 'center', gap: 8, paddingVertical: 32, paddingHorizontal: 16 },
+  tabWrap: { position: 'absolute', left: 18, right: 18, alignItems: 'center' },
+  tabBar: { flexDirection: 'row', height: 66, width: '100%', maxWidth: 520, borderRadius: 33, borderWidth: 1, boxShadow: '0 10px 30px rgba(0, 0, 0, 0.19)' },
+  tab: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 3 },
 });

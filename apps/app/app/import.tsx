@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { applyImport, exportStreamSync, importStreamSync, parseImportFile } from '@stream-sync/resolver';
-import { Button, Card, H2, Screen, T } from '@/components/ui';
+import { Button, Card, Icon, Row, Screen, Txt, useTheme } from '@/components/ui';
 import { pickTextFile, saveTextFile } from '@/storage/files';
 import { timeZone, useServices } from '@/storage/ServicesProvider';
 import { makeFindImdb, makeResolver } from '@/svod/sources';
@@ -8,14 +8,18 @@ import { makeFindImdb, makeResolver } from '@/svod/sources';
 /** Imports run on this device and sync like any other change, so they work offline and in Strict E2EE. */
 export default function ImportExport() {
   const s = useServices();
+  const t = useTheme();
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
+  const [failed, setFailed] = useState(false);
 
-  const run = async (f: () => Promise<string>) => {
+  const run = async (f: () => Promise<string | null>) => {
     setBusy(true);
+    setFailed(false);
     try {
       setMsg(await f());
     } catch (e) {
+      setFailed(true);
       setMsg(e instanceof Error ? e.message : String(e));
     } finally {
       setBusy(false);
@@ -25,7 +29,7 @@ export default function ImportExport() {
   const importFile = () =>
     run(async () => {
       const file = await pickTextFile();
-      if (!file) return 'No file chosen.';
+      if (!file) return null;
       const parsed = parseImportFile(file.name, file.text);
       if (parsed.source === 'streamsync') return `Restored ${await importStreamSync(s.store, parsed.backup)} rows from the backup.`;
       const r = await applyImport(s.library, s.store, parsed.source, parsed.rows, { resolver: await makeResolver(s), findImdb: await makeFindImdb(s), timeZone });
@@ -40,21 +44,32 @@ export default function ImportExport() {
     });
 
   return (
-    <Screen>
+    <Screen back="You" title="Import and export">
       <Card>
-        <H2>Import</H2>
-        <T muted>
+        <Txt variant="section">Import</Txt>
+        <Txt variant="sub" tone="muted">
           Trakt JSON (history, watched, ratings, watchlist), Letterboxd CSV (diary, watched, ratings, watchlist), IMDb CSV (ratings,
           watchlist) or a StreamSync backup. One file at a time; importing the same file twice changes nothing.
-        </T>
-        <Button label={busy ? 'Working…' : 'Choose a file'} disabled={busy} onPress={() => void importFile()} />
+        </Txt>
+        <Button icon="upload" label={busy ? 'Working…' : 'Choose a file'} disabled={busy} onPress={() => void importFile()} />
       </Card>
+      {msg ? (
+        failed ? (
+          <Txt tone="danger">{msg}</Txt>
+        ) : (
+          <Card tone="accent">
+            <Row>
+              <Icon name="circle-check" color={t.good} />
+              <Txt>{msg}</Txt>
+            </Row>
+          </Card>
+        )
+      ) : null}
       <Card>
-        <H2>Export</H2>
-        <T muted>Everything on this device as a StreamSync backup (JSON), including private notes in plain text. Keep it safe.</T>
-        <Button kind="plain" label="Export backup" disabled={busy} onPress={() => void exportFile()} />
+        <Txt variant="section">Export</Txt>
+        <Txt variant="sub" tone="muted">Everything on this device as a StreamSync backup (JSON), including private notes in plain text. Keep it safe.</Txt>
+        <Button kind="outline" icon="download" label="Export backup" disabled={busy} onPress={() => void exportFile()} />
       </Card>
-      {msg ? <T>{msg}</T> : null}
     </Screen>
   );
 }
