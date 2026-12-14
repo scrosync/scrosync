@@ -9,8 +9,10 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import com.streamsync.ApiException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
 import org.springframework.web.client.RestClientException;
@@ -75,11 +77,17 @@ public class MetadataService {
 
     public Optional<JsonNode> search(String query, String type, String language, Integer year) {
         // Open fallback ignores year: TMDB uses it as a filter, the resolver's scoring already weighs it.
-        if (!tmdb.enabled()) return open.enabled() ? Optional.of(open.search(query, type, language)) : Optional.empty();
-        var params = new java.util.HashMap<String, String>(Map.of("query", query));
-        if (language != null) params.put("language", language);
-        if (year != null && !type.equals("multi")) params.put(type.equals("movie") ? "year" : "first_air_date_year", year.toString());
-        return Optional.of(tmdb.get("/search/" + type, params));
+        try {
+            if (!tmdb.enabled()) return open.enabled() ? Optional.of(open.search(query, type, language)) : Optional.empty();
+            var params = new java.util.HashMap<String, String>(Map.of("query", query));
+            if (language != null) params.put("language", language);
+            if (year != null && !type.equals("multi")) params.put(type.equals("movie") ? "year" : "first_air_date_year", year.toString());
+            return Optional.of(tmdb.get("/search/" + type, params));
+        } catch (RestClientException e) {
+            // Upstream limits or outages are temporary: 503, so the client retries in a later window instead of guessing.
+            log.warn("Metadata search failed: {}", e.getMessage());
+            throw new ApiException(HttpStatus.SERVICE_UNAVAILABLE, "METADATA_UNAVAILABLE");
+        }
     }
 
     /** Maps an episode-level IMDb/TVDB id (as Plex and Emby send) to its show and S/E. */

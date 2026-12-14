@@ -46,9 +46,12 @@ final class UpstreamStub {
                 REQUESTS.add(new Request(exchange.getRequestMethod(), uri.getPath(), query, body));
                 var handler = ROUTES.get(exchange.getRequestMethod() + " " + uri.getPath());
                 String response = handler == null ? null : handler.apply(query, body);
-                byte[] bytes = (response == null ? "{}" : response).getBytes(StandardCharsets.UTF_8);
+                // A reply of "!429" answers Too Many Requests with Retry-After: 0.
+                boolean limited = "!429".equals(response);
+                byte[] bytes = (response == null || limited ? "{}" : response).getBytes(StandardCharsets.UTF_8);
                 exchange.getResponseHeaders().add("Content-Type", "application/json");
-                exchange.sendResponseHeaders(handler == null ? 404 : 200, bytes.length);
+                if (limited) exchange.getResponseHeaders().add("Retry-After", "0");
+                exchange.sendResponseHeaders(limited ? 429 : handler == null ? 404 : 200, bytes.length);
                 exchange.getResponseBody().write(bytes);
                 exchange.close();
             });

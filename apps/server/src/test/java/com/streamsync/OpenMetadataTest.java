@@ -6,6 +6,7 @@ import com.streamsync.catalog.MetadataService.Episode;
 import com.streamsync.catalog.OpenMetadata;
 import java.util.List;
 import java.util.Optional;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import tools.jackson.databind.json.JsonMapper;
@@ -13,7 +14,7 @@ import tools.jackson.databind.json.JsonMapper;
 /** Keyless metadata fallback (Wikidata + TVmaze) against canned responses shaped like the live APIs. */
 class OpenMetadataTest {
 
-    private static final OpenMetadata OPEN = new OpenMetadata(true, UpstreamStub.baseUrl() + "/w/api.php",
+    private static final OpenMetadata OPEN = new OpenMetadata(true, "https://example.invalid/ops", "", UpstreamStub.baseUrl() + "/w/api.php",
             UpstreamStub.baseUrl() + "/tvmaze", JsonMapper.builder().build());
 
     private static String str(String prop, String value) {
@@ -97,5 +98,15 @@ class OpenMetadataTest {
 
         assertThat(OPEN.findTitle("tt0944947", "imdb_id", "tv")).contains(1399);
         assertThat(OPEN.findTitle("tt0944947", "imdb_id", "movie")).isEqualTo(Optional.empty());
+    }
+
+    @Test
+    void aRateLimitedCallIsRetriedOnceAfterRetryAfter() {
+        var calls = new AtomicInteger();
+        UpstreamStub.ROUTES.put("GET /limited/w/api.php", (q, b) -> calls.getAndIncrement() == 0 ? "!429" : "{\"query\":{\"search\":[]}}");
+        var open = new OpenMetadata(true, "https://example.invalid/ops", "", UpstreamStub.baseUrl() + "/limited/w/api.php",
+                UpstreamStub.baseUrl() + "/tvmaze", JsonMapper.builder().build());
+        assertThat(open.findTitle("tt1", "imdb_id", "movie")).isEmpty();
+        assertThat(calls.get()).isEqualTo(2);
     }
 }

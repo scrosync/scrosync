@@ -3,6 +3,7 @@ package com.streamsync.catalog;
 import static com.streamsync.catalog.TmdbClient.integer;
 import static com.streamsync.catalog.TmdbClient.text;
 
+import com.streamsync.ApiException;
 import com.streamsync.catalog.MetadataService.Episode;
 import com.streamsync.catalog.MetadataService.Metadata;
 import java.net.http.HttpClient;
@@ -13,7 +14,11 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
+import java.util.concurrent.locks.ReentrantLock;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.client.JdkClientHttpRequestFactory;
 import org.springframework.stereotype.Component;
 import org.springframework.web.client.HttpClientErrorException;
@@ -33,20 +38,33 @@ public class OpenMetadata {
     private static final String PUBLISHED = "P577", STARTED = "P580", DURATION = "P2047";
     private static final String MINUTE = "http://www.wikidata.org/entity/Q7727";
 
+    private static final Logger log = LoggerFactory.getLogger(OpenMetadata.class);
+    /** Longest a request may queue for a Wikidata slot (clients time out around 60 s), and longest Retry-After we honor. */
+    private static final Duration MAX_QUEUE = Duration.ofSeconds(30), MAX_RETRY_AFTER = Duration.ofSeconds(10);
+
     private final boolean enabled;
+    private final Duration gap;
+    private final ReentrantLock gate = new ReentrantLock();
+    private long nextSlot = System.nanoTime();
     private final RestClient wikidata;
     private final RestClient tvmaze;
     private final JsonMapper json;
 
     public OpenMetadata(@Value("${streamsync.open-metadata.enabled:true}") boolean enabled,
+                        @Value("${streamsync.metadata.contact:}") String contact,
+                        @Value("${streamsync.tmdb.token:}") String tmdbToken,
                         @Value("${streamsync.wikidata.url:https://www.wikidata.org/w/api.php}") String wikidataUrl,
                         @Value("${streamsync.tvmaze.url:https://api.tvmaze.com}") String tvmazeUrl, JsonMapper json) {
         // TVmaze's /lookup answers with a same-host redirect to the show.
         var jdk = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10)).followRedirects(HttpClient.Redirect.NORMAL).build();
         var factory = new JdkClientHttpRequestFactory(jdk);
         factory.setReadTimeout(Duration.ofSeconds(20));
-        // Wikimedia blocks clients without a descriptive User-Agent; generic on purpose, no operator details.
-        var builder = RestClient.builder().requestFactory(factory).defaultHeader("User-Agent", "StreamSync/1.0 (self-hosted media tracker)");
+        // Wikimedia allows 10 requests a minute without contact details in the User-Agent, 200 with them. The contact
+        // is the operator's choice (STREAMSYNC_METADATA_CONTACT); without one the UA stays generic.
+        String ua = contact.isBlank() ? "StreamSync/1.0 (self-hosted media tracker)" : "StreamSync/1.0 (" + contact.strip() + "; self-hosted media tracker)";
+        var builder = RestClient.builder().requestFactory(factory).defaultHeader("User-Agent", ua);
+        this.gap = Duration.ofMillis(contact.isBlank() ? 6_000 : 300);
+        if (enabled && contact.isBlank() && tmdbToken.isBlank()) log.warn("STREAMSYNC_METADATA_CONTACT is not set: Wikidata allows 10 requests a minute, so keyless matching will be slow");
         this.enabled = enabled;
         this.wikidata = builder.clone().baseUrl(wikidataUrl).build();
         this.tvmaze = builder.clone().baseUrl(tvmazeUrl).build();
@@ -145,7 +163,47 @@ public class OpenMetadata {
         return null;
     }
 
+    /** Serial and paced under Wikimedia's per-minute budget; one retry after a short Retry-After. */
     private JsonNode wiki(Map<String, String> params) {
+        if (gap.multipliedBy(gate.getQueueLength() + 1L).compareTo(MAX_QUEUE) > 0) throw busy();
+        gate.lock();
+        try {
+            pause(Duration.ofNanos(nextSlot - System.nanoTime()));
+            try {
+                return wikiCall(params);
+            } catch (HttpClientErrorException.TooManyRequests e) {
+                Duration wait = retryAfter(e.getResponseHeaders() == null ? null : e.getResponseHeaders().getFirst("Retry-After"));
+                if (wait.compareTo(MAX_RETRY_AFTER) > 0) throw busy();
+                pause(wait);
+                return wikiCall(params);
+            } finally {
+                nextSlot = System.nanoTime() + gap.toNanos();
+            }
+        } finally {
+            gate.unlock();
+        }
+    }
+
+    /** Wikimedia: honor Retry-After (seconds); without one wait at least 5 s. */
+    static Duration retryAfter(String header) {
+        return header != null && header.strip().matches("\\d{1,6}") ? Duration.ofSeconds(Long.parseLong(header.strip())) : Duration.ofSeconds(5);
+    }
+
+    private static ApiException busy() {
+        return new ApiException(HttpStatus.SERVICE_UNAVAILABLE, "METADATA_BUSY");
+    }
+
+    private static void pause(Duration d) {
+        if (d.isNegative() || d.isZero()) return;
+        try {
+            Thread.sleep(d);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw busy();
+        }
+    }
+
+    private JsonNode wikiCall(Map<String, String> params) {
         return wikidata.get().uri(b -> {
             params.keySet().forEach(k -> b.queryParam(k, "{" + k + "}"));
             return b.queryParam("format", "json").build(params);
