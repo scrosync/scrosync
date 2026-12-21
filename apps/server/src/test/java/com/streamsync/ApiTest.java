@@ -8,6 +8,7 @@ import java.net.http.HttpHeaders;
 import java.net.http.HttpRequest;
 import java.net.http.HttpRequest.BodyPublishers;
 import java.net.http.HttpResponse.BodyHandlers;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -41,11 +42,7 @@ abstract class ApiTest {
     private final HttpClient http = HttpClient.newHttpClient();
 
     @DynamicPropertySource
-    static void tmdb(DynamicPropertyRegistry registry) {
-        registry.add("streamsync.tmdb.base-url", TmdbStub::baseUrl);
-        registry.add("streamsync.tmdb.token", () -> "test-token");
-        registry.add("streamsync.omdb.base-url", TmdbStub::baseUrl);
-        registry.add("streamsync.omdb.key", () -> "test-key");
+    static void upstream(DynamicPropertyRegistry registry) {
         registry.add("streamsync.master-key", () -> "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=");
         registry.add("streamsync.stremio.api-url", () -> UpstreamStub.baseUrl() + "/stremio-api");
         registry.add("streamsync.stremio.link-url", () -> UpstreamStub.baseUrl() + "/stremio-link");
@@ -117,5 +114,56 @@ abstract class ApiTest {
         var r = call("GET", "/api/v1/sync/pull?sinceRev=0&limit=1000", access, null);
         assertThat(r.status()).isEqualTo(200);
         return r.body();
+    }
+
+    void cacheMetadata(String access, Map<String, ?> body) throws Exception {
+        var r = call("POST", "/api/v1/metadata/cache", access, body);
+        assertThat(r.status()).as(String.valueOf(r.body())).isEqualTo(204);
+    }
+
+    /** Seeds the public metadata cache that clients normally sync (Game of Thrones, Soon Show, The Matrix). */
+    void seedMetadata(String access) throws Exception {
+        String soon = java.time.LocalDate.now().plusDays(3).toString();
+        cacheMetadata(access, metadata(1399, "tv", "Game of Thrones", "tt0944947", 121361, "/got.jpg", 60, "2011-04-17",
+                List.of("Drama"), List.of(
+                        episode(0, 1, "Special", "2010-12-05"),
+                        episode(1, 1, "Winter Is Coming", "2011-04-17"),
+                        episode(1, 2, "The Kingsroad", "2011-04-24"),
+                        episode(1, 3, "Lord Snow", "2011-05-01"),
+                        episode(2, 1, "The North Remembers", "2012-04-01"),
+                        episode(2, 2, "The Night Lands", "2012-04-08"),
+                        episode(2, 3, "Future", "2099-01-01")),
+                episode(2, 3, "Future", "2099-01-01")));
+        cacheMetadata(access, metadata(1400, "tv", "Soon Show", "tt1400000", null, "/soon.jpg", 30, "2020-01-01", List.of(),
+                List.of(episode(1, 1, "Pilot", "2020-01-01"), episode(1, 2, "Soon", soon)), null));
+        cacheMetadata(access, metadata(603, "movie", "The Matrix", "tt0133093", null, "/matrix.jpg", 136, "1999-03-30",
+                List.of("Science Fiction"), List.of(), null));
+    }
+
+    static Map<String, Object> metadata(int tmdbId, String type, String title, String imdbId, Integer tvdbId, String poster,
+                                        Integer runtime, String release, List<String> genres, List<Map<String, Object>> episodes,
+                                        Map<String, Object> nextEpisode) {
+        var m = new java.util.LinkedHashMap<String, Object>();
+        m.put("tmdbId", tmdbId);
+        m.put("mediaType", type);
+        if (title != null) m.put("title", title);
+        if (imdbId != null) m.put("imdbId", imdbId);
+        if (tvdbId != null) m.put("tvdbId", tvdbId);
+        if (poster != null) m.put("posterPath", poster);
+        if (runtime != null) m.put("runtimeMins", runtime);
+        if (release != null) m.put("releaseDate", release);
+        m.put("genres", genres);
+        m.put("episodes", episodes);
+        if (nextEpisode != null) m.put("nextEpisode", nextEpisode);
+        return m;
+    }
+
+    static Map<String, Object> episode(int season, int episode, String name, String airDate) {
+        var e = new java.util.LinkedHashMap<String, Object>();
+        e.put("season", season);
+        e.put("episode", episode);
+        e.put("name", name);
+        e.put("airDate", airDate);
+        return e;
     }
 }

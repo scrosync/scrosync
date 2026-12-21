@@ -1,6 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import { AppState } from 'react-native';
 import { localDateBucket, type Metadata, type MediaState, type WatchEvent, type CustomList, type ListItem } from '@stream-sync/core';
+import { syncMetadataKeys } from './metadataKeys';
 import { createServices, ensureMetadata, type Services } from './services';
 import { secrets } from './secrets';
 import { registerBackgroundSync } from './background';
@@ -45,6 +46,7 @@ export function ServicesProvider({ children }: { children: ReactNode }) {
     setSyncing(true);
     try {
       await services.engine.sync();
+      await syncMetadataKeys(services).catch(() => undefined);
       await ensureMetadata(services);
       setLastError(null);
     } catch (e) {

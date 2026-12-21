@@ -18,7 +18,7 @@ export interface TitleDetails {
   episodes: EpisodeRef[];
 }
 
-/** L3: TMDB, through the server's metadata proxy or directly with the user's own key. */
+/** L3: metadata fetched on the device (TMDB with the user's key, or the keyless Wikidata/TVmaze fallback). */
 export interface TmdbSource {
   search(query: string, type: 'movie' | 'tv', language: string, year?: number | null): Promise<SearchHit[]>;
   details(type: 'movie' | 'tv', tmdbId: number): Promise<TitleDetails | null>;

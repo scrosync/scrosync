@@ -60,6 +60,8 @@ class TrackersTest extends ApiTest {
     @Test
     void anilistPushesProgressOnlyForAnExactTitleMatch() throws Exception {
         String access = accessToken();
+        cacheMetadata(access, metadata(1399, "tv", "Game of Thrones", "tt0944947", 121361, "/got.jpg", 60, "2011-04-17",
+                List.of(), List.of(episode(1, 1, "Winter Is Coming", "2011-04-17")), null));
         watched(access, "show:tmdb:1399:s1:e1", "show:tmdb:1399:s1:e2", "show:tmdb:1399:s0:e1");
         UpstreamStub.ROUTES.put("POST /anilist", (q, b) -> b.contains("SaveMediaListEntry") ? "{\"data\":{\"SaveMediaListEntry\":{\"id\":1}}}"
                 : "{\"data\":{\"Media\":{\"id\":77,\"title\":{\"english\":\"Game of Thrones\",\"romaji\":\"x\"}}}}");

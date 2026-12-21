@@ -83,7 +83,7 @@ More → Import and export, on the device:
 
 - Trakt export JSON (`watched-*.json`, `history-*.json`, `watchlist-*.json`, `ratings-*.json`)
 - Letterboxd export CSV (`diary.csv`, `watched.csv`, `ratings.csv`, `watchlist.csv`)
-- IMDb CSV (ratings or a list); needs a TMDB token or the server's TMDB proxy to map `tt` ids
+- IMDb CSV (ratings or a list); maps `tt` ids on the device with the user's TMDB token, or keyless Wikidata in Hybrid mode
 - StreamSync JSON (round trip of the local library)
 
 Titles are matched with the same resolver as streaming services; weak matches go to the Match Review inbox.
@@ -109,10 +109,11 @@ be decrypted.
 | Variable | Purpose |
 | --- | --- |
 | `STREAMSYNC_MASTER_KEY` | base64 of 32 random bytes (`openssl rand -base64 32`); encrypts connector credentials. Required for connectors. |
-| `STREAMSYNC_TMDB_TOKEN` | TMDB read-access token; metadata, Up Next, id mapping. Optional: without it the server falls back to Wikidata + TVmaze (below). |
-| `STREAMSYNC_OPEN_METADATA_ENABLED` | Default `true`. Keyless fallback when no TMDB token is set: Wikidata (CC0) for title search and TMDB/IMDb/TVDB ids, TVmaze (CC BY-SA) for show episodes, air dates and posters. Ids stay TMDB ids. Gaps: no movie posters or genres, no Plex/Emby episode-id lookup, weaker coverage of regional titles. Set `false` to keep titles from leaving the server when no TMDB token is set. |
-| `STREAMSYNC_OMDB_KEY` | Optional OMDb key. Title pages then show IMDb (with votes), Rotten Tomatoes and Metacritic scores and awards, and a movie's box office when TMDB has none. Looked up by IMDb id, only when a title page opens, and kept for 24 hours per server process. Needs `STREAMSYNC_TMDB_TOKEN`. Free keys allow 1000 requests a day; OMDb data is CC BY-NC 4.0 and its terms are personal use only. |
-| `STREAMSYNC_METADATA_CONTACT` | A URL or email of yours, put in the User-Agent the keyless fallback sends to Wikidata. Wikimedia allows clients with contact details 200 requests a minute and anonymous ones 10, so without it a first sync of a long history matches slowly and may stop with `METADATA_BUSY` until the next window. Calls are made one at a time and paced to that budget. |
 | `STREAMSYNC_TRAKT_CLIENT_ID`, `STREAMSYNC_TRAKT_CLIENT_SECRET` | Trakt app for the push bridge. |
 | `STREAMSYNC_SIMKL_CLIENT_ID` | SIMKL app for the push bridge. |
 | `STREAMSYNC_ANILIST_CLIENT_ID` | AniList app (implicit grant) for the push bridge. |
+
+Metadata is fetched by the app, not the server. Add a TMDB read-access token and (optionally) an OMDb key in
+Settings → Metadata & API keys. Without a TMDB token the app falls back to Wikidata + TVmaze on the device.
+API keys sync between devices encrypted with the user's passphrase; without an unlocked passphrase they stay on
+the device. OMDb data is CC BY-NC 4.0 and its terms are personal use only; free OMDb keys allow 1000 requests a day.

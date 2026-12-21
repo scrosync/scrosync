@@ -1,7 +1,7 @@
 import { Linking, View, useWindowDimensions } from 'react-native';
 import { router } from 'expo-router';
 import { Button, Chip, Poster, Row, Sheet, Still, Txt, useToast } from '@/components/ui';
-import { EpisodeDetailsSchema, PeopleRow, useRemote } from '@/components/details';
+import { PeopleRow, useEpisodeDetails } from '@/components/details';
 import { idsOf, stremioUrl, titleOf } from '@/components/media';
 import { today, useLibrary, useServices } from '@/storage/ServicesProvider';
 
@@ -19,7 +19,7 @@ export function EpisodeSheet({ showKey, season, episode, onClose, fromDetail }: 
   const state = data?.states.find((x) => x.canonicalKey === epKey);
   const ids = idsOf(showKey, meta);
   const aired = ep?.airDate != null && ep.airDate <= today();
-  const d = useRemote(meta ? `/api/v1/metadata/tv/${meta.tmdbId}/season/${season}/episode/${episode}` : null, EpisodeDetailsSchema);
+  const d = useEpisodeDetails(meta?.tmdbId, season, episode);
   const { width } = useWindowDimensions();
   const still = d?.still_path ?? ep?.stillPath;
 

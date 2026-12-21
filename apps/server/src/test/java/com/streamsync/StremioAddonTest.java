@@ -16,6 +16,7 @@ class StremioAddonTest extends ApiTest {
     @Test
     void addonServesUpNextCalendarWatchlistAndExposedListsWithOpenCors() throws Exception {
         String access = accessToken();
+        seedMetadata(access);
         String now = Instant.now().toString();
         UUID list = UUID.randomUUID();
         push(access, Map.of("deviceId", "d",
@@ -62,6 +63,7 @@ class StremioAddonTest extends ApiTest {
     @Test
     void playerHookScrobblesAndLibraryHookMirrorsTheWatchlist() throws Exception {
         String access = accessToken();
+        seedMetadata(access);
         String base = "/stremio/" + integrationToken(access, "STREMIO_ADDON");
 
         var start = call("GET", base + "/player/movie/tt0133093/action=start&currentTime=600000&duration=8160000.json", null, null).body();
@@ -86,6 +88,7 @@ class StremioAddonTest extends ApiTest {
     @Test
     void libraryEndpointsMatchTheClientViews() throws Exception {
         String access = accessToken();
+        seedMetadata(access);
         String now = Instant.now().toString();
         push(access, Map.of("deviceId", "d", "mediaStates", List.of(completed("show:tmdb:1399:s1:e1", now), completed("show:tmdb:1400:s1:e1", now))));
         String token = integrationToken(access, "SCROBBLE_API");
@@ -97,7 +100,6 @@ class StremioAddonTest extends ApiTest {
         var calendar = call("GET", "/api/v1/library/calendar", access, null).body();
         assertThat(calendar.size()).isEqualTo(1);
         assertThat(calendar.get(0).get("key").asString()).isEqualTo("show:tmdb:1400:s1:e2");
-        call("GET", "/api/v1/metadata/movie/603", access, null); // runtime comes from the metadata cache
         var stats = call("GET", "/api/v1/library/stats", access, null).body();
         assertThat(stats.get("plays").asInt()).isEqualTo(1);
         assertThat(stats.get("minutes").asInt()).isEqualTo(136);

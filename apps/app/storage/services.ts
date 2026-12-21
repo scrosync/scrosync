@@ -14,6 +14,7 @@ import {
   type Metadata,
 } from '@stream-sync/core';
 import { openDriver } from './driver';
+import { refreshMetadata } from './metadata';
 import { secrets } from './secrets';
 
 // noble's randomBytes needs crypto.getRandomValues, which Hermes does not provide by itself.
@@ -80,7 +81,7 @@ export async function createServices(onSignedOut?: () => void): Promise<Services
 
 const DAY = 86_400_000;
 
-/** Pulls TMDB metadata (via the server cache) for library titles that lack it or are older than 24h. */
+/** Fetches metadata on-device for library titles that lack it or are older than 24h. */
 export async function ensureMetadata(s: Services, limit = 25): Promise<void> {
   const wanted = new Set<string>();
   for (const st of await s.store.states()) {
@@ -95,7 +96,7 @@ export async function ensureMetadata(s: Services, limit = 25): Promise<void> {
     const meta = cached.get(key);
     if (meta?.refreshedAt && Date.now() - Date.parse(meta.refreshedAt) < DAY) continue;
     const p = parseCanonicalKey(key)!;
-    await s.engine.refreshMetadata(key, p.kind === 'movie' ? 'movie' : 'tv', Number(p.id));
+    await refreshMetadata(s, key, p.kind === 'movie' ? 'movie' : 'tv', Number(p.id));
     fetched++;
   }
 }

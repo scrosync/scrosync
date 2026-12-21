@@ -1,0 +1,674 @@
+import { MetadataSchema, type EpisodeMeta, type Metadata } from '@stream-sync/core';
+import { OMDB_KEY, TMDB_TOKEN } from './metadataKeys';
+import { secrets } from './secrets';
+import type { Services } from './services';
+
+/** Client-side metadata providers: TMDB + OMDb with the user's own keys, or the keyless Wikidata + TVmaze fallback. */
+const TMDB = 'https://api.themoviedb.org/3';
+const WIKIDATA = 'https://www.wikidata.org/w/api.php';
+const TVMAZE = 'https://api.tvmaze.com';
+const TMDB_MOVIE = 'P4947';
+const TMDB_TV = 'P4983';
+const IMDB = 'P345';
+const TVDB = 'P4835';
+const PUBLISHED = 'P577';
+const STARTED = 'P580';
+const DURATION = 'P2047';
+const MINUTE = 'http://www.wikidata.org/entity/Q7727';
+const CREW_JOBS = new Set(['Director', 'Writer', 'Screenplay', 'Creator', 'Producer']);
+const EPISODE_JOBS = new Set(['Director', 'Writer', 'Teleplay', 'Story', 'Screenplay']);
+
+type Json = any; // eslint-disable-line @typescript-eslint/no-explicit-any
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+const text = (node: Json, field: string): string | null => {
+  if (!node || node[field] == null) return null;
+  const s = String(node[field]);
+  return s ? s : null;
+};
+const integer = (node: Json, field: string): number | null => (node && typeof node[field] === 'number' ? Math.trunc(node[field]) : null);
+const firstNonNull = <T,>(a: T | null | undefined, b: T | null | undefined): T | null => (a != null ? a : b ?? null);
+
+async function getJson(url: string, init?: RequestInit): Promise<Json | null> {
+  const res = await fetch(url, init);
+  if (res.status === 404) return null;
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  return res.json();
+}
+
+async function tmdb(token: string, path: string, params: Record<string, string | number | null | undefined> = {}): Promise<Json | null> {
+  const url = new URL(TMDB + path);
+  for (const [k, v] of Object.entries(params)) if (v != null && v !== '') url.searchParams.set(k, String(v));
+  return getJson(url.toString(), { headers: { Authorization: `Bearer ${token}`, Accept: 'application/json' } });
+}
+
+// ---------------------------------------------------------------- keyless fallback (Wikidata + TVmaze), ported from the old server fallback
+
+let wikiTail: Promise<unknown> = Promise.resolve();
+let nextWikiSlot = 0;
+
+function wiki(params: Record<string, string>): Promise<Json> {
+  const call = async () => {
+    const wait = nextWikiSlot - Date.now();
+    if (wait > 0) await sleep(wait);
+    const run = () => {
+      const url = new URL(WIKIDATA);
+      for (const [k, v] of Object.entries(params)) url.searchParams.set(k, v);
+      url.searchParams.set('format', 'json');
+      url.searchParams.set('origin', '*');
+      return fetch(url.toString());
+    };
+    let res = await run();
+    if (res.status === 429) {
+      const retry = Number(res.headers.get('retry-after') ?? '5');
+      if (retry > 10) throw new Error('Metadata is busy. Try again later.');
+      await sleep(Math.max(1, retry) * 1000);
+      res = await run();
+    }
+    nextWikiSlot = Date.now() + 1000;
+    if (!res.ok) throw new Error(`Wikidata ${res.status}`);
+    return res.json();
+  };
+  const p = wikiTail.then(call, call);
+  wikiTail = p.catch(() => undefined);
+  return p;
+}
+
+const wikiLang = (language?: string | null) => (language ? language.split('-')[0]!.toLowerCase() : 'en');
+const languages = (lang: string) => (lang === 'en' ? 'en' : `${lang}|en`);
+
+const claimText = (entity: Json, prop: string): string | null => {
+  for (const s of entity?.claims?.[prop] ?? []) {
+    const v = s?.mainsnak?.datavalue?.value;
+    if (s.rank !== 'deprecated' && typeof v === 'string') return v;
+  }
+  return null;
+};
+
+const claimsContain = (entity: Json, prop: string, value: string): boolean => {
+  for (const s of entity?.claims?.[prop] ?? []) {
+    const v = s?.mainsnak?.datavalue?.value;
+    if (s.rank === 'deprecated') continue;
+    const id = typeof v === 'string' ? v : v?.id;
+    if (id === value) return true;
+  }
+  return false;
+};
+
+function claimDate(entity: Json, prop: string, yearOk: boolean): string | null {
+  let best: string | null = null;
+  for (const s of entity?.claims?.[prop] ?? []) {
+    const v = s?.mainsnak?.datavalue?.value;
+    const time = text(v, 'time');
+    const precision = integer(v, 'precision');
+    if (!time || precision == null || !/^\+\d{4}-/.test(time)) continue;
+    const d = precision >= 11 ? time.slice(1, 11) : precision >= 9 && yearOk ? time.slice(1, 5) : null;
+    if (d && (best == null || d < best)) best = d;
+  }
+  return best;
+}
+
+function claimMinutes(entity: Json): number | null {
+  for (const s of entity?.claims?.[DURATION] ?? []) {
+    const v = s?.mainsnak?.datavalue?.value;
+    if (text(v, 'unit') === MINUTE && text(v, 'amount') != null) return Math.round(Number(text(v, 'amount')));
+  }
+  return null;
+}
+
+const numberString = (s: string | null): number | null => (s && /^\d{1,9}$/.test(s) ? Number(s) : null);
+
+function field(entity: Json, group: string, lang: string): string | null {
+  return firstNonNull(text(entity?.[group]?.[lang], 'value'), text(entity?.[group]?.en, 'value'));
+}
+
+function plain(html: string | null): string | null {
+  if (!html) return null;
+  const s = html
+    .replace(/<[^>]+>/g, '')
+    .replace(/&amp;/g, '&')
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'")
+    .trim();
+  return s || null;
+}
+
+function normalizeCredits(person: Json) {
+  const seen = new Set<string>();
+  const credits = (person.credits ?? []).filter((c: Json) => {
+    const k = `${c.media_type}:${Number(c.id)}`;
+    if (seen.has(k)) return false;
+    seen.add(k);
+    return true;
+  });
+  credits.sort((a: Json, b: Json) => {
+    const da = a.date ?? null;
+    const db = b.date ?? null;
+    if (da == null) return db == null ? 0 : 1;
+    if (db == null) return -1;
+    return db < da ? 1 : db > da ? -1 : 0;
+  });
+  person.credits = credits.slice(0, 60);
+  return person;
+}
+
+async function openSearch(query: string, type: 'multi' | 'movie' | 'tv'): Promise<Json> {
+  const lang = 'en';
+  const hits = (await wiki({ action: 'wbsearchentities', search: query, language: lang, uselang: lang, type: 'item', limit: '20' })).search ?? [];
+  const ids = hits.map((h: Json) => String(h.id ?? '')).filter((id: string) => /^Q\d+$/.test(id));
+  if (ids.length === 0) return { results: [] };
+  const entities = (await wiki({ action: 'wbgetentities', ids: ids.join('|'), props: 'labels|claims', languages: lang })).entities ?? {};
+  const results: Json[] = [];
+  for (const id of ids) {
+    const e = entities[id];
+    const label = firstNonNull(text(e?.labels?.[lang], 'value'), text(e?.labels?.en, 'value'));
+    for (const t of type === 'multi' ? ['movie', 'tv'] : [type]) {
+      const tmdbId = numberString(claimText(e, t === 'movie' ? TMDB_MOVIE : TMDB_TV));
+      if (tmdbId == null || !label) continue;
+      const r: Json = { id: tmdbId, [t === 'movie' ? 'title' : 'name']: label };
+      const date = t === 'movie' ? claimDate(e, PUBLISHED, true) : firstNonNull(claimDate(e, STARTED, true), claimDate(e, PUBLISHED, true));
+      if (date) r[t === 'movie' ? 'release_date' : 'first_air_date'] = date;
+      if (type === 'multi') r.media_type = t;
+      results.push(r);
+    }
+  }
+  return { results };
+}
+
+async function openSearchPeople(query: string, language?: string | null): Promise<Json> {
+  const lang = wikiLang(language);
+  const hits = (await wiki({ action: 'wbsearchentities', search: query, language: lang, uselang: lang, type: 'item', limit: '20' })).search ?? [];
+  const ids = hits.map((h: Json) => String(h.id ?? '')).filter((id: string) => /^Q\d+$/.test(id));
+  if (ids.length === 0) return { results: [] };
+  const entities = (await wiki({ action: 'wbgetentities', ids: ids.join('|'), props: 'labels|descriptions|claims', languages: languages(lang) })).entities ?? {};
+  const results: Json[] = [];
+  for (const id of ids) {
+    const e = entities[id];
+    const name = field(e, 'labels', lang);
+    if (!name || !claimsContain(e, 'P31', 'Q5')) continue;
+    results.push({ id, name, known_for: field(e, 'descriptions', lang), profile_path: null, known_for_titles: [] });
+  }
+  return { results };
+}
+
+async function collectWorks(qid: string, prop: string, role: string, works: Map<string, string>) {
+  const r = await wiki({ action: 'query', list: 'search', srsearch: `haswbstatement:${prop}=${qid}`, srlimit: '50' });
+  for (const h of r?.query?.search ?? []) {
+    const id = String(h.title ?? '');
+    if (/^Q\d+$/.test(id) && !works.has(id)) works.set(id, role);
+  }
+}
+
+async function openPerson(qid: string, language?: string | null): Promise<Json | null> {
+  const lang = wikiLang(language);
+  const e = (await wiki({ action: 'wbgetentities', ids: qid, props: 'labels|descriptions|claims', languages: languages(lang) })).entities?.[qid];
+  if (!claimsContain(e, 'P31', 'Q5')) return null;
+  const works = new Map<string, string>();
+  await collectWorks(qid, 'P161', 'Cast', works);
+  await collectWorks(qid, 'P57', 'Director', works);
+  const out: Json = { id: qid, name: firstNonNull(field(e, 'labels', lang), qid), profile_path: null, biography: field(e, 'descriptions', lang), credits: [] };
+  const ids = [...works.keys()];
+  for (let i = 0; i < ids.length; i += 50) {
+    const chunk = ids.slice(i, i + 50);
+    const entities = (await wiki({ action: 'wbgetentities', ids: chunk.join('|'), props: 'labels|claims', languages: languages(lang) })).entities ?? {};
+    for (const id of chunk) {
+      const work = entities[id];
+      const title = field(work, 'labels', lang);
+      if (!title) continue;
+      const movieId = numberString(claimText(work, TMDB_MOVIE));
+      const tvId = numberString(claimText(work, TMDB_TV));
+      const role = works.get(id)!;
+      if (movieId != null)
+        out.credits.push({ id: movieId, media_type: 'movie', title, date: claimDate(work, PUBLISHED, true), poster_path: null, role });
+      if (tvId != null)
+        out.credits.push({
+          id: tvId,
+          media_type: 'tv',
+          title,
+          date: firstNonNull(claimDate(work, STARTED, true), claimDate(work, PUBLISHED, true)),
+          poster_path: null,
+          role,
+        });
+    }
+  }
+  return normalizeCredits(out);
+}
+
+async function widgetEntity(prop: string, value: string): Promise<Json | null> {
+  const hits = (await wiki({ action: 'query', list: 'search', srsearch: `haswbstatement:${prop}=${value}`, srlimit: '1' })).query?.search ?? [];
+  const q = String(hits[0]?.title ?? '');
+  if (!/^Q\d+$/.test(q)) return null;
+  return (await wiki({ action: 'wbgetentities', ids: q, props: 'labels|claims', languages: 'en' })).entities?.[q] ?? null;
+}
+
+async function tvmazeShow(imdb: string | null, tvdb: number | null): Promise<Json | null> {
+  const lookups: [string, string][] = [];
+  if (imdb) lookups.push(['imdb', imdb]);
+  if (tvdb != null) lookups.push(['thetvdb', String(tvdb)]);
+  for (const [k, v] of lookups) {
+    const show = await getJson(`${TVMAZE}/lookup/shows?${k}=${encodeURIComponent(v)}`).catch(() => null);
+    const id = integer(show, 'id');
+    if (id != null) return getJson(`${TVMAZE}/shows/${id}?embed[]=episodes&embed[]=nextepisode`);
+  }
+  return null;
+}
+
+function tvEpisode(ep: Json): EpisodeMeta {
+  return {
+    season: integer(ep, 'season') ?? 0,
+    episode: integer(ep, 'number') ?? 0,
+    airDate: text(ep, 'airdate'),
+    name: text(ep, 'name'),
+    runtime: integer(ep, 'runtime'),
+    stillPath: text(ep.image, 'medium'),
+    overview: plain(text(ep, 'summary')),
+  };
+}
+
+async function openMetadata(tmdbId: number, mediaType: 'movie' | 'tv'): Promise<Metadata | null> {
+  const tv = mediaType === 'tv';
+  const e = await widgetEntity(tv ? TMDB_TV : TMDB_MOVIE, String(tmdbId));
+  if (!e) return null;
+  const imdbId = claimText(e, IMDB);
+  const title = text(e.labels?.en, 'value');
+  const refreshedAt = new Date().toISOString();
+  if (!tv) {
+    return MetadataSchema.parse({
+      tmdbId,
+      mediaType,
+      imdbId,
+      tvdbId: null,
+      title,
+      posterPath: null,
+      runtimeMins: claimMinutes(e),
+      releaseDate: claimDate(e, PUBLISHED, false),
+      genres: [],
+      episodes: [],
+      nextEpisode: null,
+      refreshedAt,
+    });
+  }
+  const tvdbId = numberString(claimText(e, TVDB));
+  const premiered = firstNonNull(claimDate(e, STARTED, false), claimDate(e, PUBLISHED, false));
+  const show = await tvmazeShow(imdbId, tvdbId).catch(() => null);
+  if (!show) {
+    return MetadataSchema.parse({
+      tmdbId,
+      mediaType,
+      imdbId,
+      tvdbId,
+      title,
+      posterPath: null,
+      runtimeMins: null,
+      releaseDate: premiered,
+      genres: [],
+      episodes: [],
+      nextEpisode: null,
+      refreshedAt,
+    });
+  }
+  const episodes: EpisodeMeta[] = [];
+  for (const ep of show._embedded?.episodes ?? []) {
+    if (integer(ep, 'season') != null && integer(ep, 'number') != null) episodes.push(tvEpisode(ep));
+  }
+  const next = show._embedded?.nextepisode;
+  return MetadataSchema.parse({
+    tmdbId,
+    mediaType,
+    imdbId,
+    tvdbId,
+    title: firstNonNull(title, text(show, 'name')),
+    posterPath: text(show.image, 'medium'),
+    runtimeMins: firstNonNull(integer(show, 'runtime'), integer(show, 'averageRuntime')),
+    releaseDate: firstNonNull(text(show, 'premiered'), premiered),
+    genres: (show.genres ?? []).map(String).filter(Boolean),
+    episodes,
+    nextEpisode: integer(next, 'season') != null && integer(next, 'number') != null ? tvEpisode(next) : null,
+    refreshedAt,
+  });
+}
+
+async function openFindTitle(externalId: string, source: string, mediaType: 'movie' | 'tv'): Promise<number | null> {
+  const prop = source === 'imdb_id' ? IMDB : source === 'tvdb_id' ? TVDB : null;
+  if (!prop) return null;
+  const e = await widgetEntity(prop, externalId);
+  return e ? numberString(claimText(e, mediaType === 'tv' ? TMDB_TV : TMDB_MOVIE)) : null;
+}
+
+// ---------------------------------------------------------------- TMDB + OMDb
+
+function tmdbGenres(node: Json): string[] {
+  return (node?.genres ?? []).map((g: Json) => String(g.name ?? '')).filter(Boolean);
+}
+
+async function tmdbMetadata(token: string, id: number, mediaType: 'movie' | 'tv'): Promise<Metadata | null> {
+  const refreshedAt = new Date().toISOString();
+  if (mediaType === 'movie') {
+    const m = await tmdb(token, `/movie/${id}`, { append_to_response: 'external_ids' });
+    if (!m) return null;
+    return MetadataSchema.parse({
+      tmdbId: id,
+      mediaType,
+      imdbId: text(m.external_ids, 'imdb_id'),
+      tvdbId: integer(m.external_ids, 'tvdb_id'),
+      title: text(m, 'title'),
+      posterPath: text(m, 'poster_path'),
+      runtimeMins: integer(m, 'runtime'),
+      releaseDate: text(m, 'release_date'),
+      genres: tmdbGenres(m),
+      episodes: [],
+      nextEpisode: null,
+      refreshedAt,
+    });
+  }
+  const show = await tmdb(token, `/tv/${id}`, { append_to_response: 'external_ids' });
+  if (!show) return null;
+  const original = text(show, 'original_language');
+  const seasons: number[] = (show.seasons ?? []).map((s: Json) => integer(s, 'season_number')).filter((n: number | null): n is number => n != null);
+  const episodes: EpisodeMeta[] = [];
+  const placeholder = (name: string | null, ep: Json) => name == null || name === `Episode ${Number(ep.episode_number ?? 0)}`;
+  for (let i = 0; i < seasons.length; i += 20) {
+    const chunk = seasons.slice(i, i + 20);
+    const appended = chunk.map((n) => `season/${n}`).join(',');
+    const r = await tmdb(token, `/tv/${id}`, { append_to_response: appended });
+    let local: Json | null = null;
+    for (const n of chunk) {
+      const list = r?.[`season/${n}`]?.episodes ?? [];
+      for (let k = 0; k < list.length; k++) {
+        const e = list[k];
+        let name = text(e, 'name');
+        let overview = text(e, 'overview');
+        if ((placeholder(name, e) || overview == null) && original && original !== 'en') {
+          if (!local) local = await tmdb(token, `/tv/${id}`, { append_to_response: appended, language: original });
+          const own = local?.[`season/${n}`]?.episodes?.[k];
+          if (own && integer(own, 'episode_number') === Number(e.episode_number)) {
+            if (placeholder(name, e) && !placeholder(text(own, 'name'), own)) name = text(own, 'name');
+            if (overview == null) overview = text(own, 'overview');
+          }
+        }
+        episodes.push({
+          season: Number(e.season_number ?? 0),
+          episode: Number(e.episode_number ?? 0),
+          airDate: text(e, 'air_date'),
+          name,
+          runtime: integer(e, 'runtime'),
+          stillPath: text(e, 'still_path'),
+          overview,
+        });
+      }
+    }
+  }
+  const next = show.next_episode_to_air;
+  const nextEpisode: EpisodeMeta | null =
+    next && typeof next === 'object'
+      ? (episodes.find((e) => e.season === Number(next.season_number) && e.episode === Number(next.episode_number)) ?? {
+          season: Number(next.season_number ?? 0),
+          episode: Number(next.episode_number ?? 0),
+          airDate: text(next, 'air_date'),
+          name: text(next, 'name'),
+          runtime: integer(next, 'runtime'),
+          stillPath: text(next, 'still_path'),
+          overview: text(next, 'overview'),
+        })
+      : null;
+  const runTimes = show.episode_run_time;
+  return MetadataSchema.parse({
+    tmdbId: id,
+    mediaType,
+    imdbId: text(show.external_ids, 'imdb_id'),
+    tvdbId: integer(show.external_ids, 'tvdb_id'),
+    title: text(show, 'name'),
+    posterPath: text(show, 'poster_path'),
+    runtimeMins: Array.isArray(runTimes) && runTimes.length ? Number(runTimes[0]) : null,
+    releaseDate: text(show, 'first_air_date'),
+    genres: tmdbGenres(show),
+    episodes,
+    nextEpisode,
+    refreshedAt,
+  });
+}
+
+async function omdbLookup(imdbId: string | null): Promise<Json | null> {
+  const key = await secrets.get(OMDB_KEY);
+  if (!imdbId || !key) return null;
+  try {
+    const url = new URL('https://www.omdbapi.com/');
+    url.searchParams.set('i', imdbId);
+    url.searchParams.set('apikey', key);
+    const body = await getJson(url.toString());
+    return body && body.Response === 'True' ? body : null;
+  } catch {
+    return null;
+  }
+}
+
+const omdbText = (o: Json | null, field: string): string | null => {
+  const s = text(o, field);
+  return s && s !== 'N/A' ? s : null;
+};
+
+function certification(m: Json, tv: boolean): string | null {
+  for (const region of ['IN', 'US']) {
+    for (const r of m?.[tv ? 'content_ratings' : 'release_dates']?.results ?? []) {
+      if (text(r, 'iso_3166_1') !== region) continue;
+      if (tv) return text(r, 'rating');
+      for (const d of r.release_dates ?? []) if (text(d, 'certification')) return text(d, 'certification');
+    }
+  }
+  return null;
+}
+
+function trailer(m: Json): string | null {
+  let any: string | null = null;
+  for (const v of m?.videos?.results ?? []) {
+    if (text(v, 'site') !== 'YouTube' || text(v, 'type') !== 'Trailer') continue;
+    if (v.official === true) return text(v, 'key');
+    if (!any) any = text(v, 'key');
+  }
+  return any;
+}
+
+const creditPerson = (c: Json, role: string | null) => ({
+  id: Number(c.id ?? 0),
+  name: text(c, 'name'),
+  role,
+  profile_path: text(c, 'profile_path'),
+});
+
+export async function fetchTitleDetails(tmdbId: number, mediaType: 'movie' | 'tv'): Promise<Json | null> {
+  const token = await secrets.get(TMDB_TOKEN);
+  if (!token) return null;
+  const tv = mediaType === 'tv';
+  try {
+    const m = await tmdb(token, `/${mediaType}/${tmdbId}`, {
+      append_to_response: tv ? 'aggregate_credits,videos,content_ratings,external_ids' : 'credits,videos,release_dates',
+    });
+    if (!m) return null;
+    const out: Json = {
+      overview: text(m, 'overview'),
+      tagline: text(m, 'tagline'),
+      backdrop_path: text(m, 'backdrop_path'),
+      homepage: text(m, 'homepage'),
+      status: text(m, 'status'),
+      original_title: tv ? text(m, 'original_name') : text(m, 'original_title'),
+      original_language: text(m, 'original_language'),
+      certification: certification(m, tv),
+      trailer: trailer(m),
+      ratings: [],
+      companies: [],
+      crew: [],
+      cast: [],
+    };
+    if (Number(m.vote_count ?? 0) > 0) {
+      out.rating = Math.round(Number(m.vote_average ?? 0) * 10) / 10;
+      out.vote_count = Number(m.vote_count);
+    }
+    if (tv) {
+      out.seasons = integer(m, 'number_of_seasons');
+      out.episodes = integer(m, 'number_of_episodes');
+      out.last_air_date = text(m, 'last_air_date');
+    } else {
+      out.budget = Number(m.budget ?? 0) > 0 ? Number(m.budget) : null;
+      out.revenue = Number(m.revenue ?? 0) > 0 ? Number(m.revenue) : null;
+    }
+    for (const c of m[tv ? 'networks' : 'production_companies'] ?? []) if (out.companies.length < 3) out.companies.push(text(c, 'name'));
+    if (tv) for (const c of m.created_by ?? []) if (out.crew.length < 6) out.crew.push(creditPerson(c, 'Creator'));
+    else
+      for (const c of m.credits?.crew ?? []) {
+        const job = text(c, 'job');
+        if (job && ['Director', 'Screenplay', 'Writer'].includes(job) && out.crew.length < 6) out.crew.push(creditPerson(c, job));
+      }
+    for (const c of (tv ? m.aggregate_credits : m.credits)?.cast ?? []) {
+      if (out.cast.length >= 20) break;
+      const role = tv ? c.roles?.[0] : c;
+      out.cast.push({ ...creditPerson(c, text(role, 'character')), episodes: integer(c, 'total_episode_count') });
+    }
+    const imdbId = tv ? text(m.external_ids, 'imdb_id') : text(m, 'imdb_id');
+    const o = await omdbLookup(imdbId);
+    if (o) {
+      if (omdbText(o, 'imdbRating')) out.ratings.push({ source: 'IMDb', value: `${o.imdbRating}/10`, votes: omdbText(o, 'imdbVotes') });
+      for (const r of o.Ratings ?? []) {
+        if (text(r, 'Source') && text(r, 'Source') !== 'Internet Movie Database') out.ratings.push({ source: text(r, 'Source'), value: text(r, 'Value'), votes: null });
+      }
+      out.awards = omdbText(o, 'Awards');
+      if (!tv && out.revenue == null) out.box_office = omdbText(o, 'BoxOffice');
+    }
+    return out;
+  } catch {
+    return null;
+  }
+}
+
+export async function fetchEpisodeDetails(tmdbId: number, season: number, episode: number): Promise<Json | null> {
+  const token = await secrets.get(TMDB_TOKEN);
+  if (!token) return null;
+  try {
+    const e = await tmdb(token, `/tv/${tmdbId}/season/${season}/episode/${episode}`);
+    if (!e) return null;
+    const out: Json = {
+      overview: text(e, 'overview'),
+      still_path: text(e, 'still_path'),
+      air_date: text(e, 'air_date'),
+      runtime: integer(e, 'runtime'),
+      crew: [],
+      guest_stars: [],
+    };
+    if (Number(e.vote_count ?? 0) > 0) {
+      out.rating = Math.round(Number(e.vote_average ?? 0) * 10) / 10;
+      out.vote_count = Number(e.vote_count);
+    }
+    for (const c of e.crew ?? []) {
+      const job = text(c, 'job');
+      if (job && EPISODE_JOBS.has(job) && out.crew.length < 6) out.crew.push(creditPerson(c, job));
+    }
+    for (const c of e.guest_stars ?? []) {
+      if (out.guest_stars.length >= 20) break;
+      out.guest_stars.push(creditPerson(c, text(c, 'character')));
+    }
+    return out;
+  } catch {
+    return null;
+  }
+}
+
+export async function searchTitles(query: string, type: 'multi' | 'movie' | 'tv'): Promise<Json> {
+  const token = await secrets.get(TMDB_TOKEN);
+  if (token) return (await tmdb(token, `/search/${type}`, { query })) ?? { results: [] };
+  return openSearch(query, type);
+}
+
+export async function searchTitleResults(
+  query: string,
+  type: 'movie' | 'tv',
+  language?: string,
+  year?: number | null,
+): Promise<Json> {
+  const token = await secrets.get(TMDB_TOKEN);
+  if (token) {
+    const params: Record<string, string | number> = { query };
+    if (language) params.language = language;
+    if (year != null) params[type === 'movie' ? 'year' : 'first_air_date_year'] = year;
+    return (await tmdb(token, `/search/${type}`, params)) ?? { results: [] };
+  }
+  return openSearch(query, type);
+}
+
+export async function searchPeople(query: string, language?: string | null): Promise<Json> {
+  const token = await secrets.get(TMDB_TOKEN);
+  if (!token) return openSearchPeople(query, language);
+  const raw = (await tmdb(token, '/search/person', { query }))?.results ?? [];
+  return {
+    results: raw.map((p: Json) => ({
+      id: String(p.id),
+      name: text(p, 'name'),
+      profile_path: text(p, 'profile_path'),
+      known_for: text(p, 'known_for_department'),
+      known_for_titles: (p.known_for ?? []).map((k: Json) => firstNonNull(text(k, 'title'), text(k, 'name'))).filter(Boolean).slice(0, 3),
+    })),
+  };
+}
+
+export async function personDetail(id: string, language?: string | null): Promise<Json | null> {
+  if (id.startsWith('Q')) return openPerson(id, language);
+  const token = await secrets.get(TMDB_TOKEN);
+  if (!token) return null;
+  const p = await tmdb(token, `/person/${id}`, { append_to_response: 'combined_credits' });
+  if (!p) return null;
+  const out: Json = { id, name: text(p, 'name'), profile_path: text(p, 'profile_path'), biography: text(p, 'biography'), credits: [] };
+  const credit = (c: Json, role: string | null) => ({
+    id: Number(c.id ?? 0),
+    media_type: text(c, 'media_type'),
+    title: firstNonNull(text(c, 'title'), text(c, 'name')),
+    date: firstNonNull(text(c, 'release_date'), text(c, 'first_air_date')),
+    poster_path: text(c, 'poster_path'),
+    role,
+  });
+  const movieOrTv = (c: Json) => ['movie', 'tv'].includes(text(c, 'media_type') ?? '');
+  for (const c of p.combined_credits?.cast ?? []) if (movieOrTv(c)) out.credits.push(credit(c, text(c, 'character')));
+  for (const c of p.combined_credits?.crew ?? []) {
+    const job = text(c, 'job');
+    if (job && CREW_JOBS.has(job) && movieOrTv(c)) out.credits.push(credit(c, job));
+  }
+  return normalizeCredits(out);
+}
+
+export async function trending(): Promise<Json> {
+  const token = await secrets.get(TMDB_TOKEN);
+  if (!token) return { results: [] };
+  try {
+    const r = await tmdb(token, '/trending/all/week');
+    return { results: (r?.results ?? []).filter((x: Json) => x.media_type === 'movie' || x.media_type === 'tv') };
+  } catch {
+    return { results: [] };
+  }
+}
+
+export async function findTitle(externalId: string, source: string, mediaType: 'movie' | 'tv'): Promise<number | null> {
+  const token = await secrets.get(TMDB_TOKEN);
+  if (token) {
+    try {
+      const hits = (await tmdb(token, `/find/${encodeURIComponent(externalId)}`, { external_source: source }))?.[mediaType === 'tv' ? 'tv_results' : 'movie_results'];
+      return hits?.[0] ? Number(hits[0].id) : null;
+    } catch {
+      return null;
+    }
+  }
+  return openFindTitle(externalId, source, mediaType).catch(() => null);
+}
+
+export async function fetchTitleMetadata(tmdbId: number, mediaType: 'movie' | 'tv'): Promise<Metadata | null> {
+  const token = await secrets.get(TMDB_TOKEN);
+  if (token) return tmdbMetadata(token, tmdbId, mediaType).catch(() => null);
+  return openMetadata(tmdbId, mediaType).catch(() => null);
+}
+
+/** Fetches title metadata on-device, caches it locally, and (Hybrid mode) syncs the public catalog metadata to the server. */
+export async function refreshMetadata(s: Services, key: string, type: 'movie' | 'tv', tmdbId: number): Promise<Metadata | null> {
+  const meta = await fetchTitleMetadata(tmdbId, type);
+  if (!meta) return null;
+  await s.store.putDoc('media_metadata_cache', key, meta);
+  if ((await s.store.getMeta('privacyMode')) !== 'E2EE') {
+    void s.api.request('POST', '/api/v1/metadata/cache', meta).catch(() => undefined);
+  }
+  return meta;
+}

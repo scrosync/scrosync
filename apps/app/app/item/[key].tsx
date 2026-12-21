@@ -4,8 +4,9 @@ import { Stack, useLocalSearchParams } from 'expo-router';
 import { parseCanonicalKey, showProgress, type EpisodeMeta } from '@stream-sync/core';
 import { Button, Card, Chip, Chips, Divider, Field, Icon, type IconName, Loading, PosterHero, Progress, Row, Screen, Section, Still, Txt, useTheme, useToast } from '@/components/ui';
 import { EpisodeSheet } from '@/components/EpisodeSheet';
-import { Facts, PeopleRow, TitleDetailsSchema, money, useRemote } from '@/components/details';
+import { Facts, PeopleRow, money, useTitleDetails } from '@/components/details';
 import { STATUS_LABEL, idsOf, stremioUrl, titleOf } from '@/components/media';
+import { refreshMetadata } from '@/storage/metadata';
 import { today, useLibrary, useServices } from '@/storage/ServicesProvider';
 
 export default function Item() {
@@ -20,15 +21,15 @@ export default function Item() {
   const toast = useToast();
   const parsed = parseCanonicalKey(key);
 
-  // Refresh on open: titles from search have no metadata yet, others pick up new episodes and names. The server answers from its cache.
+  // Refresh on open: titles from search have no metadata yet, others pick up new episodes and names. Fetched on device.
   useEffect(() => {
     if (parsed?.scheme === 'tmdb' && parsed.season == null && data) {
-      void s.engine.refreshMetadata(key, parsed.kind === 'movie' ? 'movie' : 'tv', Number(parsed.id));
+      void refreshMetadata(s, key, parsed.kind === 'movie' ? 'movie' : 'tv', Number(parsed.id));
     }
   }, [key, data == null]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const m = data?.meta.get(key);
-  const details = useRemote(m ? `/api/v1/metadata/${m.mediaType}/${m.tmdbId}/details` : null, TitleDetailsSchema);
+  const details = useTitleDetails(m?.tmdbId, m?.mediaType);
 
   if (!data) return <Loading />;
   if (!parsed) return <Txt>Unknown item {key}</Txt>;

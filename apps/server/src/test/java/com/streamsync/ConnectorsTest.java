@@ -13,6 +13,7 @@ class ConnectorsTest extends ApiTest {
     @Test
     void jellyfinPullsPlaysPushesWatchedAndSuppressesTheEcho() throws Exception {
         String access = accessToken();
+        seedMetadata(access);
         String now = Instant.now().toString();
         // Watched in StreamSync, unplayed on Jellyfin: must be pushed.
         push(access, Map.of("deviceId", "d", "mediaStates", List.of(Map.of("canonicalKey", "show:tmdb:1399:s1:e2", "status", "completed",
@@ -48,7 +49,7 @@ class ConnectorsTest extends ApiTest {
         // Jellyfin's own webhook for the item StreamSync just marked: ignored, so no second play.
         String hook = integrationToken(access, "WEBHOOK_JELLYFIN");
         var echo = call("POST", "/api/v1/integrations/webhook/jellyfin/" + hook, null, Map.of("NotificationType", "PlaybackStop",
-                "ItemType", "Episode", "Provider_tvdb", "3254641", "SeasonNumber", 1, "EpisodeNumber", 2, "PlayedToCompletion", true));
+                "ItemType", "Episode", "SeriesName", "Game of Thrones", "Provider_tvdb", "3254641", "SeasonNumber", 1, "EpisodeNumber", 2, "PlayedToCompletion", true));
         assertThat(echo.body().get("status").asString()).isEqualTo("IGNORED_ECHO");
 
         // A second sync is idempotent.
@@ -67,6 +68,7 @@ class ConnectorsTest extends ApiTest {
     @Test
     void plexPinSignInThenPullAndScrobbleBack() throws Exception {
         String access = accessToken();
+        seedMetadata(access);
         String now = Instant.now().toString();
         push(access, Map.of("deviceId", "d", "mediaStates", List.of(Map.of("canonicalKey", "show:tmdb:1399:s1:e1", "status", "completed",
                 "playCount", 1, "lastWatchedAt", now, "updatedAt", now))));
@@ -95,6 +97,7 @@ class ConnectorsTest extends ApiTest {
     @Test
     void stremioLinkThenImportFillsGapsAndPushesWatchedBits() throws Exception {
         String access = accessToken();
+        seedMetadata(access);
         String now = Instant.now().toString();
         String ttg = "tt0944947";
         var videos = List.of(ttg + ":1:1", ttg + ":1:2", ttg + ":1:3");

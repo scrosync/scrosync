@@ -2,9 +2,10 @@ import { useEffect, useState } from 'react';
 import { Pressable, ScrollView, View } from 'react-native';
 import { router } from 'expo-router';
 import { z } from 'zod';
-import { ApiError, showKeyOf } from '@stream-sync/core';
+import { showKeyOf } from '@stream-sync/core';
 import { Avatar, Badge, Card, Divider, Empty, Field, Icon, Poster, Row, Screen, Section, Segmented, Txt, useTheme } from '@/components/ui';
 import { libraryEntries } from '@/components/media';
+import { searchPeople, searchTitles, trending as fetchTrending } from '@/storage/metadata';
 import { today, useLibrary, useLive, useServices } from '@/storage/ServicesProvider';
 
 const Results = z.object({
@@ -84,20 +85,21 @@ export default function Search() {
   const [searched, setSearched] = useState<string | null>(null);
 
   const recent = parseRecent(useLive((x) => x.store.getMeta('recentSearches')));
+  const keysVersion = useLive((x) => x.store.getMeta('metadataKeysVersion'));
 
-  // Trending needs a TMDB token on the server; an empty list hides the whole section.
+  // Trending needs the user's own TMDB token; an empty list hides the whole section.
   useEffect(() => {
     let alive = true;
-    void s.api
-      .request('GET', '/api/v1/metadata/trending', undefined, Trending)
-      .then((r) => {
-        if (alive) setTrending(r.results);
+    void fetchTrending()
+      .then((raw) => {
+        const parsed = Trending.safeParse(raw);
+        if (alive && parsed.success) setTrending(parsed.data.results);
       })
       .catch(() => undefined);
     return () => {
       alive = false;
     };
-  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [keysVersion]);
 
   const saveRecent = async (term: string) => {
     const text = term.trim();
@@ -110,19 +112,18 @@ export default function Search() {
   const run = async (term = q) => {
     const text = term.trim();
     setError(null);
-    const [titles, found] = await Promise.allSettled([
-      s.api.request('GET', `/api/v1/metadata/search?q=${encodeURIComponent(text)}&type=multi`, undefined, Results),
-      s.api.request('GET', `/api/v1/metadata/people?q=${encodeURIComponent(text)}`, undefined, People),
-    ]);
+    const [titles, found] = await Promise.allSettled([searchTitles(text, 'multi'), searchPeople(text)]);
     if (titles.status === 'fulfilled') {
-      setResults(titles.value.results.filter((x) => x.media_type === 'movie' || x.media_type === 'tv'));
+      const parsed = Results.safeParse(titles.value);
+      setResults(parsed.success ? parsed.data.results.filter((x) => x.media_type === 'movie' || x.media_type === 'tv') : []);
       setSearched(text);
       void saveRecent(text);
     } else {
-      setError(titles.reason instanceof ApiError ? titles.reason.code : 'Search needs a connection to your server.');
+      setError('Search failed. Check your connection and metadata API keys.');
     }
-    // A people failure (no TMDB token on the server) just means no people.
-    setPeople(found.status === 'fulfilled' ? found.value.results : []);
+    // People failures (offline or blocked) just mean no people.
+    const peopleParsed = found.status === 'fulfilled' ? People.safeParse(found.value) : null;
+    setPeople(peopleParsed?.success ? peopleParsed.data.results : []);
   };
 
   const shown = kind === 3 ? [] : results.filter((r) => (kind === 1 ? r.media_type === 'tv' : kind === 2 ? r.media_type === 'movie' : true));

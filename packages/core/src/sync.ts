@@ -18,7 +18,6 @@ import {
   type PushRequest,
   type WatchEvent,
 } from './schemas';
-import { MetadataSchema } from './schemas';
 
 /** Server caps each entity array at 500 (lists at 100) per push. */
 const BATCH = 100;
@@ -185,16 +184,6 @@ export class SyncEngine {
     return sealed ? tryOpen(keys, sealed) != null : null;
   }
 
-  /** Metadata via the server's TMDB cache, stored locally for offline Up Next / Calendar / Stats. */
-  async refreshMetadata(key: string, type: 'movie' | 'tv', tmdbId: number): Promise<Metadata | null> {
-    try {
-      const meta = await this.api.request('GET', `/api/v1/metadata/${type}/${tmdbId}`, undefined, MetadataSchema);
-      await this.store.putDoc('media_metadata_cache', key, meta);
-      return meta;
-    } catch {
-      return null;
-    }
-  }
 }
 
 function tryOpen(keys: Keys, sealed: string): string | null {

@@ -142,7 +142,7 @@ export const LeaseResultSchema = z.object({
 });
 export type LeaseResult = z.infer<typeof LeaseResultSchema>;
 
-/** TMDB-derived metadata as served by GET /api/v1/metadata/{movie|tv}/{id}. */
+/** Metadata cached on device (fetched from TMDB or the keyless Wikidata/TVmaze fallback). */
 export const EpisodeMetaSchema = z.object({
   season: z.number().int(),
   episode: z.number().int(),

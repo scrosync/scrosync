@@ -1,4 +1,5 @@
 import { deriveMaster, fromBase64, keysFromMaster, newSalt, toBase64, type Account } from '@stream-sync/core';
+import { syncMetadataKeys } from '@/storage/metadataKeys';
 import type { useServices } from '@/storage/ServicesProvider';
 
 type S = ReturnType<typeof useServices>;
@@ -15,6 +16,7 @@ export async function setPassphrase(s: S, pass: string): Promise<Account> {
   if ((await s.engine.checkKeys(keysFromMaster(master))) === false) throw new Error('Wrong passphrase: it does not decrypt your existing data.');
   await s.setMasterKey(master);
   await s.sync();
+  await syncMetadataKeys(s).catch(() => undefined);
   return acct;
 }
 

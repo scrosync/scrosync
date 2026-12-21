@@ -4,9 +4,8 @@ import { ApiError, type Account } from '@stream-sync/core';
 import { Button, Card, Field, Icon, Loading, Row, Screen, Section, Txt, useTheme } from '@/components/ui';
 import { confirm } from '@/components/media';
 import { setPassphrase, setPrivacyMode } from '@/components/privacy';
+import { localApiKeys, saveApiKey } from '@/storage/metadataKeys';
 import { useServices } from '@/storage/ServicesProvider';
-import { secrets } from '@/storage/secrets';
-import { TMDB_TOKEN } from '@/svod/sources';
 
 export default function Settings() {
   const s = useServices();
@@ -17,8 +16,15 @@ export default function Settings() {
   const [msg, setMsg] = useState<string | null>(null);
   const [, rerender] = useState(0);
   const [tmdb, setTmdb] = useState('');
+  const [omdb, setOmdb] = useState('');
   const [hasTmdb, setHasTmdb] = useState(false);
-  useEffect(() => void secrets.get(TMDB_TOKEN).then((t) => setHasTmdb(!!t)), []);
+  const [hasOmdb, setHasOmdb] = useState(false);
+  const loadKeys = () =>
+    void localApiKeys().then((k) => {
+      setHasTmdb(!!k.tmdbToken);
+      setHasOmdb(!!k.omdbKey);
+    });
+  useEffect(() => loadKeys(), []);
 
   const load = () => s.engine.account().then(setAccount, (e) => setMsg(e instanceof ApiError ? e.code : 'Server unreachable'));
   useEffect(() => void load(), []); // eslint-disable-line react-hooks/exhaustive-deps
@@ -107,18 +113,75 @@ export default function Settings() {
         </>
       ) : null}
 
-      <Section title="Title matching" />
+      <Section title="Metadata & API keys" />
       <Card>
         <Txt variant="sub" tone="muted">
-          Streaming history is matched to TMDB titles. With your own TMDB read access token, matching runs from this device and titles never reach your server; in Strict E2EE it is the only way titles get matched.
+          Metadata is fetched on this device, never by your server. With a TMDB read access token, search, matching and details come from TMDB. Without one, search and matching fall back to Wikidata and TVmaze, and title details are hidden.
         </Txt>
         <Field icon="key-round" label={hasTmdb ? 'TMDB token (saved)' : 'TMDB read access token'} value={tmdb} onChangeText={setTmdb} secureTextEntry autoCapitalize="none" />
         <Row>
-          <Button size="sm" label="Save token" disabled={!tmdb.trim()} onPress={async () => (await secrets.set(TMDB_TOKEN, tmdb.trim()), setTmdb(''), setHasTmdb(true))} />
-          {hasTmdb ? <Button size="sm" kind="outline" label="Remove token" onPress={async () => (await secrets.set(TMDB_TOKEN, null), setHasTmdb(false))} /> : null}
+          <Button
+            size="sm"
+            label="Save token"
+            disabled={!tmdb.trim() || busy}
+            onPress={() =>
+              void run(async () => {
+                await saveApiKey(s, 'tmdbToken', tmdb.trim());
+                setTmdb('');
+                loadKeys();
+                setMsg(s.keys() ? 'TMDB token saved and synced.' : 'TMDB token saved on this device. Set an encryption passphrase above to sync keys across devices.');
+              })
+            }
+          />
+          {hasTmdb ? (
+            <Button
+              size="sm"
+              kind="outline"
+              label="Remove token"
+              disabled={busy}
+              onPress={() =>
+                void run(async () => {
+                  await saveApiKey(s, 'tmdbToken', null);
+                  loadKeys();
+                  setMsg('TMDB token removed.');
+                })
+              }
+            />
+          ) : null}
+        </Row>
+        <Field icon="key-round" label={hasOmdb ? 'OMDb key (saved)' : 'OMDb key (optional, ratings and awards)'} value={omdb} onChangeText={setOmdb} secureTextEntry autoCapitalize="none" />
+        <Row>
+          <Button
+            size="sm"
+            label="Save OMDb key"
+            disabled={!omdb.trim() || busy}
+            onPress={() =>
+              void run(async () => {
+                await saveApiKey(s, 'omdbKey', omdb.trim());
+                setOmdb('');
+                loadKeys();
+                setMsg(s.keys() ? 'OMDb key saved and synced.' : 'OMDb key saved on this device. Set an encryption passphrase above to sync keys across devices.');
+              })
+            }
+          />
+          {hasOmdb ? (
+            <Button
+              size="sm"
+              kind="outline"
+              label="Remove OMDb key"
+              disabled={busy}
+              onPress={() =>
+                void run(async () => {
+                  await saveApiKey(s, 'omdbKey', null);
+                  loadKeys();
+                  setMsg('OMDb key removed.');
+                })
+              }
+            />
+          ) : null}
         </Row>
         <Txt variant="sub" tone="muted">
-          Metadata from TMDB. This product uses the TMDB API but is not endorsed or certified by TMDB. Servers without a TMDB token use Wikidata and TVmaze (CC BY-SA) instead.
+          Keys sync across devices encrypted with your passphrase; the server stores only ciphertext. Without an unlocked passphrase they stay on this device. Metadata from TMDB; this product uses the TMDB API but is not endorsed or certified by TMDB. Keyless fallback uses Wikidata and TVmaze (CC BY-SA). OMDb data is CC BY-NC 4.0.
         </Txt>
       </Card>
 

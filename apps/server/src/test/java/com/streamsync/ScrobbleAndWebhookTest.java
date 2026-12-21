@@ -38,6 +38,7 @@ class ScrobbleAndWebhookTest extends ApiTest {
     @Test
     void scrobbleApiResolvesImdbShowIdsAndTitles() throws Exception {
         String access = accessToken();
+        seedMetadata(access);
         String token = integrationToken(access, "SCROBBLE_API");
         var byImdb = scrobble("stop", token, Map.of("type", "episode", "imdbId", "tt0944947", "season", 1, "episode", 1, "progress", 100));
         assertThat(byImdb.get("canonicalKey").asString()).isEqualTo("show:tmdb:1399:s1:e1");
@@ -48,9 +49,10 @@ class ScrobbleAndWebhookTest extends ApiTest {
     @Test
     void jellyfinWebhookMapsEpisodeIdsFiltersUsersAndUnwatches() throws Exception {
         String access = accessToken();
+        seedMetadata(access);
         String token = integrationToken(access, "WEBHOOK_JELLYFIN");
         // Lower-case keys on purpose: template casing varies.
-        var stop = Map.of("notificationtype", "PlaybackStop", "ItemType", "Episode", "Provider_imdb", "tt1480055",
+        var stop = Map.of("notificationtype", "PlaybackStop", "ItemType", "Episode", "SeriesName", "Game of Thrones", "Provider_imdb", "tt1480055",
                 "SeasonNumber", "1", "EpisodeNumber", "1", "PlayedToCompletion", "True", "NotificationUsername", "alice", "UserId", "u1");
         var r = call("POST", "/api/v1/integrations/webhook/jellyfin/" + token + "?user=alice", null, stop);
         assertThat(r.body().get("status").asString()).isEqualTo("RECORDED");
@@ -60,7 +62,7 @@ class ScrobbleAndWebhookTest extends ApiTest {
         assertThat(call("POST", "/api/v1/integrations/webhook/plex/" + token, null, stop).status()).isEqualTo(404);
 
         var unplayed = Map.of("NotificationType", "UserDataSaved", "SaveReason", "TogglePlayed", "Played", "False",
-                "ItemType", "Episode", "Provider_imdb", "tt1480055", "SeasonNumber", "1", "EpisodeNumber", "1");
+                "ItemType", "Episode", "SeriesName", "Game of Thrones", "Provider_imdb", "tt1480055", "SeasonNumber", "1", "EpisodeNumber", "1");
         assertThat(call("POST", "/api/v1/integrations/webhook/jellyfin/" + token, null, unplayed).body().get("status").asString()).isEqualTo("RECORDED");
         var s = state(access, "show:tmdb:1399:s1:e1");
         assertThat(s.get("status").isNull()).isTrue();
@@ -92,9 +94,10 @@ class ScrobbleAndWebhookTest extends ApiTest {
     @Test
     void embyMarkPlayedResolvesEpisodeTvdbIdsAndE2eeTurnsWebhooksOff() throws Exception {
         String access = accessToken();
+        seedMetadata(access);
         String token = integrationToken(access, "WEBHOOK_EMBY");
         var played = Map.of("Event", "item.markplayed", "User", Map.of("Name", "alice"),
-                "Item", Map.of("Type", "Episode", "ParentIndexNumber", 1, "IndexNumber", 2, "ProviderIds", Map.of("Tvdb", "3254641")));
+                "Item", Map.of("Type", "Episode", "SeriesName", "Game of Thrones", "ParentIndexNumber", 1, "IndexNumber", 2, "ProviderIds", Map.of("Tvdb", "3254641")));
         var r = call("POST", "/api/v1/integrations/webhook/emby/" + token, null, played).body();
         assertThat(r.get("canonicalKey").asString()).isEqualTo("show:tmdb:1399:s1:e2");
 

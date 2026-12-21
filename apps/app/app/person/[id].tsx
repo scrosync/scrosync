@@ -4,7 +4,8 @@ import { router, useLocalSearchParams } from 'expo-router';
 import { z } from 'zod';
 import { showKeyOf } from '@stream-sync/core';
 import { Avatar, Badge, Chip, Chips, Empty, Loading, Poster, Row, Screen, Txt } from '@/components/ui';
-import { useLibrary, useServices } from '@/storage/ServicesProvider';
+import { personDetail } from '@/storage/metadata';
+import { useLibrary, useLive } from '@/storage/ServicesProvider';
 
 const CreditSchema = z
   .object({
@@ -38,8 +39,8 @@ const roleText = (c: Credit) => (c.role ? (JOB_ROLES.has(c.role.toLowerCase()) ?
 
 export default function Person() {
   const { id, from = 'Search' } = useLocalSearchParams<{ id: string; from?: string }>();
-  const s = useServices();
   const data = useLibrary();
+  const keysVersion = useLive((x) => x.store.getMeta('metadataKeysVersion'));
   const [person, setPerson] = useState<PersonDetail | null>(null);
   const [failed, setFailed] = useState(false);
   const [kind, setKind] = useState(0);
@@ -48,10 +49,12 @@ export default function Person() {
     let alive = true;
     setPerson(null);
     setFailed(false);
-    void s.api
-      .request('GET', `/api/v1/metadata/people/${encodeURIComponent(String(id))}`, undefined, PersonSchema)
-      .then((p) => {
-        if (alive) setPerson(p);
+    void personDetail(String(id))
+      .then((raw) => {
+        if (!alive) return;
+        const parsed = raw ? PersonSchema.safeParse(raw) : null;
+        if (parsed?.success) setPerson(parsed.data);
+        else setFailed(true);
       })
       .catch(() => {
         if (alive) setFailed(true);
@@ -59,7 +62,7 @@ export default function Person() {
     return () => {
       alive = false;
     };
-  }, [id]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [id, keysVersion]);
 
   if (failed) return <Screen back={from}><Empty icon="user" title="Person not found">We could not load this person.</Empty></Screen>;
   if (!person || !data) return <Loading />;

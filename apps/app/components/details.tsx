@@ -3,7 +3,8 @@ import { Pressable, ScrollView, View } from 'react-native';
 import { router } from 'expo-router';
 import { z } from 'zod';
 import { Avatar, Card, Divider, Txt } from '@/components/ui';
-import { useServices } from '@/storage/ServicesProvider';
+import { fetchEpisodeDetails, fetchTitleDetails } from '@/storage/metadata';
+import { useLive } from '@/storage/ServicesProvider';
 
 const PersonCredit = z.object({
   id: z.number(),
@@ -14,7 +15,7 @@ const PersonCredit = z.object({
 });
 export type PersonCredit = z.infer<typeof PersonCredit>;
 
-/** GET /api/v1/metadata/{movie|tv}/{id}/details */
+/** Title extras fetched on device from TMDB/OMDb. */
 export const TitleDetailsSchema = z.object({
   overview: z.string().nullish(),
   tagline: z.string().nullish(),
@@ -39,7 +40,7 @@ export const TitleDetailsSchema = z.object({
   cast: z.array(PersonCredit).default([]),
 });
 
-/** GET /api/v1/metadata/tv/{id}/season/{s}/episode/{e} */
+/** Episode extras fetched on device from TMDB. */
 export const EpisodeDetailsSchema = z.object({
   overview: z.string().nullish(),
   still_path: z.string().nullish(),
@@ -49,19 +50,42 @@ export const EpisodeDetailsSchema = z.object({
   guest_stars: z.array(PersonCredit).default([]),
 });
 
-/** One GET, refetched when the path changes. Failures (no TMDB token, offline) leave it null: callers hide the section. */
-export function useRemote<T>(path: string | null, schema: z.ZodType<T>): T | null {
-  const s = useServices();
-  const [value, setValue] = useState<T | null>(null);
+/** Title extras fetched on-device; failures (no TMDB token, offline) leave it null so callers hide the section. */
+export function useTitleDetails(tmdbId: number | null | undefined, mediaType: 'movie' | 'tv' | null | undefined) {
+  const version = useLive((x) => x.store.getMeta('metadataKeysVersion'));
+  const [value, setValue] = useState<z.infer<typeof TitleDetailsSchema> | null>(null);
   useEffect(() => {
     setValue(null);
-    if (!path) return;
+    if (tmdbId == null || !mediaType) return;
     let alive = true;
-    s.api.request('GET', path, undefined, schema).then((v) => alive && setValue(v), () => undefined);
+    void fetchTitleDetails(tmdbId, mediaType).then((raw) => {
+      if (!alive || !raw) return;
+      const parsed = TitleDetailsSchema.safeParse(raw);
+      if (parsed.success) setValue(parsed.data);
+    });
     return () => {
       alive = false;
     };
-  }, [path]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [tmdbId, mediaType, version]);
+  return value;
+}
+
+export function useEpisodeDetails(tmdbId: number | null | undefined, season: number, episode: number) {
+  const version = useLive((x) => x.store.getMeta('metadataKeysVersion'));
+  const [value, setValue] = useState<z.infer<typeof EpisodeDetailsSchema> | null>(null);
+  useEffect(() => {
+    setValue(null);
+    if (tmdbId == null) return;
+    let alive = true;
+    void fetchEpisodeDetails(tmdbId, season, episode).then((raw) => {
+      if (!alive || !raw) return;
+      const parsed = EpisodeDetailsSchema.safeParse(raw);
+      if (parsed.success) setValue(parsed.data);
+    });
+    return () => {
+      alive = false;
+    };
+  }, [tmdbId, season, episode, version]);
   return value;
 }
 
