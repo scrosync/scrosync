@@ -67,7 +67,7 @@ export default function Login() {
         <View className="flex-1" />
         <Txt variant="sub" tone="muted">{isDefaultServer ? 'Server: default' : server}</Txt>
       </Pressable>
-      {advanced ? <Field testID="login-server-url" label="Server URL" icon="server" value={server} onChangeText={setServer} autoCapitalize="none" autoCorrect={false} keyboardType="url" /> : null}
+      {advanced ? <Field testID="login-server-url" label="Server URL" icon="server" value={server} onChangeText={setServer} autoCapitalize="none" autoCorrect={false} keyboardType="url" selectTextOnFocus /> : null}
       {error ? <Txt tone="danger">{error}</Txt> : null}
       <Button
         testID="login-submit"

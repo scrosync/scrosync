@@ -56,6 +56,16 @@ Override with `--server-url` / `E2E_SERVER_URL` (device-reachable URL) and `--ap
 (host-reachable URL). Use `--device` or `MAESTRO_DEVICE_ID` when more than one simulator/emulator is booted.
 `E2E_EMAIL` and `E2E_PASSWORD` override the generated test account and default password.
 
+If an Android emulator cannot reach `10.0.2.2` (host VPN or emulator network setup), forward the port with
+`adb reverse tcp:8080 tcp:8080` and run
+`pnpm --filter @stream-sync/app e2e:android -- --server-url http://localhost:8080 --api-url http://localhost:8080`.
+
+For a release-mode Android check without Metro, build and install with
+`cd apps/app/android && ./gradlew assembleRelease -PreactNativeArchitectures=arm64-v8a`, then
+`adb install -r app/build/outputs/apk/release/app-release.apk`. The release rules needed by
+`expo-background-task` (R8/Room/WorkManager) and cleartext self-hosted server URLs are configured in `app.json`
+through `expo-build-properties`.
+
 ## What runs
 
 1. **Onboarding** (`onboarding/01-first-run.yaml`): clears app state, sets the server URL under Advanced, creates a

@@ -11,16 +11,50 @@ tags:
     id: "login-advanced"
 - tapOn:
     id: "login-server-url"
-- eraseText
+- waitForAnimationToEnd
 - inputText: ${E2E_SERVER_URL}
-- tapOn: "StreamSync"
+- runFlow:
+    when:
+      platform: Android
+    commands:
+      - hideKeyboard
+- runFlow:
+    when:
+      platform: iOS
+    commands:
+      - tapOn: "StreamSync"
 - tapOn:
     id: "login-email"
+- waitForAnimationToEnd
 - inputText: ${E2E_EMAIL}
+- runFlow:
+    when:
+      platform: Android
+    commands:
+      - hideKeyboard
+- runFlow:
+    when:
+      platform: iOS
+    commands:
+      - tapOn: "StreamSync"
 - tapOn:
     id: "login-password"
+- waitForAnimationToEnd
 - inputText: ${E2E_PASSWORD}
-- tapOn: "StreamSync"
+- runFlow:
+    when:
+      platform: Android
+    commands:
+      - hideKeyboard
+- runFlow:
+    when:
+      platform: iOS
+    commands:
+      - tapOn: "StreamSync"
+- scrollUntilVisible:
+    element:
+      id: "login-submit"
+    direction: DOWN
 - tapOn:
     id: "login-submit"
 - waitForAnimationToEnd
