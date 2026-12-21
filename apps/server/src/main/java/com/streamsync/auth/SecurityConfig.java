@@ -29,6 +29,9 @@ import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
 @Configuration(proxyBeanMethods = false)
 class SecurityConfig {
 
+    /** Tauri's bundled webview origins: tauri://localhost on macOS/Linux, http://tauri.localhost on Windows. */
+    private static final List<String> TAURI_ORIGINS = List.of("tauri://localhost", "http://tauri.localhost");
+
     @Bean
     SecurityFilterChain api(HttpSecurity http) throws Exception {
         return http
@@ -50,18 +53,21 @@ class SecurityConfig {
         return request -> request.getRequestURI().startsWith("/api/v1/scrobble/") ? null : standard.resolve(request);
     }
 
-    /** Only needed when the web app is served from another origin (Expo dev server). Production serves it same-origin. */
+    /**
+     * The desktop app's bundled webview calls the API cross-origin, so its origins are always allowed.
+     * Extra origins (Expo dev server) come from streamsync.cors.allowed-origins; production web is same-origin.
+     */
     @Bean
     CorsConfigurationSource corsConfigurationSource(@Value("${streamsync.cors.allowed-origins:}") List<String> origins) {
         var source = new UrlBasedCorsConfigurationSource();
-        if (!origins.isEmpty()) {
-            var config = new CorsConfiguration();
-            config.setAllowedOrigins(origins);
-            config.setAllowedMethods(List.of("GET", "POST", "PUT", "DELETE"));
-            config.setAllowedHeaders(List.of("*"));
-            config.setAllowCredentials(true);
-            source.registerCorsConfiguration("/api/**", config);
-        }
+        var allowed = new java.util.ArrayList<>(origins);
+        for (var origin : TAURI_ORIGINS) if (!allowed.contains(origin)) allowed.add(origin);
+        var config = new CorsConfiguration();
+        config.setAllowedOrigins(allowed);
+        config.setAllowedMethods(List.of("GET", "POST", "PUT", "DELETE"));
+        config.setAllowedHeaders(List.of("*"));
+        config.setAllowCredentials(true);
+        source.registerCorsConfiguration("/api/**", config);
         return source;
     }
 

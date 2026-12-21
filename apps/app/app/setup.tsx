@@ -10,6 +10,7 @@ import {
 import { BRAND } from '@/components/media';
 import { importFromFile } from '@/components/importer';
 import { setPassphrase, setPrivacyMode } from '@/components/privacy';
+import { isTauri } from '@/storage/runtime';
 import { timeZone, useLive, useServices } from '@/storage/ServicesProvider';
 import { connectProvider, connectedProviders, syncProvider, type SvodReport } from '@/svod/sync';
 
@@ -245,31 +246,40 @@ export default function Setup() {
         <>
           <Illustration name="services" />
           <Txt variant="title">Connect services</Txt>
-          <Txt tone="muted">Sign in to the services you use. History syncs on its own after that.</Txt>
-          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-            {[...registry.keys()].map((id) => {
-              const brand = BRAND[id];
-              const name = PROVIDERS[id]?.name ?? id;
-              const on = granted.includes(id);
-              const mono = brand?.mono ?? name.charAt(0);
-              return (
-                <Card key={id} style={{ width: '48%' }} accessibilityLabel={name} onPress={() => (on || busyId ? undefined : void connect(id))}>
-                  <Row style={{ gap: 10 }}>
-                    <View style={{ width: 36, height: 36, borderRadius: 10, alignItems: 'center', justifyContent: 'center', backgroundColor: brand?.color ?? t.surface2 }}>
-                      <Txt tone={brand ? 'white' : 'text'} weight={800} style={{ fontSize: mono.length > 1 ? 13 : 16 }}>{mono}</Txt>
-                    </View>
-                    <View style={{ flex: 1, gap: 2 }}>
-                      <Txt variant="headline" numberOfLines={1}>{name}</Txt>
-                      <Row style={{ gap: 4 }}>
-                        {on ? <Icon name="circle-check" size={14} color={t.good} /> : null}
-                        <Txt variant="sub" weight={700} tone={on ? 'good' : 'link'}>{on ? 'Connected' : 'Connect'}</Txt>
+          {isTauri ? (
+            <Card>
+              <Txt variant="headline">Use the web app or import history</Txt>
+              <Txt variant="sub" tone="muted">Streaming service sync runs through the StreamSync browser extension, which the desktop app cannot use yet. You can continue and import your history on the next step.</Txt>
+            </Card>
+          ) : (
+            <>
+              <Txt tone="muted">Sign in to the services you use. History syncs on its own after that.</Txt>
+              <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+                {[...registry.keys()].map((id) => {
+                  const brand = BRAND[id];
+                  const name = PROVIDERS[id]?.name ?? id;
+                  const on = granted.includes(id);
+                  const mono = brand?.mono ?? name.charAt(0);
+                  return (
+                    <Card key={id} style={{ width: '48%' }} accessibilityLabel={name} onPress={() => (on || busyId ? undefined : void connect(id))}>
+                      <Row style={{ gap: 10 }}>
+                        <View style={{ width: 36, height: 36, borderRadius: 10, alignItems: 'center', justifyContent: 'center', backgroundColor: brand?.color ?? t.surface2 }}>
+                          <Txt tone={brand ? 'white' : 'text'} weight={800} style={{ fontSize: mono.length > 1 ? 13 : 16 }}>{mono}</Txt>
+                        </View>
+                        <View style={{ flex: 1, gap: 2 }}>
+                          <Txt variant="headline" numberOfLines={1}>{name}</Txt>
+                          <Row style={{ gap: 4 }}>
+                            {on ? <Icon name="circle-check" size={14} color={t.good} /> : null}
+                            <Txt variant="sub" weight={700} tone={on ? 'good' : 'link'}>{on ? 'Connected' : 'Connect'}</Txt>
+                          </Row>
+                        </View>
                       </Row>
-                    </View>
-                  </Row>
-                </Card>
-              );
-            })}
-          </View>
+                    </Card>
+                  );
+                })}
+              </View>
+            </>
+          )}
           {error ? <Txt tone="danger">{error}</Txt> : null}
           <Txt variant="sub" tone="muted">More services in You › Streaming services.</Txt>
           <Button label="Continue" onPress={next} style={{ alignSelf: 'stretch' }} />

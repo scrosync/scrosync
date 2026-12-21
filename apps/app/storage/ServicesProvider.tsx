@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
-import { AppState } from 'react-native';
+import { AppState, Text, View } from 'react-native';
 import { localDateBucket, type Metadata, type MediaState, type WatchEvent, type CustomList, type ListItem } from '@stream-sync/core';
 import { createServices, ensureMetadata, type Services } from './services';
 import { secrets } from './secrets';
@@ -20,6 +20,7 @@ const Ctx = createContext<AppServices | null>(null);
 
 export function ServicesProvider({ children }: { children: ReactNode }) {
   const [services, setServices] = useState<Services | null>(null);
+  const [bootError, setBootError] = useState<string | null>(null);
   const [signedIn, setSignedIn] = useState(false);
   const [syncing, setSyncing] = useState(false);
   const [lastError, setLastError] = useState<string | null>(null);
@@ -33,9 +34,13 @@ export function ServicesProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     void (async () => {
-      const s = await load();
-      // Offline-first: a previous sign-in keeps the local library usable even when the server is unreachable.
-      setSignedIn((await s.store.getMeta('account')) != null);
+      try {
+        const s = await load();
+        // Offline-first: a previous sign-in keeps the local library usable even when the server is unreachable.
+        setSignedIn((await s.store.getMeta('account')) != null);
+      } catch (e) {
+        setBootError(e instanceof Error ? e.message : String(e));
+      }
     })();
   }, [load]);
 
@@ -76,7 +81,14 @@ export function ServicesProvider({ children }: { children: ReactNode }) {
     };
   }, [services, signedIn, sync]);
 
-  if (!services) return null;
+  if (!services) {
+    return bootError ? (
+      <View style={{ flex: 1, padding: 24, justifyContent: 'center', gap: 8, backgroundColor: '#0B0B0D' }}>
+        <Text style={{ color: '#F4F4F5', fontSize: 18, fontWeight: '700' }}>StreamSync could not start</Text>
+        <Text style={{ color: '#9A9AA3', fontSize: 14 }}>{bootError}</Text>
+      </View>
+    ) : null;
+  }
   const value: AppServices = {
     ...services,
     signedIn,
@@ -85,7 +97,9 @@ export function ServicesProvider({ children }: { children: ReactNode }) {
     sync,
     setServerUrl: async (url) => {
       await secrets.set('serverUrl', url.replace(/\/+$/, ''));
-      return load();
+      const next = await load();
+      setBootError(null);
+      return next;
     },
     markSignedIn: async (email) => {
       await services.store.setMeta('account', email);

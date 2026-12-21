@@ -14,6 +14,7 @@ import {
   type Metadata,
 } from '@stream-sync/core';
 import { openDriver } from './driver';
+import { isTauri } from './runtime';
 import { secrets } from './secrets';
 
 // noble's randomBytes needs crypto.getRandomValues, which Hermes does not provide by itself.
@@ -22,7 +23,8 @@ g.crypto ??= {};
 g.crypto.getRandomValues ??= Crypto.getRandomValues;
 g.crypto.randomUUID ??= Crypto.randomUUID;
 
-export const isWeb = Platform.OS === 'web';
+/** True only in a browser tab; the Tauri desktop shell speaks the native token flow. */
+export const isWeb = Platform.OS === 'web' && !isTauri;
 export const REFRESH_KEY = 'refreshToken';
 export const MASTER_KEY = 'secret:e2eeMaster';
 
@@ -50,7 +52,7 @@ export async function createServices(onSignedOut?: () => void): Promise<Services
   const serverUrl = await defaultServerUrl();
   let deviceId = await secrets.get('deviceId');
   if (!deviceId) {
-    deviceId = `${Platform.OS}-${Crypto.randomUUID()}`;
+    deviceId = `${isTauri ? 'desktop' : Platform.OS}-${Crypto.randomUUID()}`;
     await secrets.set('deviceId', deviceId);
   }
   const masterB64 = await secrets.get(MASTER_KEY);

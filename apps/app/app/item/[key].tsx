@@ -1,10 +1,11 @@
 import { useEffect, useState } from 'react';
-import { Linking, Pressable, View } from 'react-native';
+import { Pressable, View } from 'react-native';
 import { Stack, useLocalSearchParams } from 'expo-router';
 import { parseCanonicalKey, showProgress, type EpisodeMeta } from '@stream-sync/core';
 import { Button, Card, Chip, Chips, Divider, Field, Icon, type IconName, Loading, PosterHero, Progress, Row, Screen, Section, Still, Txt, useTheme, useToast } from '@/components/ui';
 import { EpisodeSheet } from '@/components/EpisodeSheet';
 import { Facts, PeopleRow, TitleDetailsSchema, money, useRemote } from '@/components/details';
+import { openExternal } from '@/components/links';
 import { STATUS_LABEL, idsOf, stremioUrl, titleOf } from '@/components/media';
 import { today, useLibrary, useServices } from '@/storage/ServicesProvider';
 
@@ -81,7 +82,7 @@ export default function Item() {
     ...(state?.playCount ? [{ icon: 'rotate-ccw' as IconName, label: 'Unwatch', onPress: () => void s.library.markUnwatched(key) }] : []),
     ...(isShow ? [{ icon: 'ban' as IconName, label: state?.status === 'dropped' ? 'Resume' : 'Drop', onPress: () => void s.library.setStatus(ids, state?.status === 'dropped' ? null : 'dropped') }] : []),
     ...(isShow ? [{ icon: 'eye-off' as IconName, label: state?.hiddenFromProgress ? 'Show in Up Next' : 'Hide from Up Next', onPress: () => void s.library.update(key, { hiddenFromProgress: !state?.hiddenFromProgress }) }] : []),
-    ...(ids.imdbId ? [{ icon: 'external-link' as IconName, label: 'Stremio', onPress: () => void Linking.openURL(stremioUrl(ids.imdbId!, parsed.season, parsed.episode)) }] : []),
+    ...(ids.imdbId ? [{ icon: 'external-link' as IconName, label: 'Stremio', onPress: () => void openExternal(stremioUrl(ids.imdbId!, parsed.season, parsed.episode)) }] : []),
   ];
 
   const activeSeason =
@@ -146,7 +147,7 @@ export default function Item() {
         </Pressable>
       ) : null}
       {details?.trailer ? (
-        <Button kind="secondary" icon="play" label="Watch trailer" style={{ alignSelf: 'stretch' }} onPress={() => void Linking.openURL(`https://www.youtube.com/watch?v=${details.trailer}`)} />
+        <Button kind="secondary" icon="play" label="Watch trailer" style={{ alignSelf: 'stretch' }} onPress={() => void openExternal(`https://www.youtube.com/watch?v=${details.trailer}`)} />
       ) : null}
 
       {progress ? (
