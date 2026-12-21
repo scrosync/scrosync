@@ -7,7 +7,6 @@ import { transport } from '@/bridge/transport';
 import type { TransportStatus } from '@/bridge/protocol';
 import { Badge, Button, Card, Chip, ListRow, Row, Screen, Txt } from '@/components/ui';
 import { confirm } from '@/components/media';
-import { isTauri } from '@/storage/runtime';
 import { timeZone, useLive, useServices } from '@/storage/ServicesProvider';
 import { connectProvider, disconnectProvider, syncProvider, type SvodReport } from '@/svod/sync';
 
@@ -65,13 +64,9 @@ export default function Providers() {
     <Screen back="You" title="Streaming services" onRefresh={() => void refresh()}>
       <Txt tone="muted">
         Syncs run only while StreamSync is open and in front, one service at a time, read-only, at most every 6–12 hours.
-        {isTauri
-          ? ' Streaming service sync needs the StreamSync browser extension; the desktop app does not run it yet. Import history or use the web app to sync services.'
-          : Platform.OS === 'web'
-            ? ' On the web they run in your own signed-in browser tabs through the StreamSync extension.'
-            : ' Sign-ins stay inside the app’s browser; StreamSync never sees your password.'}
+        {Platform.OS === 'web' ? ' On the web they run in your own signed-in browser tabs through the StreamSync extension.' : ' Sign-ins stay inside the app’s browser; StreamSync never sees your password.'}
       </Txt>
-      {!isTauri && Platform.OS === 'web' && bridge && !bridge.available ? (
+      {Platform.OS === 'web' && bridge && !bridge.available ? (
         <Card>
           <Txt variant="headline">Install the StreamSync extension</Txt>
           <Txt variant="sub" tone="muted">Load apps/extension/dist as an unpacked extension in Chrome, then reload this page. ({bridge.detail})</Txt>
@@ -109,11 +104,11 @@ export default function Providers() {
                 <Badge label={badge.label} tone={badge.tone} />
               </View>
               <Row style={{ gap: 8 }}>
-                <Button size="sm" kind="secondary" label={isTauri ? 'Desktop unavailable' : Platform.OS === 'web' ? (granted ? 'Access granted' : 'Grant access') : 'Sign in'} disabled={busy != null || isTauri} onPress={() => void act(id, () => connectProvider(s, id))} />
+                <Button size="sm" kind="secondary" label={Platform.OS === 'web' ? (granted ? 'Access granted' : 'Grant access') : 'Sign in'} disabled={busy != null} onPress={() => void act(id, () => connectProvider(s, id))} />
                 {paused ? (
                   <Button size="sm" kind="outline" label="Resume" disabled={busy != null} onPress={() => void act(id, () => resume(id))} />
                 ) : (
-                  <Button size="sm" kind="primary" label={busy === id ? 'Syncing…' : 'Sync now'} disabled={busy != null || isTauri || !granted} onPress={() => void act(id, async () => setReport(await syncProvider(s, id, timeZone)))} />
+                  <Button size="sm" kind="primary" label={busy === id ? 'Syncing…' : 'Sync now'} disabled={busy != null || !granted} onPress={() => void act(id, async () => setReport(await syncProvider(s, id, timeZone)))} />
                 )}
               </Row>
             </Row>
@@ -126,7 +121,7 @@ export default function Providers() {
                 size="sm"
                 kind="danger"
                 label="Disconnect"
-                disabled={busy != null || isTauri}
+                disabled={busy != null}
                 onPress={async () => {
                   const msg = Platform.OS === 'web' ? `Remove the extension's access to ${config.name}?` : 'This signs the app’s browser out of every connected streaming service.';
                   if (await confirm('Disconnect', msg)) void act(id, () => disconnectProvider(s, id));

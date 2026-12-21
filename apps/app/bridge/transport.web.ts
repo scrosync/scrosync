@@ -1,6 +1,5 @@
 import { SvodItemSchema, type RunResult } from '@stream-sync/adapters';
 import * as z from 'zod';
-import { isTauri } from '@/storage/runtime';
 import { TransportError, WATCHDOG_MS, type BridgeMessage, type Transport } from './protocol';
 
 interface Port {
@@ -28,12 +27,9 @@ function send(msg: unknown): Promise<unknown> {
   });
 }
 
-const DESKTOP_UNAVAILABLE = 'Streaming service sync needs the StreamSync Chrome extension and is not available in the desktop app yet.';
-
 export const transport: Transport = {
   kind: 'extension',
   async status() {
-    if (isTauri) return { available: false, granted: [], detail: DESKTOP_UNAVAILABLE };
     try {
       const r = Ping.parse(await send({ type: 'ping' }));
       return { available: true, granted: r.granted, detail: `extension ${r.version}` };
@@ -42,7 +38,6 @@ export const transport: Transport = {
     }
   },
   run(req, onChunk) {
-    if (isTauri) return Promise.reject(new TransportError(DESKTOP_UNAVAILABLE, 'unavailable'));
     return new Promise<RunResult>((resolve, reject) => {
       const rt = runtime();
       if (!EXTENSION_ID || !rt?.connect) return reject(new TransportError('StreamSync extension not installed', 'unavailable'));
@@ -70,7 +65,6 @@ export const transport: Transport = {
     });
   },
   async connect(provider) {
-    if (isTauri) throw new TransportError(DESKTOP_UNAVAILABLE, 'unavailable');
     await send({ type: 'grant', provider });
   },
   async disconnect(provider) {

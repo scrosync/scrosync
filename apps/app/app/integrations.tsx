@@ -1,9 +1,8 @@
 import { Fragment, useCallback, useEffect, useState } from 'react';
-import { View } from 'react-native';
+import { Linking, View } from 'react-native';
 import { z } from 'zod';
 import { ApiError } from '@stream-sync/core';
 import { Button, Card, Chip, Divider, Field, ListRow, Row, Screen, Section, Txt } from '@/components/ui';
-import { openExternal } from '@/components/links';
 import { confirm } from '@/components/media';
 import { useServices } from '@/storage/ServicesProvider';
 
@@ -124,7 +123,7 @@ export default function Integrations() {
           <Button label="Sign in with Plex" disabled={!form.baseUrl} onPress={() => void run(async () => {
             const pin = await s.api.request('POST', '/api/v1/integrations/plex/pin', undefined, z.object({ id: z.number(), authUrl: z.string() }));
             setPending({ kind: 'plex', ...pin });
-            await openExternal(pin.authUrl);
+            await Linking.openURL(pin.authUrl);
           })} />
         ) : null}
         {form.type === 'STREMIO' ? (
@@ -137,7 +136,7 @@ export default function Integrations() {
             {pending.kind === 'stremio' ? (
               <>
                 <Txt>Code {pending.code}: confirm it at link.stremio.com while signed in to Stremio.</Txt>
-                <Button size="sm" kind="outline" label="Open link.stremio.com" onPress={() => void openExternal(pending.link)} />
+                <Button size="sm" kind="outline" label="Open link.stremio.com" onPress={() => void Linking.openURL(pending.link)} />
               </>
             ) : (
               <Txt>Approve StreamSync in the Plex page that opened, then continue.</Txt>
@@ -183,7 +182,7 @@ export default function Integrations() {
                 <Button size="sm" kind="outline" label="Connect" accessibilityLabel={`Connect ${TRACKER_NAME[type] ?? type}`} onPress={() => void run(async () => {
                   const r = await s.api.request('POST', `/api/v1/integrations/trackers/${type}/start`, undefined, z.object({ userCode: z.string().nullish(), verificationUrl: z.string(), deviceCode: z.string().nullish() }));
                   setTracker({ type, ...r, token: '' });
-                  await openExternal(r.verificationUrl);
+                  await Linking.openURL(r.verificationUrl);
                 })} />
               }
             />
@@ -220,7 +219,7 @@ export default function Integrations() {
         <Card>
           <Txt>{LABEL[created.scope]}</Txt>
           <Txt selectable>{url(created)}</Txt>
-          {created.scope === 'STREMIO_ADDON' ? <Button size="sm" label="Install in Stremio" onPress={() => void openExternal(url(created).replace(/^https?:/, 'stremio:'))} /> : null}
+          {created.scope === 'STREMIO_ADDON' ? <Button size="sm" label="Install in Stremio" onPress={() => void Linking.openURL(url(created).replace(/^https?:/, 'stremio:'))} /> : null}
           {created.scope.startsWith('WEBHOOK_') ? <Txt variant="sub" tone="muted">Append ?user=&lt;your account name&gt; on shared servers. See docs/integrations.md.</Txt> : null}
         </Card>
       ) : null}

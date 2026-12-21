@@ -1,8 +1,7 @@
-import { View, useWindowDimensions } from 'react-native';
+import { Linking, View, useWindowDimensions } from 'react-native';
 import { router } from 'expo-router';
 import { Button, Chip, Poster, Row, Sheet, Still, Txt, useToast } from '@/components/ui';
 import { EpisodeDetailsSchema, PeopleRow, useRemote } from '@/components/details';
-import { openExternal } from '@/components/links';
 import { idsOf, stremioUrl, titleOf } from '@/components/media';
 import { today, useLibrary, useServices } from '@/storage/ServicesProvider';
 
@@ -125,7 +124,7 @@ export function EpisodeSheet({ showKey, season, episode, onClose, fromDetail }: 
 
       <Row style={{ gap: 8 }}>
         {ids?.imdbId ? (
-          <Button kind="ghost" icon="external-link" label="Open in Stremio" style={{ flex: 1 }} onPress={() => void openExternal(stremioUrl(ids.imdbId!, season, episode))} />
+          <Button kind="ghost" icon="external-link" label="Open in Stremio" style={{ flex: 1 }} onPress={() => void Linking.openURL(stremioUrl(ids.imdbId!, season, episode))} />
         ) : null}
         {!fromDetail ? (
           <Button

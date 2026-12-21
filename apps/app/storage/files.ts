@@ -1,9 +1,5 @@
-import { isTauri } from './runtime';
-import { tauri } from './tauri';
-
-/** Web: a hidden <input type=file> and a Blob download. Desktop: native dialogs via the Rust bridge. */
-export async function pickTextFile(): Promise<{ name: string; text: string } | null> {
-  if (isTauri) return tauri.pickTextFile();
+/** Web: a hidden <input type=file> and a Blob download. */
+export function pickTextFile(): Promise<{ name: string; text: string } | null> {
   return new Promise((resolve) => {
     const input = document.createElement('input');
     input.type = 'file';
@@ -18,10 +14,6 @@ export async function pickTextFile(): Promise<{ name: string; text: string } | n
 }
 
 export async function saveTextFile(name: string, text: string, mimeType: string): Promise<void> {
-  if (isTauri) {
-    await tauri.saveTextFile(name, text);
-    return;
-  }
   const url = URL.createObjectURL(new Blob([text], { type: mimeType }));
   const a = document.createElement('a');
   a.href = url;
