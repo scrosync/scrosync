@@ -69,7 +69,7 @@ export default function Providers() {
       {Platform.OS === 'web' && bridge && !bridge.available ? (
         <Card>
           <Txt variant="headline">Install the StreamSync extension</Txt>
-          <Txt variant="sub" tone="muted">Load apps/extension/dist as an unpacked extension in Chrome, then reload this page. ({bridge.detail})</Txt>
+          <Txt variant="sub" tone="muted">Load the StreamSync Companion extension for Chrome, Firefox or Safari (see docs/svod.md), then reload this page. ({bridge.detail})</Txt>
         </Card>
       ) : null}
       {review ? (

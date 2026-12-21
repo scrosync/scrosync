@@ -5,6 +5,11 @@
   "type": "module",
   "scripts": {
     "build": "node build.mjs",
+    "build:chrome": "node build.mjs chrome",
+    "build:firefox": "node build.mjs firefox",
+    "build:safari": "node build.mjs safari",
+    "build:all": "node build.mjs all",
+    "safari:project": "sh ./safari.sh",
     "test": "vitest run",
     "typecheck": "tsc -p ."
   },

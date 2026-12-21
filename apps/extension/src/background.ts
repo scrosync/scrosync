@@ -1,3 +1,4 @@
+import { ext } from './api';
 import { createWorker } from './worker';
 
-void createWorker(chrome).sweep();
+void createWorker(ext).sweep();

@@ -15,9 +15,17 @@ function fakeChrome(opts: { tabs?: Tab[]; granted?: boolean; page?: (args: unkno
   const tabs = new Map((opts.tabs ?? []).map((t) => [t.id, { ...t }]));
   const log: string[] = [];
   let nextId = 100;
-  const ev = { onMessageExternal: event(), onConnectExternal: event(), onMessage: event(), onUpdated: event() };
+  const ev = { onMessageExternal: event(), onConnectExternal: event(), onConnect: event(), onMessage: event(), onUpdated: event() };
   const chrome = {
-    runtime: { id: 'ext', getManifest: () => ({ version: '0.1.0' }), getURL: (p: string) => `chrome-extension://ext/${p}`, onMessageExternal: ev.onMessageExternal, onConnectExternal: ev.onConnectExternal, onMessage: ev.onMessage },
+    runtime: {
+      id: 'ext',
+      getManifest: () => ({ version: '0.1.0', externally_connectable: { matches: ['http://localhost/*', 'http://127.0.0.1/*'] } }),
+      getURL: (p: string) => `chrome-extension://ext/${p}`,
+      onMessageExternal: ev.onMessageExternal,
+      onConnectExternal: ev.onConnectExternal,
+      onConnect: ev.onConnect,
+      onMessage: ev.onMessage,
+    },
     permissions: { contains: async () => opts.granted ?? true, remove: async () => true },
     storage: {
       session: {
@@ -138,6 +146,31 @@ describe('MV3 service worker', () => {
     expect(await ask({ type: 'grant', provider: 'netflix' })).toEqual({ ok: true });
     expect(f.log).toEqual(['create chrome-extension://ext/options.html#netflix active=undefined']);
     expect(await ask({ type: 'grant', provider: 'nope' })).toEqual({ ok: false });
+  });
+
+  it('answers app content-script requests only from configured app origins', async () => {
+    const f = fakeChrome({});
+    createWorker(f.chrome);
+    const sender = { id: 'ext', url: 'http://localhost:8081/' };
+    const ask = (msg: unknown, from: unknown) => new Promise<any>((r) => f.ev.onMessage.fire(msg, from, r));
+    expect((await ask({ __streamsyncApp: true, type: 'ping' }, sender)).ok).toBe(true);
+    expect(await ask({ __streamsyncApp: true, type: 'grant', provider: 'netflix' }, sender)).toEqual({ ok: true });
+    expect(f.ev.onMessage.fire({ __streamsyncApp: true, type: 'ping' }, { id: 'ext', url: 'https://evil.example/' })).toEqual([false]);
+    expect(f.ev.onMessage.fire({ __streamsyncApp: true, type: 'ping' }, { id: 'other', url: 'http://localhost:8081/' })).toEqual([false]);
+  });
+
+  it('runs a provider from an app content-script port after checking its origin', async () => {
+    const f = fakeChrome({ tabs: [{ id: 7, url: 'https://www.netflix.com/browse', status: 'complete' }], page: async () => ok });
+    const w = createWorker(f.chrome, { uuid: () => 'n5' });
+    const onMessage = event();
+    const port = { name: 'app-run', sender: { id: 'ext', url: 'http://localhost:8081/' }, postMessage: vi.fn(), disconnect: vi.fn(), onMessage, onDisconnect: event() };
+    f.ev.onConnect.fire(port);
+    onMessage.fire(runMsg);
+    await vi.waitFor(() => expect(port.postMessage).toHaveBeenCalledWith({ type: 'done', invocationId: 'n5', result: ok.result }));
+
+    const bad = { name: 'app-run', sender: { id: 'ext', url: 'https://evil.example/' }, postMessage: vi.fn(), disconnect: vi.fn(), onMessage: event(), onDisconnect: event() };
+    f.ev.onConnect.fire(bad);
+    expect(bad.disconnect).toHaveBeenCalled();
   });
 });
 

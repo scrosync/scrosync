@@ -7,7 +7,7 @@ both clients:
 | Client | Where the adapter runs | How results come back |
 | --- | --- | --- |
 | iOS / Android | One hidden 1×1 px WebView (`apps/app/bridge/SvodHost.native.tsx`), foreground only, one provider at a time, 45 s watchdog | `window.ReactNativeWebView.postMessage`, 50-item chunks keyed by invocation id |
-| Web | A real provider tab, via the companion MV3 extension (`apps/extension`), `world: 'MAIN'` | Nonced `window.postMessage` → isolated relay → service worker → app port |
+| Web | A real provider tab, via the companion MV3 extension (`apps/extension`) for Chrome, Firefox and Safari, `world: 'MAIN'` | Nonced `window.postMessage` → isolated relay → background worker → app port (Chrome external port; Firefox/Safari content-script bridge) |
 
 Every request goes through the read-only guard (allowlisted paths only, no login/account/billing/DRM, no mutations, no
 header overrides), the request budget (2 requests incremental, 5 pages per backfill session, 3–7 s apart) and the
@@ -41,16 +41,37 @@ An unverified adapter shows an “Unverified” chip in the app. If the real res
 **Mobile:** More → Streaming services → Sign in (log in, pick your profile, tap Done) → Sync now.
 Disconnect clears the app browser's cookies, which signs out of every connected service.
 
-**Web:**
+**Web (Chrome / Chromium):**
 
-1. `pnpm --filter @stream-sync/adapters build && STREAMSYNC_ORIGINS=https://your.streamsync.host pnpm --filter @stream-sync/extension build`
+1. `pnpm --filter @stream-sync/adapters build && STREAMSYNC_ORIGINS=https://your.streamsync.host pnpm --filter @stream-sync/extension build:chrome`
 2. Chrome → `chrome://extensions` → Developer mode → Load unpacked → `apps/extension/dist`.
 3. Copy the extension ID into the web app's build env: `EXPO_PUBLIC_EXTENSION_ID=<id>`.
 4. Sign in to the streaming service in a normal tab. In StreamSync: Streaming services → Grant access (opens the
    extension's options page; click Allow) → Sync now.
 
+**Web (Firefox 142+ on desktop):**
+
+1. `pnpm --filter @stream-sync/adapters build && STREAMSYNC_ORIGINS=https://your.streamsync.host pnpm --filter @stream-sync/extension build:firefox`
+2. Firefox → `about:debugging` → This Firefox → Load Temporary Add-on → `apps/extension/dist-firefox/manifest.json`
+   (or `npx web-ext run --source-dir apps/extension/dist-firefox`).
+3. No `EXPO_PUBLIC_EXTENSION_ID` needed: Firefox has no `externally_connectable` for web pages, so a content script
+   bridges the StreamSync page to the background event page.
+4. Sign in to the streaming service in a normal tab. In StreamSync: Streaming services → Grant access → Allow access
+   on the extension options page that opens → Sync now.
+
+**Web (Safari 17+ on macOS):**
+
+1. `pnpm --filter @stream-sync/adapters build && STREAMSYNC_ORIGINS=https://your.streamsync.host pnpm --filter @stream-sync/extension safari:project`
+   (builds `dist-safari/` and converts it to `apps/extension/safari/StreamSync/StreamSync.xcodeproj`).
+2. Open the Xcode project, choose your development team/signing, and run the StreamSync app once to register the
+   extension. For an unsigned local build: `xcodebuild -project StreamSync.xcodeproj -scheme StreamSync -configuration Release -derivedDataPath derived CODE_SIGNING_ALLOWED=NO build`.
+3. Safari → Settings → Extensions → enable **StreamSync Companion**. Use the extension's own options page (or grant
+   access from StreamSync's Streaming services screen) to allow provider sites.
+4. Safari uses the same content-script bridge as Firefox, so no `EXPO_PUBLIC_EXTENSION_ID` is needed. The adapter runs
+   in a provider tab via `world: 'MAIN'` (Safari 17+).
+
 The extension reuses an open provider tab only when it is not playing anything; otherwise it opens a muted background
-tab and closes it when the run ends.
+tab and closes it when the run ends. Lint the Firefox build with `npx web-ext lint --source-dir apps/extension/dist-firefox`.
 
 ## Title matching
 
@@ -81,5 +102,5 @@ work runs offline against that fixture.
 - `packages/resolver`: scoring, tiers, episode matching, ingest, Trakt/Letterboxd/IMDb/JSON importers; `STREAMSYNC_E2E_URL=http://localhost:8080`
   (`./gradlew bootTestRun`) adds the cross-device test: sync on one device → `SKIP_COOLDOWN` + pull on the other →
   Stremio Continue Watching / Watchlist catalogs.
-- `apps/extension`: service worker against a fake `chrome` (tab reuse, muted tab cleanup, nonce relay, watchdog,
-  restart sweep).
+- `apps/extension`: background worker against a fake `chrome` (tab reuse, muted tab cleanup, nonce relay, watchdog,
+  restart sweep, app content-script bridge origin checks); `web-ext lint` for the Firefox manifest.

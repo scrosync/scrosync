@@ -59,6 +59,45 @@ export function createWorker(chrome: typeof globalThis.chrome, deps: { uuid?: ()
     return out;
   };
 
+  const originOfPattern = (pattern: string) => /^[a-z]+:\/\/[^/]+/i.exec(pattern)?.[0]?.toLowerCase() ?? null;
+
+  /** Origins whose pages may talk to this extension: externally_connectable (Chrome/Safari) or content_scripts matches. */
+  const appOrigins = () => {
+    const m = chrome.runtime.getManifest() as {
+      content_scripts?: { matches?: string[] }[];
+      externally_connectable?: { matches?: string[] };
+    };
+    const patterns = m.content_scripts?.flatMap((c) => c.matches ?? []) ?? m.externally_connectable?.matches ?? [];
+    return new Set(patterns.map(originOfPattern).filter((o): o is string => !!o));
+  };
+
+  const fromApp = (sender: chrome.runtime.MessageSender | undefined) => {
+    if (!sender || sender.id !== chrome.runtime.id) return false;
+    const url = sender.url ?? sender.tab?.url;
+    if (!url) return false;
+    try {
+      const origin = new URL(url).origin.toLowerCase();
+      // Match patterns ignore ports, so http://localhost/* also allows http://localhost:8081.
+      const bare = (o: string) => {
+        const u = new URL(o);
+        return `${u.protocol}//${u.hostname}`;
+      };
+      const allowed = appOrigins();
+      return allowed.has(origin) || [...allowed].some((a) => bare(a) === bare(origin));
+    } catch {
+      return false;
+    }
+  };
+
+  const appReply = async (msg: { type?: string; provider?: string }) => {
+    const provider = msg?.provider ? PROVIDERS[msg.provider] : undefined;
+    if (msg?.type === 'ping') return { ok: true, version: chrome.runtime.getManifest().version, granted: await granted() };
+    // Host permission prompts need a user gesture inside the extension, so the app opens the options page.
+    if (msg?.type === 'grant' && provider) return (await chrome.tabs.create({ url: chrome.runtime.getURL(`options.html#${msg.provider}`) }), { ok: true });
+    if (msg?.type === 'revoke' && provider) return { ok: await chrome.permissions.remove({ origins: originsOf(provider) }) };
+    return { ok: false };
+  };
+
   const cleanup = async (nonce: string, inv: Invocation | undefined) => {
     ports.delete(nonce);
     await chrome.storage.session.remove(key(nonce));
@@ -134,27 +173,35 @@ export function createWorker(chrome: typeof globalThis.chrome, deps: { uuid?: ()
     }
   }
 
-  chrome.runtime.onMessageExternal.addListener((msg, _sender, sendResponse) => {
-    // externally_connectable already limits callers to the StreamSync app origins.
-    void (async () => {
-      const provider = msg?.provider && PROVIDERS[msg.provider];
-      if (msg?.type === 'ping') return { ok: true, version: chrome.runtime.getManifest().version, granted: await granted() };
-      // Host permission prompts need a user gesture inside the extension, so the app opens the options page.
-      if (msg?.type === 'grant' && provider) return (await chrome.tabs.create({ url: chrome.runtime.getURL(`options.html#${msg.provider}`) }), { ok: true });
-      if (msg?.type === 'revoke' && provider) return { ok: await chrome.permissions.remove({ origins: originsOf(provider) }) };
-      return { ok: false };
-    })().then(sendResponse);
+  chrome.runtime.onMessageExternal?.addListener((msg, _sender, sendResponse) => {
+    // externally_connectable already limits callers to the StreamSync app origins (Chrome, Safari).
+    void appReply(msg).then(sendResponse);
     return true;
   });
 
-  chrome.runtime.onConnectExternal.addListener((port) => {
+  chrome.runtime.onConnectExternal?.addListener((port) => {
     port.onMessage.addListener((msg: RunMessage) => {
       if (msg?.type === 'run') void run(port, msg);
     });
   });
 
-  // Relay (isolated world of our own tab) -> app port. Only the tab recorded for that nonce may speak for it.
+  // App-page content-script bridge (Firefox, Safari): same request contract, internal port instead of external.
+  chrome.runtime.onConnect?.addListener((port) => {
+    if (port.name !== 'app-run') return;
+    if (!fromApp(port.sender)) return void port.disconnect();
+    port.onMessage.addListener((msg: RunMessage) => {
+      if (msg?.type === 'run') void run(port, msg);
+    });
+  });
+
+  // Relay (isolated world of our own tab) -> app port; and app content-script requests. Only the tab recorded
+  // for a nonce may speak for it; only configured app origins may make requests.
   chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+    if (msg?.__streamsyncApp) {
+      if (!fromApp(sender)) return false;
+      void appReply(msg).then(sendResponse);
+      return true;
+    }
     if (typeof msg?.nonce !== 'string' || !msg.__streamsync) return false;
     void (async () => {
       const inv = ((await chrome.storage.session.get(key(msg.nonce))) as Record<string, Invocation>)[key(msg.nonce)];
