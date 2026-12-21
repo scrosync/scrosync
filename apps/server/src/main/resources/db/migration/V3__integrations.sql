@@ -1,4 +1,4 @@
--- Media-server echo guard: after StreamSync marks an item played on Jellyfin/Emby/Plex, that server's
+-- Media-server echo guard: after ScroSync marks an item played on Jellyfin/Emby/Plex, that server's
 -- webhook for the same item is ignored for two minutes so the change does not bounce back as a new play.
 CREATE TABLE echo_suppressions (
     user_id       UUID         NOT NULL REFERENCES users (id) ON DELETE CASCADE,

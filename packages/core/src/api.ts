@@ -48,12 +48,12 @@ export class ApiClient {
     if (!this.opts.web) await this.opts.saveRefreshToken?.(s.refreshToken ?? null);
   }
 
-  async signIn(email: string, password: string, register = false): Promise<void> {
+  async signIn(email: string, password: string, register = false, inviteCode?: string): Promise<void> {
     const res = await this.http(`${this.opts.baseUrl}/api/v1/auth/${register ? 'register' : 'login'}`, {
       method: 'POST',
       headers: this.headers(true),
       credentials: 'include',
-      body: JSON.stringify({ email, password }),
+      body: JSON.stringify(inviteCode ? { email, password, inviteCode } : { email, password }),
     });
     if (!res.ok) throw new ApiError(res.status, await errorCode(res));
     await this.accept(res);
@@ -128,5 +128,5 @@ async function errorCode(res: Response): Promise<string> {
 
 async function withCrossTabLock<T>(fn: () => Promise<T>): Promise<T> {
   const locks = (globalThis as { navigator?: { locks?: { request: (name: string, cb: () => Promise<T>) => Promise<T> } } }).navigator?.locks;
-  return locks ? locks.request('streamsync-refresh', fn) : fn();
+  return locks ? locks.request('scrosync-refresh', fn) : fn();
 }

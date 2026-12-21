@@ -1,5 +1,5 @@
 {
-  "name": "@stream-sync/server",
+  "name": "@scrosync/server",
   "private": true,
   "scripts": {
     "build": "./gradlew bootJar",

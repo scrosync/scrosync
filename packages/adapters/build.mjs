@@ -1,13 +1,13 @@
 import { build } from 'esbuild';
 import { mkdirSync, writeFileSync } from 'node:fs';
 
-/** One self-contained ES2022 IIFE (global StreamSyncAdapters) with every dependency inlined. */
+/** One self-contained ES2022 IIFE (global ScroSyncAdapters) with every dependency inlined. */
 export function bundle({ entry = 'src/entry.ts', outfile = 'dist/adapters.iife.js', write = true } = {}) {
   return build({
     entryPoints: [entry],
     bundle: true,
     format: 'iife',
-    globalName: 'StreamSyncAdapters',
+    globalName: 'ScroSyncAdapters',
     target: 'es2022',
     platform: 'browser',
     minify: true,

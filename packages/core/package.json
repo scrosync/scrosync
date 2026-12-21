@@ -1,5 +1,5 @@
 {
-  "name": "@stream-sync/core",
+  "name": "@scrosync/core",
   "version": "0.0.0",
   "private": true,
   "type": "module",

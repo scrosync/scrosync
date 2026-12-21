@@ -1,4 +1,4 @@
-import config from '@stream-sync/adapters/provider-config.json';
+import config from '@scrosync/adapters/provider-config.json';
 
 export interface Provider {
   name: string;

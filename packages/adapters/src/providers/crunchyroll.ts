@@ -69,7 +69,7 @@ async function token(ctx: AdapterContext) {
   return ctx.fetchJson(endpoint('crunchyroll', 'token'), Token, {
     method: 'POST',
     // The page's own device id; the type names us honestly instead of copying the browser's label.
-    body: new URLSearchParams({ device_id: device, device_type: 'StreamSync', grant_type: 'etp_rt_cookie' }).toString(),
+    body: new URLSearchParams({ device_id: device, device_type: 'ScroSync', grant_type: 'etp_rt_cookie' }).toString(),
     headers: { Authorization: `Basic ${btoa(`${client}:`)}`, 'Content-Type': 'application/x-www-form-urlencoded' },
   });
 }

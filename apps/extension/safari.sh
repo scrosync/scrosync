@@ -10,7 +10,7 @@ mkdir -p safari
 # this value keeps the app and extension bundle identifiers aligned.
 xcrun safari-web-extension-converter dist-safari \
   --project-location safari \
-  --app-name StreamSync \
-  --bundle-identifier dev.streamsync.StreamSync \
+  --app-name ScroSync \
+  --bundle-identifier dev.scrosync.ScroSync \
   --macos-only --copy-resources --no-open --no-prompt
-echo "Open safari/StreamSync/StreamSync.xcodeproj in Xcode, choose a signing team, and run the StreamSync app."
+echo "Open safari/ScroSync/ScroSync.xcodeproj in Xcode, choose a signing team, and run the ScroSync app."

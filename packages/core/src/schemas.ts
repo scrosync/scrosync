@@ -142,7 +142,7 @@ export const LeaseResultSchema = z.object({
 });
 export type LeaseResult = z.infer<typeof LeaseResultSchema>;
 
-/** Metadata cached on device (fetched from TMDB or the keyless Wikidata/TVmaze fallback). */
+/** Metadata cached on device (fetched from TMDB or the keyless Wikidata/TVmaze/Wikipedia fallback). */
 export const EpisodeMetaSchema = z.object({
   season: z.number().int(),
   episode: z.number().int(),

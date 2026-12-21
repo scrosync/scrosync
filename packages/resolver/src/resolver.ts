@@ -1,5 +1,5 @@
-import type { SvodItem } from '@stream-sync/adapters';
-import { canonicalKey, type Mapping } from '@stream-sync/core';
+import type { SvodItem } from '@scrosync/adapters';
+import { canonicalKey, type Mapping } from '@scrosync/core';
 import { matchEpisode, type EpisodeRef } from './episodes';
 import { AUTO_ACCEPT, LANGUAGES, REVIEW, score } from './score';
 

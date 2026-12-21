@@ -1,4 +1,4 @@
-appId: dev.streamsync.app
+appId: dev.scrosync.app
 name: Sign out and sign back in
 tags:
   - smoke
@@ -36,7 +36,7 @@ tags:
     when:
       platform: iOS
     commands:
-      - tapOn: "StreamSync"
+      - tapOn: "ScroSync"
 - tapOn:
     id: "login-password"
 - waitForAnimationToEnd
@@ -50,7 +50,7 @@ tags:
     when:
       platform: iOS
     commands:
-      - tapOn: "StreamSync"
+      - tapOn: "ScroSync"
 - scrollUntilVisible:
     element:
       id: "login-submit"

@@ -31,14 +31,14 @@ export function invokeInPage(provider: string, opts: object, nonce: string): Pro
     new Promise<void>((resolve) => {
       const id = ++seq;
       const onAck = (e: MessageEvent) => {
-        if (e.source !== window || e.data?.__streamsyncAck !== nonce || e.data.seq !== id) return;
+        if (e.source !== window || e.data?.__scrosyncAck !== nonce || e.data.seq !== id) return;
         window.removeEventListener('message', onAck);
         resolve();
       };
       window.addEventListener('message', onAck);
-      window.postMessage({ __streamsync: nonce, seq: id, items }, location.origin);
+      window.postMessage({ __scrosync: nonce, seq: id, items }, location.origin);
     });
-  const api = (globalThis as unknown as { StreamSyncAdapters: { run(p: string, o: object): Promise<unknown> } }).StreamSyncAdapters;
+  const api = (globalThis as unknown as { ScroSyncAdapters: { run(p: string, o: object): Promise<unknown> } }).ScroSyncAdapters;
   return api.run(provider, { ...opts, emit }).then(
     (result) => ({ ok: true, result }),
     (e: Error) => ({ ok: false, message: String(e?.message ?? e), security: e?.name === 'SecurityViolationError' }),
@@ -174,7 +174,7 @@ export function createWorker(chrome: typeof globalThis.chrome, deps: { uuid?: ()
   }
 
   chrome.runtime.onMessageExternal?.addListener((msg, _sender, sendResponse) => {
-    // externally_connectable already limits callers to the StreamSync app origins (Chrome, Safari).
+    // externally_connectable already limits callers to the ScroSync app origins (Chrome, Safari).
     void appReply(msg).then(sendResponse);
     return true;
   });
@@ -197,12 +197,12 @@ export function createWorker(chrome: typeof globalThis.chrome, deps: { uuid?: ()
   // Relay (isolated world of our own tab) -> app port; and app content-script requests. Only the tab recorded
   // for a nonce may speak for it; only configured app origins may make requests.
   chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
-    if (msg?.__streamsyncApp) {
+    if (msg?.__scrosyncApp) {
       if (!fromApp(sender)) return false;
       void appReply(msg).then(sendResponse);
       return true;
     }
-    if (typeof msg?.nonce !== 'string' || !msg.__streamsync) return false;
+    if (typeof msg?.nonce !== 'string' || !msg.__scrosync) return false;
     void (async () => {
       const inv = ((await chrome.storage.session.get(key(msg.nonce))) as Record<string, Invocation>)[key(msg.nonce)];
       if (!inv || sender.id !== chrome.runtime.id || sender.tab?.id !== inv.tabId) return false;

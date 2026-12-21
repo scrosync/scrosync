@@ -1,4 +1,4 @@
--- StreamSync core schema (M1). All user-owned synced rows carry sync_rev, assigned from user_sync_state.
+-- ScroSync core schema (M1). All user-owned synced rows carry sync_rev, assigned from user_sync_state.
 
 CREATE TABLE users (
     id            UUID PRIMARY KEY,

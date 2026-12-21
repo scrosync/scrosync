@@ -1,1 +1,1 @@
-rootProject.name = "streamsync-server"
+rootProject.name = "scrosync-server"

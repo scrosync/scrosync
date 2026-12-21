@@ -1,9 +1,12 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import { AppState } from 'react-native';
-import { localDateBucket, type Metadata, type MediaState, type WatchEvent, type CustomList, type ListItem } from '@stream-sync/core';
-import { syncMetadataKeys } from './metadataKeys';
+import { localDateBucket, type Metadata, type MediaState, type WatchEvent, type CustomList, type ListItem } from '@scrosync/core';
+import { refreshHostedMeta } from '@/lib/billing';
+import { clearImageCache, maintainLocalCache } from './compliance';
+import { clearApiKeys, syncMetadataKeys } from './metadataKeys';
 import { createServices, ensureMetadata, type Services } from './services';
 import { secrets } from './secrets';
+import { clearSyncedSecrets, syncSecrets } from './secretsSync';
 import { registerBackgroundSync } from './background';
 
 interface AppServices extends Services {
@@ -28,10 +31,13 @@ export function ServicesProvider({ children }: { children: ReactNode }) {
 
   const load = useCallback(async () => {
     const s = await createServices(() => setSignedIn(false));
+    await maintainLocalCache(s).catch(() => undefined);
     // Offline-first: a previous sign-in keeps the local library usable even when the server is unreachable.
     // Resolve it before publishing services so route guards do not redirect deep links while auth loads.
-    setSignedIn((await s.store.getMeta('account')) != null);
+    const signedIn = (await s.store.getMeta('account')) != null;
+    setSignedIn(signedIn);
     setServices(s);
+    if (signedIn) void refreshHostedMeta(s).catch(() => null);
     return s;
   }, []);
 
@@ -44,8 +50,11 @@ export function ServicesProvider({ children }: { children: ReactNode }) {
     busy.current = true;
     setSyncing(true);
     try {
+      await refreshHostedMeta(services).catch(() => null);
       await services.engine.sync();
+      await maintainLocalCache(services).catch(() => undefined);
       await syncMetadataKeys(services).catch(() => undefined);
+      await syncSecrets(services).catch(() => undefined);
       await ensureMetadata(services);
       setLastError(null);
     } catch (e) {
@@ -90,12 +99,16 @@ export function ServicesProvider({ children }: { children: ReactNode }) {
     },
     markSignedIn: async (email) => {
       await services.store.setMeta('account', email);
+      await refreshHostedMeta(services, true).catch(() => null);
       setSignedIn(true);
     },
     signOut: async () => {
       await services.api.signOut().catch(() => undefined); // offline sign-out still clears this device
+      await clearApiKeys().catch(() => undefined);
+      await clearSyncedSecrets(services).catch(() => undefined);
       await services.setMasterKey(null);
       await services.store.clear();
+      await clearImageCache();
       setSignedIn(false);
     },
   };

@@ -1,5 +1,5 @@
-# STREAMSYNC_DOMAIN=streamsync.example.com gets a public certificate; localhost gets Caddy's internal CA.
-{$STREAMSYNC_DOMAIN:localhost} {
+# SCROSYNC_DOMAIN=scrosync.example.com gets a public certificate; localhost gets Caddy's internal CA.
+{$SCROSYNC_DOMAIN:localhost} {
 	encode zstd gzip
 
 	handle /api/* {

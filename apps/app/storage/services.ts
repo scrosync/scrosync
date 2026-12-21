@@ -12,8 +12,9 @@ import {
   toBase64,
   type Keys,
   type Metadata,
-} from '@stream-sync/core';
+} from '@scrosync/core';
 import { openDriver } from './driver';
+import { METADATA_MAX_AGE_MS } from './compliance';
 import { refreshMetadata } from './metadata';
 import { secrets } from './secrets';
 
@@ -83,6 +84,7 @@ const DAY = 86_400_000;
 
 /** Fetches metadata on-device for library titles that lack it or are older than 24h. */
 export async function ensureMetadata(s: Services, limit = 25): Promise<void> {
+  await s.store.purgeMetadataCache(METADATA_MAX_AGE_MS);
   const wanted = new Set<string>();
   for (const st of await s.store.states()) {
     if (st.deleted) continue;

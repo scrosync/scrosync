@@ -35,7 +35,7 @@ describe('Crunchyroll (captured shape)', () => {
       '/content/v2/acct-synth/watch-history?page_size=100&locale=en-US',
       '/content/v2/acct-synth/watch-history?page_size=100&locale=en-US&page=c3ludGgtY3Vyc29y',
     ]);
-    expect(inits[0]).toMatchObject({ method: 'POST', credentials: 'include', body: 'device_id=dev-synth&device_type=StreamSync&grant_type=etp_rt_cookie', headers: { Authorization: 'Basic c3ludGg6' } });
+    expect(inits[0]).toMatchObject({ method: 'POST', credentials: 'include', body: 'device_id=dev-synth&device_type=ScroSync&grant_type=etp_rt_cookie', headers: { Authorization: 'Basic c3ludGg6' } });
     expect(inits[1]).toMatchObject({ credentials: 'include', headers: { Authorization: 'Bearer SYNTHETIC-EPHEMERAL' } });
     expect(JSON.stringify({ items, r })).not.toMatch(/SYNTHETIC-(EPHEMERAL|REFRESH)|acct-synth/);
     expect(items.map((i) => [i.providerItemId, i.absoluteEpisode, i.episodeTitle, i.season, i.status, i.progressPct])).toEqual([

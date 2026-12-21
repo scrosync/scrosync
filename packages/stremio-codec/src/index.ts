@@ -1,5 +1,5 @@
 import { unzlibSync, zlibSync } from 'fflate';
-import { fromBase64, toBase64 } from '@stream-sync/core';
+import { fromBase64, toBase64 } from '@scrosync/core';
 
 /**
  * Stremio's per-series watched flags (libraryItem.state.watched): "{anchorVideoId}:{anchorLength}:{base64(zlib(bits))}".

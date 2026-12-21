@@ -246,6 +246,18 @@ export class LocalStore {
     this.emit();
   }
 
+  /** TMDB API terms forbid caching metadata longer than 6 months; drop stale rows. */
+  async purgeMetadataCache(maxAgeMs = 180 * 24 * 60 * 60 * 1000, now = Date.now()): Promise<number> {
+    const cutoff = new Date(now - maxAgeMs).toISOString();
+    const rows = await this.db.all<{ n: number }>(
+      'SELECT count(*) AS n FROM media_metadata_cache WHERE refreshed_at IS NULL OR refreshed_at <= ?',
+      [cutoff],
+    );
+    await this.db.run('DELETE FROM media_metadata_cache WHERE refreshed_at IS NULL OR refreshed_at <= ?', [cutoff]);
+    this.emit();
+    return Number(rows[0]?.n ?? 0);
+  }
+
   /** Sign-out: another account may sign in on this device next. */
   async clear(): Promise<void> {
     await this.db.tx(async (db) => {

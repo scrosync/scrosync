@@ -21,7 +21,7 @@ export function Poster({ path, size = 64, radius }: { path?: string | null; size
     backgroundColor: t.surface2,
     overflow: 'hidden' as const,
   };
-  if (uri) return <Image source={{ uri }} style={style} contentFit="cover" accessibilityIgnoresInvertColors />;
+  if (uri) return <Image source={{ uri }} style={style} contentFit="cover" cachePolicy="memory-disk" accessibilityIgnoresInvertColors />;
   return (
     <View style={style} className="items-center justify-center">
       <Icon name="film" size={Math.min(28, size / 2.5)} color={t.muted} />
@@ -40,7 +40,7 @@ export function Still({ path, width = 112 }: { path?: string | null; width?: num
     backgroundColor: t.surface2,
     overflow: 'hidden' as const,
   };
-  if (uri) return <Image source={{ uri }} style={style} contentFit="cover" accessibilityIgnoresInvertColors />;
+  if (uri) return <Image source={{ uri }} style={style} contentFit="cover" cachePolicy="memory-disk" accessibilityIgnoresInvertColors />;
   return (
     <View style={style} className="items-center justify-center">
       <Icon name="tv" size={20} color={t.muted} />
@@ -77,7 +77,7 @@ export function Artwork({ path, height = 230, onPress, accessibilityLabel, child
         accessibilityLabel={accessibilityLabel}
         className="h-full overflow-hidden rounded-card bg-surface-2 active:opacity-90"
       >
-        {uri ? <Image source={{ uri }} className="absolute inset-0 h-full w-full" contentFit="cover" accessibilityIgnoresInvertColors /> : null}
+        {uri ? <Image source={{ uri }} className="absolute inset-0 h-full w-full" contentFit="cover" cachePolicy="memory-disk" accessibilityIgnoresInvertColors /> : null}
         <Fade id="artwork-scrim" color="#000000" from={0.3} />
         <View className="absolute bottom-4 left-4 right-4 gap-1.5">{children}</View>
       </Pressable>
@@ -99,7 +99,7 @@ export function PosterHero({ path, height = 440, onShare, children }: {
   const uri = posterUri(path, 'w780');
   return (
     <View style={{ height, backgroundColor: t.surface2 }}>
-      {uri ? <Image source={{ uri }} className="absolute inset-0 h-full w-full" contentFit="cover" accessibilityIgnoresInvertColors /> : null}
+      {uri ? <Image source={{ uri }} className="absolute inset-0 h-full w-full" contentFit="cover" cachePolicy="memory-disk" accessibilityIgnoresInvertColors /> : null}
       <Fade id={`hero-fade-${t.mode}`} color={t.bg} from={0.4} />
       <Pressable
         onPress={goBack}

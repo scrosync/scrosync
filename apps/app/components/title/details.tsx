@@ -15,7 +15,7 @@ const PersonCredit = z.object({
 });
 export type PersonCredit = z.infer<typeof PersonCredit>;
 
-/** Title extras fetched on device from TMDB/OMDb. */
+/** Title extras fetched on device from TMDB or the keyless TVmaze/Wikipedia fallback. */
 export const TitleDetailsSchema = z.object({
   overview: z.string().nullish(),
   tagline: z.string().nullish(),
@@ -31,16 +31,12 @@ export const TitleDetailsSchema = z.object({
   last_air_date: z.string().nullish(),
   budget: z.number().nullish(),
   revenue: z.number().nullish(),
-  awards: z.string().nullish(),
-  box_office: z.string().nullish(),
-  /** OMDb scores (IMDb, Rotten Tomatoes, Metacritic); empty without an OMDb key. */
-  ratings: z.array(z.object({ source: z.string(), value: z.string(), votes: z.string().nullish() })).default([]),
   companies: z.array(z.string().nullable()).default([]),
   crew: z.array(PersonCredit).default([]),
   cast: z.array(PersonCredit).default([]),
 });
 
-/** Episode extras fetched on device from TMDB. */
+/** Episode extras fetched on device from TMDB or the keyless TVmaze fallback. */
 export const EpisodeDetailsSchema = z.object({
   overview: z.string().nullish(),
   still_path: z.string().nullish(),
@@ -50,7 +46,7 @@ export const EpisodeDetailsSchema = z.object({
   guest_stars: z.array(PersonCredit).default([]),
 });
 
-/** Title extras fetched on-device; failures (no TMDB token, offline) leave it null so callers hide the section. */
+/** Title extras fetched on-device; offline failures leave it null so callers hide the section. */
 export function useTitleDetails(tmdbId: number | null | undefined, mediaType: 'movie' | 'tv' | null | undefined) {
   const version = useLive((x) => x.store.getMeta('metadataKeysVersion'));
   const [value, setValue] = useState<z.infer<typeof TitleDetailsSchema> | null>(null);

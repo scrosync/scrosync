@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { Library, LocalStore } from '@stream-sync/core';
+import { Library, LocalStore } from '@scrosync/core';
 import { nodeDriver } from '../../core/test/nodeDriver';
-import { Resolver, applyImport, exportStreamSync, importStreamSync, parseCsv, parseImdb, parseImportFile, parseLetterboxd, parseTrakt, type SearchHit, type TmdbSource } from '../src';
+import { Resolver, applyImport, exportScroSync, importScroSync, parseCsv, parseImdb, parseImportFile, parseLetterboxd, parseMyDramaList, parseTrakt, type SearchHit, type TmdbSource } from '../src';
 
 // Synthetic export files in each service's documented column layout.
 const TRAKT_HISTORY = [
@@ -17,6 +17,9 @@ const LB_DIARY = `Date,Name,Year,Letterboxd URI,Rating,Rewatch,Tags,Watched Date
 const LB_WATCHLIST = `Date,Name,Year,Letterboxd URI
 2026-11-07,"Parasite",2019,https://boxd.it/p1
 `;
+const MDL = `Title,Status,Episodes watched,Total episodes,Country of Origin,Show type,Rating,Started on,Ended on,Re-watched
+Goblin,Completed,16,16,South Korea,Drama,9.0,2016-12-02,2017-01-21,0
+Some Movie,Plan to watch,,,,Movie,,,,`;
 const IMDB = `Const,Your Rating,Date Rated,Title,Original Title,URL,Title Type,IMDb Rating,Runtime (mins),Year,Genres,Num Votes,Release Date,Directors
 tt0133093,10,2026-11-08,The Matrix,The Matrix,https://www.imdb.com/title/tt0133093/,Movie,8.7,136,1999,"Action, Sci-Fi",2000000,1999-03-31,"Lana Wachowski, Lilly Wachowski"
 tt0944947,9,2026-11-09,Game of Thrones,Game of Thrones,https://www.imdb.com/title/tt0944947/,TV Series,9.2,57,2011,Drama,2300000,2011-04-17,
@@ -70,11 +73,21 @@ describe('parsers', () => {
     ]);
   });
 
+  it('MyDramaList: one play per watched episode, show rating and plan-to-watch', () => {
+    const rows = parseMyDramaList(MDL);
+    expect(rows.filter((r) => r.kind === 'play')).toHaveLength(16);
+    expect(rows[0]).toMatchObject({ kind: 'play', mediaType: 'episode', title: 'Goblin', season: 1, episode: 1, precision: 'day_only' });
+    expect(rows[15]).toMatchObject({ episode: 16 });
+    expect(rows).toContainEqual(expect.objectContaining({ kind: 'rating', rating: 9 }));
+    expect(rows).toContainEqual(expect.objectContaining({ kind: 'watchlist', title: 'Some Movie', mediaType: 'movie' }));
+  });
+
   it('detects the format from name and content', () => {
     expect(parseImportFile('history.json', JSON.stringify(TRAKT_HISTORY)).source).toBe('trakt');
     expect(parseImportFile('ratings.csv', IMDB).source).toBe('imdb');
+    expect(parseImportFile('dramalist.csv', MDL).source).toBe('mydramalist');
     expect(parseImportFile('diary.csv', LB_DIARY).source).toBe('letterboxd');
-    expect(parseImportFile('b.json', JSON.stringify({ format: 'streamsync', version: 1 })).source).toBe('streamsync');
+    expect(parseImportFile('b.json', JSON.stringify({ format: 'scrosync', version: 1 })).source).toBe('scrosync');
     expect(() => parseImportFile('x.csv', 'foo,bar\n1,2')).toThrow(/unrecognised/);
   });
 });
@@ -106,15 +119,36 @@ describe('applying imports', () => {
     expect((await store.get('canonical_media_state', 'show:imdb:tt0944947'))?.userRating).toBe(9);
   });
 
-  it('StreamSync backup round-trips into another device', async () => {
+  it('MyDramaList: episode rows resolve by title and rating attaches to the show', async () => {
+    const { store, library } = await fresh();
+    const mdlL3: TmdbSource = {
+      async search(q) {
+        const hits: Record<string, SearchHit[]> = {
+          Goblin: [{ tmdbId: 900, mediaType: 'series', title: 'Goblin', year: 2016 }],
+          'Some Movie': [{ tmdbId: 500, mediaType: 'movie', title: 'Some Movie', year: 2020 }],
+        };
+        return hits[q] ?? [];
+      },
+      async details() { return { imdbId: null, tvdbId: null, episodes: [] }; },
+    };
+    const r = new Resolver({ l1: { get: async () => undefined, put: async () => undefined }, l3: mdlL3 });
+    const report = await applyImport(library, store, 'mydramalist', parseMyDramaList(MDL), { resolver: r, timeZone: 'UTC' });
+    expect(report.plays).toBe(16);
+    expect(report.watchlist).toBe(1);
+    expect(await store.get('canonical_media_state', 'show:tmdb:900:s1:e1')).toMatchObject({ status: 'completed' });
+    expect((await store.get('canonical_media_state', 'show:tmdb:900:s1:e16'))?.status).toBe('completed');
+    expect(await store.get('canonical_media_state', 'movie:tmdb:500')).toMatchObject({ status: 'plan_to_watch' });
+  });
+
+  it('ScroSync backup round-trips into another device', async () => {
     const a = await fresh();
     await applyImport(a.library, a.store, 'trakt', parseTrakt(TRAKT_HISTORY), { resolver: resolver(), timeZone: 'UTC' });
     await a.library.saveList({ name: 'Favourites' });
-    const backup = JSON.parse(JSON.stringify(await exportStreamSync(a.store)));
+    const backup = JSON.parse(JSON.stringify(await exportScroSync(a.store)));
     const b = await fresh();
-    expect(await importStreamSync(b.store, backup)).toBeGreaterThan(0);
+    expect(await importScroSync(b.store, backup)).toBeGreaterThan(0);
     expect((await b.store.all('watch_events')).length).toBe(2);
     expect((await b.store.all('custom_lists'))[0]?.name).toBe('Favourites');
-    await expect(importStreamSync(b.store, { ...backup, version: 2 })).rejects.toThrow(/v1/);
+    await expect(importScroSync(b.store, { ...backup, version: 2 })).rejects.toThrow(/v1/);
   });
 });

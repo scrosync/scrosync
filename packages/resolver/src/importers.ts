@@ -1,4 +1,4 @@
-import type { SvodItem } from '@stream-sync/adapters';
+import type { SvodItem } from '@scrosync/adapters';
 import {
   canonicalKey,
   scrobbleEventId,
@@ -9,12 +9,12 @@ import {
   type MediaState,
   type Precision,
   type WatchEvent,
-} from '@stream-sync/core';
+} from '@scrosync/core';
 import { parseCsv } from './csv';
 import { ingest } from './ingest';
 import type { Resolver } from './resolver';
 
-export type ImportSource = 'trakt' | 'letterboxd' | 'imdb';
+export type ImportSource = 'trakt' | 'letterboxd' | 'imdb' | 'mydramalist';
 
 /** One fact from an export file. ids may be partial; titles without ids go through the resolver. */
 export interface ImportRow {
@@ -35,9 +35,9 @@ export interface ImportRow {
   ref?: string;
 }
 
-/** StreamSync's own lossless backup format (also served by GET /api/v1/export/json). */
-export interface StreamSyncExport {
-  format: 'streamsync';
+/** ScroSync's own lossless backup format (also served by GET /api/v1/export/json). */
+export interface ScroSyncExport {
+  format: 'scrosync';
   version: 1;
   exportedAt: string;
   watchEvents: WatchEvent[];
@@ -102,7 +102,7 @@ export function parseLetterboxd(fileName: string, text: string): ImportRow[] {
     const stars = r['Rating'] ? Number(r['Rating']) : NaN;
     if (kind === 'play') rows.push({ ...base, kind: 'play' });
     if (kind === 'watchlist') rows.push({ ...base, kind: 'watchlist' });
-    // Letterboxd rates 0.5–5 stars; StreamSync 1–10.
+    // Letterboxd rates 0.5–5 stars; ScroSync 1–10.
     if (!Number.isNaN(stars) && stars > 0 && kind !== 'watchlist') rows.push({ ...base, kind: 'rating', rating: Math.max(1, Math.round(stars * 2)) });
   }
   return rows;
@@ -128,17 +128,68 @@ export function parseImdb(text: string): ImportRow[] {
   return rows;
 }
 
+/**
+ * MyDramaList CSV exported by exportMDL (or the site's own list export). Columns:
+ * Title, Status, Episodes watched, Total episodes, Country of Origin, Show type, Rating, Started on, Ended on, Re-watched.
+ * Live sync needs an approved MDL API key (requests are generally declined); this file import needs no key.
+ * Dramas are imported episode-by-episode (season 1) so ScroSync keeps episode-level progress; title-only rows use the
+ * normal resolver and land in Match Review when unsure.
+ */
+export function parseMyDramaList(text: string): ImportRow[] {
+  const rows: ImportRow[] = [];
+  const now = new Date().toISOString();
+  for (const r of parseCsv(text)) {
+    const title = (r['Title'] ?? '').trim();
+    const status = (r['Status'] ?? '').trim().toLowerCase().replace(/[\s-]+/g, '_');
+    if (!title || !status) continue;
+    const episodesWatched = int(r['Episodes watched']) ?? 0;
+    const totalEpisodes = int(r['Total episodes']) ?? 0;
+    const showType = (r['Show type'] ?? '').trim().toLowerCase();
+    const isMovie = showType.includes('movie') || (totalEpisodes === 1 && episodesWatched <= 1);
+    const finished = iso(r['Ended on'] || undefined);
+    const started = iso(r['Started on'] || undefined);
+    const at = finished ?? started ?? now;
+    const precision: Precision = finished || started ? 'day_only' : 'unknown';
+    const ratingRaw = r['Rating'] ? Number(r['Rating']) : NaN;
+    const rating = !Number.isNaN(ratingRaw) && ratingRaw > 0 ? Math.min(10, Math.max(1, Math.round(ratingRaw))) : null;
+    const base = { title, year: null, at, precision };
+    const effectiveEpisodes = status === 'completed' ? Math.max(episodesWatched, totalEpisodes || 1) : episodesWatched;
+
+    if (status === 'plan_to_watch') {
+      rows.push({ ...base, kind: 'watchlist', mediaType: isMovie ? 'movie' : 'show' });
+    } else if (status === 'not_interested') {
+      continue;
+    } else if (effectiveEpisodes > 0) {
+      if (isMovie && effectiveEpisodes <= 1) {
+        rows.push({ ...base, kind: 'play', mediaType: 'movie', ref: `mdl|${title}` });
+      } else {
+        // Single-season dramas are the common case; sequential episodes map to S1E1..S1EN.
+        for (let episode = 1; episode <= Math.min(effectiveEpisodes, 500); episode++) {
+          rows.push({ ...base, kind: 'play', mediaType: 'episode', season: 1, episode, ref: `mdl|${title}|s1e${episode}` });
+        }
+      }
+    } else if (status === 'watching' || status === 'hold' || status === 'dropped') {
+      rows.push({ ...base, kind: 'watchlist', mediaType: isMovie ? 'movie' : 'show' });
+    }
+    if (rating != null) {
+      rows.push({ ...base, kind: 'rating', mediaType: isMovie ? 'movie' : 'show', rating });
+    }
+  }
+  return rows;
+}
+
 /** Picks the parser from the file name and content. */
-export function parseImportFile(fileName: string, text: string): { source: ImportSource; rows: ImportRow[] } | { source: 'streamsync'; backup: StreamSyncExport } {
+export function parseImportFile(fileName: string, text: string): { source: ImportSource; rows: ImportRow[] } | { source: 'scrosync'; backup: ScroSyncExport } {
   if (fileName.toLowerCase().endsWith('.json')) {
     const json = JSON.parse(text);
-    if (json?.format === 'streamsync') return { source: 'streamsync', backup: json as StreamSyncExport };
+    if (json?.format === 'scrosync') return { source: 'scrosync', backup: json as ScroSyncExport };
     return { source: 'trakt', rows: parseTrakt(json) };
   }
   const head = text.slice(0, 500);
   if (head.includes('Const') && head.includes('Title Type')) return { source: 'imdb', rows: parseImdb(text) };
+  if (head.includes('Episodes watched') && head.includes('Show type')) return { source: 'mydramalist', rows: parseMyDramaList(text) };
   if (head.includes('Letterboxd URI') || head.includes('Name,Year')) return { source: 'letterboxd', rows: parseLetterboxd(fileName, text) };
-  throw new Error('unrecognised file: expected a Trakt/StreamSync .json, or a Letterboxd/IMDb .csv');
+  throw new Error('unrecognised file: expected a Trakt/ScroSync .json, or a Letterboxd/IMDb/MyDramaList .csv');
 }
 
 export interface ImportReport {
@@ -208,11 +259,13 @@ export async function applyImport(
   if (titleOnly.length) {
     const asItem = (r: ImportRow): SvodItem => ({
       provider: source,
-      providerItemId: r.ref ?? `${r.title}|${r.year ?? ''}`,
+      providerItemId: r.ref ?? `${r.title}|${r.year ?? ''}|s${r.season ?? 0}e${r.episode ?? 0}`,
       profileHash: 'import',
       kind: r.mediaType === 'movie' ? 'movie' : 'episode',
       title: r.title!,
       seriesTitle: r.mediaType === 'movie' ? null : r.title,
+      season: r.season ?? null,
+      episode: r.episode ?? null,
       year: r.year,
       watchedAt: r.at,
       precision: r.precision,
@@ -227,7 +280,7 @@ export async function applyImport(
     report.unmatched += r.unmatched;
     const keys = new Map(resolved.filter((x) => x.canonicalKey).map((x) => [x.item.providerItemId, x.canonicalKey!]));
     for (const row of titleOnly.filter((x) => x.kind === 'rating')) {
-      const key = keys.get(row.ref ?? `${row.title}|${row.year ?? ''}`) ?? (await opts.resolver.resolve([asItem({ ...row, kind: 'play' })]))[0]?.canonicalKey;
+      const key = keys.get(row.ref ?? `${row.title}|${row.year ?? ''}|s${row.season ?? 0}e${row.episode ?? 0}`) ?? (await opts.resolver.resolve([asItem({ ...row, kind: 'play' })]))[0]?.canonicalKey;
       if (!key || row.rating == null) continue;
       await library.update(key, { userRating: row.rating });
       report.ratings++;
@@ -237,9 +290,9 @@ export async function applyImport(
 }
 
 /** Lossless local backup. */
-export async function exportStreamSync(store: LocalStore): Promise<StreamSyncExport> {
+export async function exportScroSync(store: LocalStore): Promise<ScroSyncExport> {
   return {
-    format: 'streamsync',
+    format: 'scrosync',
     version: 1,
     exportedAt: new Date().toISOString(),
     watchEvents: await store.all('watch_events'),
@@ -250,8 +303,8 @@ export async function exportStreamSync(store: LocalStore): Promise<StreamSyncExp
 }
 
 /** Restores a backup by merging it like a pull would (lattice/LWW), then queues anything newer than the server's copy. */
-export async function importStreamSync(store: LocalStore, backup: StreamSyncExport): Promise<number> {
-  if (backup.format !== 'streamsync' || backup.version !== 1) throw new Error('not a StreamSync v1 backup');
+export async function importScroSync(store: LocalStore, backup: ScroSyncExport): Promise<number> {
+  if (backup.format !== 'scrosync' || backup.version !== 1) throw new Error('not a ScroSync v1 backup');
   const batch = { watch_events: backup.watchEvents, canonical_media_state: backup.mediaStates, custom_lists: backup.lists, list_items: backup.listItems };
   const before = await store.outboxSize();
   await store.write('watch_events', batch.watch_events.map((e) => ({ ...e, syncRev: null })));

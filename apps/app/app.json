@@ -1,15 +1,15 @@
 {
   "expo": {
-    "name": "StreamSync",
-    "slug": "streamsync",
+    "name": "ScroSync",
+    "slug": "scrosync",
     "version": "1.0.0",
     "orientation": "portrait",
     "icon": "./assets/images/icon.png",
-    "scheme": "streamsync",
+    "scheme": "scrosync",
     "userInterfaceStyle": "automatic",
     "ios": {
       "icon": "./assets/expo.icon",
-      "bundleIdentifier": "dev.streamsync.app"
+      "bundleIdentifier": "dev.scrosync.app"
     },
     "android": {
       "adaptiveIcon": {
@@ -19,7 +19,7 @@
         "monochromeImage": "./assets/images/android-icon-monochrome.png"
       },
       "predictiveBackGestureEnabled": false,
-      "package": "dev.streamsync.app"
+      "package": "dev.scrosync.app"
     },
     "web": {
       "output": "single",

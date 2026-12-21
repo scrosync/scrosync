@@ -11,3 +11,4 @@ export * from './store';
 export * from './library';
 export * from './api';
 export * from './sync';
+export * from './billing';

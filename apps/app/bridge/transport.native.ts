@@ -1,6 +1,6 @@
 import { AppState, Platform } from 'react-native';
 import CookieManager from '@preeternal/react-native-cookie-manager';
-import { PROVIDERS, type RunResult, type SvodItem } from '@stream-sync/adapters';
+import { PROVIDERS, type RunResult, type SvodItem } from '@scrosync/adapters';
 import { TransportError, type RunRequest, type Transport } from './protocol';
 
 export interface Job {

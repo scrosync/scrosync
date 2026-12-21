@@ -2,7 +2,9 @@
 # Local dev without a database: ./gradlew bootTestRun (starts Postgres via Testcontainers).
 spring:
   application:
-    name: streamsync
+    name: scrosync
+  main:
+    banner-mode: "off"
   threads:
     virtual:
       enabled: true
@@ -10,3 +12,74 @@ spring:
     deserialization:
       # Jackson 3 rejects absent primitives; sync clients omit false flags like deleted/isSmart.
       fail-on-null-for-primitives: false
+
+# Direct-port server: PaaS platforms set PORT (Cloud Run, Render, Railway, Koyeb).
+# Behind an existing reverse proxy, forward X-Forwarded-Proto/Host and keep it on localhost/private network.
+server:
+  port: ${PORT:8080}
+  forward-headers-strategy: framework
+  tomcat:
+    accesslog:
+      enabled: false
+
+logging:
+  level:
+    root: WARN
+    com.scrosync: WARN
+    org.springframework.web: ERROR
+    org.springframework.jdbc: ERROR
+    org.flywaydb: ERROR
+
+scrosync:
+  # Hosted-only billing. Leave false for self-hosted deployments (all /api/v1/billing/* endpoints then 404).
+  hosted: ${SCROSYNC_HOSTED:false}
+  app-url: ${SCROSYNC_APP_URL:}
+  billing:
+    trial-days: ${SCROSYNC_BILLING_TRIAL_DAYS:7}
+    # Dodo Payments (web merchant of record)
+    dodo:
+      api-key: ${DODO_PAYMENTS_API_KEY:}
+      webhook-key: ${DODO_PAYMENTS_WEBHOOK_KEY:}
+      base-url: ${DODO_PAYMENTS_BASE_URL:https://live.dodopayments.com}
+      product-monthly: ${DODO_PRODUCT_ID_MONTHLY:}
+      product-annual: ${DODO_PRODUCT_ID_ANNUAL:}
+      product-lifetime: ${DODO_PRODUCT_ID_LIFETIME:}
+    # IAPKit (OpenIAP) verification and lifecycle webhooks for Apple App Store / Google Play in-app purchases
+    iapkit:
+      base-url: ${IAPKIT_BASE_URL:https://kit.openiap.dev}
+      secret-key: ${IAPKIT_SECRET_KEY:}
+      webhook-secret: ${IAPKIT_WEBHOOK_SECRET:}
+      product-monthly: ${IAPKIT_PRODUCT_MONTHLY:}
+      product-lifetime: ${IAPKIT_PRODUCT_LIFETIME:}
+      accept-sandbox: ${IAPKIT_ACCEPT_SANDBOX:false}
+  # Server key ring: legacy single key or id:base64,id2:base64 for rotation.
+  master-key: ${SCROSYNC_MASTER_KEY:}
+  master-keys: ${SCROSYNC_MASTER_KEYS:}
+  active-key-id: ${SCROSYNC_ACTIVE_KEY_ID:}
+  email-pepper: ${SCROSYNC_EMAIL_PEPPER:}
+  jwt-key: ${SCROSYNC_JWT_KEY:}
+  jwt-key-base64: ${SCROSYNC_JWT_KEY_B64:}
+  kms:
+    provider: ${SCROSYNC_KMS_PROVIDER:OPENBAO}
+    url: ${SCROSYNC_KMS_URL:}
+    token: ${SCROSYNC_KMS_TOKEN:}
+    token-file: ${SCROSYNC_KMS_TOKEN_FILE:}
+    transit-key: ${SCROSYNC_KMS_TRANSIT_KEY:scrosync-dek}
+    mount: ${SCROSYNC_KMS_MOUNT:transit}
+    namespace: ${SCROSYNC_KMS_NAMESPACE:}
+    key-id: ${SCROSYNC_KMS_KEY_ID:}
+    region: ${SCROSYNC_KMS_REGION:}
+    endpoint: ${SCROSYNC_KMS_ENDPOINT:}
+    access-key: ${SCROSYNC_KMS_ACCESS_KEY:}
+    secret-key: ${SCROSYNC_KMS_SECRET_KEY:}
+    session-token: ${SCROSYNC_KMS_SESSION_TOKEN:}
+  # ALL (default single process) | CORE (auth/sync/account) | WORKER (connectors/webhooks/scrobble/stremio)
+  role: ${SCROSYNC_ROLE:ALL}
+  # OPEN | INVITE | CLOSED
+  registration-mode: ${SCROSYNC_REGISTRATION_MODE:OPEN}
+  invite-codes: ${SCROSYNC_INVITE_CODES:}
+  auth-rate-limit-per-minute: ${SCROSYNC_AUTH_RATE_LIMIT_PER_MINUTE:30}
+  integrations:
+    # Periodic two-way sync worker (milliseconds). 0 disables it; CORE-only processes skip it automatically.
+    sync-interval-ms: ${SCROSYNC_INTEGRATION_SYNC_INTERVAL_MS:900000}
+    sync-initial-delay-ms: ${SCROSYNC_INTEGRATION_SYNC_INITIAL_DELAY_MS:60000}

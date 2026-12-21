@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { exportStreamSync } from '@stream-sync/resolver';
+import { exportScroSync } from '@scrosync/resolver';
 import { Button, Card, Icon, Row, Screen, Txt, useTheme } from '@/components/ui';
 import { importFromFile } from '@/lib/importer';
 import { saveTextFile } from '@/storage/files';
@@ -30,8 +30,8 @@ export default function ImportExport() {
 
   const exportFile = () =>
     run(async () => {
-      const backup = await exportStreamSync(s.store);
-      await saveTextFile(`streamsync-${new Date().toISOString().slice(0, 10)}.json`, JSON.stringify(backup), 'application/json');
+      const backup = await exportScroSync(s.store);
+      await saveTextFile(`scrosync-${new Date().toISOString().slice(0, 10)}.json`, JSON.stringify(backup), 'application/json');
       return `Exported ${backup.watchEvents.length} plays, ${backup.mediaStates.length} titles, ${backup.lists.length} lists.`;
     });
 
@@ -41,7 +41,7 @@ export default function ImportExport() {
         <Txt variant="section">Import</Txt>
         <Txt variant="sub" tone="muted">
           Trakt JSON (history, watched, ratings, watchlist), Letterboxd CSV (diary, watched, ratings, watchlist), IMDb CSV (ratings,
-          watchlist) or a StreamSync backup. One file at a time; importing the same file twice changes nothing.
+          watchlist) or a ScroSync backup. One file at a time; importing the same file twice changes nothing.
         </Txt>
         <Button icon="upload" label={busy ? 'Working…' : 'Choose a file'} disabled={busy} onPress={() => void importFile()} />
       </Card>
@@ -59,7 +59,7 @@ export default function ImportExport() {
       ) : null}
       <Card>
         <Txt variant="section">Export</Txt>
-        <Txt variant="sub" tone="muted">Everything on this device as a StreamSync backup (JSON), including private notes in plain text. Keep it safe.</Txt>
+        <Txt variant="sub" tone="muted">Everything on this device as a ScroSync backup (JSON), including private notes in plain text. Keep it safe.</Txt>
         <Button kind="outline" icon="download" label="Export backup" disabled={busy} onPress={() => void exportFile()} />
       </Card>
     </Screen>

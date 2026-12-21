@@ -1,6 +1,6 @@
 import * as z from 'zod';
-import { MappingSchema, type Mapping } from '@stream-sync/core';
-import { Resolver, type MappingCache, type RemoteCatalog, type SearchHit, type TmdbSource } from '@stream-sync/resolver';
+import { MappingSchema, type Mapping } from '@scrosync/core';
+import { Resolver, type MappingCache, type RemoteCatalog, type SearchHit, type TmdbSource } from '@scrosync/resolver';
 import type { Services } from '@/storage/services';
 import { findTitle, refreshMetadata, searchTitleResults } from '@/storage/metadata';
 import { TMDB_TOKEN } from '@/storage/metadataKeys';

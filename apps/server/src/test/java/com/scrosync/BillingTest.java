@@ -1,0 +1,366 @@
+package com.scrosync;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpRequest.BodyPublishers;
+import java.net.http.HttpResponse;
+import java.net.http.HttpResponse.BodyHandlers;
+import java.nio.charset.StandardCharsets;
+import java.time.Instant;
+import java.time.temporal.ChronoUnit;
+import java.util.Base64;
+import java.util.HexFormat;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import javax.crypto.Mac;
+import javax.crypto.spec.SecretKeySpec;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Test;
+
+class BillingTest extends ApiTest {
+
+    private final HttpClient http = HttpClient.newHttpClient();
+
+    @BeforeAll
+    static void providerRoutes() {
+        UpstreamStub.route("POST /dodo/checkouts", "{\"checkout_url\":\"https://checkout.example/session\"}");
+        UpstreamStub.route("POST /dodo/customers/cus_1/customer-portal/session", "{\"link\":\"https://portal.example/session\"}");
+        UpstreamStub.ROUTES.put("POST /iapkit/v1/purchase/verify", (q, body) -> {
+            long expires = System.currentTimeMillis() + 30L * 86_400_000L;
+            if (body.contains("bad-jws")) {
+                return "{\"store\":\"apple\",\"isValid\":false,\"state\":\"INAUTHENTIC\",\"finalVerdict\":true}";
+            }
+            String store = body.contains("\"store\":\"google\"") ? "google" : "apple";
+            if (body.contains("dev.scrosync.hosted.lifetime")) {
+                return """
+                        {"store":"%s","isValid":true,"state":"ENTITLED","productId":"dev.scrosync.hosted.lifetime",
+                         "environment":"Production","commerceEnvironment":"production",
+                         "transactionId":"tx-life","originalTransactionId":"orig-life"}
+                        """.formatted(store);
+            }
+            return """
+                    {"store":"%s","isValid":true,"state":"ENTITLED","productId":"dev.scrosync.hosted.monthly",
+                     "environment":"Production","commerceEnvironment":"production",
+                     "transactionId":"tx-monthly","originalTransactionId":"orig-monthly","expiresAt":%d}
+                    """.formatted(store, expires);
+        });
+        UpstreamStub.ROUTES.put("POST /iapkit/v1/subscriptions/bind-user", (q, body) ->
+                body.contains("other-user-token")
+                        ? "{\"ok\":true,\"bound\":false,\"reason\":\"bound_to_other_user\"}"
+                        : "{\"ok\":true,\"bound\":true,\"reason\":\"bound\"}");
+        UpstreamStub.ROUTES.put("GET /iapkit/v2/subscriptions/entitlements", (q, body) -> {
+            long expires = System.currentTimeMillis() + 30L * 86_400_000L;
+            return """
+                    {"userId":"test","productIds":["dev.scrosync.hosted.monthly"],"environmentScope":"all",
+                     "subscriptions":[{"productId":"dev.scrosync.hosted.monthly","active":true,"expiresAt":%d}]}
+                    """.formatted(expires);
+        });
+    }
+
+    @Test
+    void trialGivesAccessThenExpiresAndBlocksHostedDataApis() throws Exception {
+        var session = register(email());
+        String access = session.get("accessToken").asString();
+        UUID userId = UUID.fromString(session.get("userId").asString());
+
+        var status = call("GET", "/api/v1/billing/status", access, null);
+        assertThat(status.status()).isEqualTo(200);
+        assertThat(status.body().get("hosted").asBoolean()).isTrue();
+        assertThat(status.body().get("hasAccess").asBoolean()).isTrue();
+        assertThat(status.body().get("state").asString()).isEqualTo("TRIALING");
+        assertThat(status.body().get("trialEndsAt").asString()).isNotBlank();
+        assertThat(call("GET", "/api/v1/sync/pull?sinceRev=0&limit=10", access, null).status()).isEqualTo(200);
+
+        db.sql("UPDATE users SET created_at = now() - interval '8 days' WHERE id = :id").param("id", userId).update();
+        var expired = call("GET", "/api/v1/billing/status", access, null);
+        assertThat(expired.body().get("hasAccess").asBoolean()).isFalse();
+        assertThat(expired.body().get("state").asString()).isEqualTo("EXPIRED");
+
+        var blocked = call("GET", "/api/v1/sync/pull?sinceRev=0&limit=10", access, null);
+        assertThat(blocked.status()).isEqualTo(402);
+        assertThat(blocked.body().get("error").asString()).isEqualTo("BILLING_REQUIRED");
+        // Account management and export stay available so users can pay, leave or take their data.
+        assertThat(call("GET", "/api/v1/account", access, null).status()).isEqualTo(200);
+        assertThat(call("GET", "/api/v1/export/json", access, null).status()).isEqualTo(200);
+    }
+
+    @Test
+    void dodoCheckoutWebhooksPortalCancellationAndExpiry() throws Exception {
+        var session = register(email());
+        String access = session.get("accessToken").asString();
+        String userId = session.get("userId").asString();
+        Map<String, Object> checkoutRequest = Map.of("plan", "annual");
+        var checkout = call("POST", "/api/v1/billing/checkout", access, checkoutRequest);
+        assertThat(checkout.status()).as(checkout.body().toString()).isEqualTo(200);
+        assertThat(checkout.body().get("url").asString()).isEqualTo("https://checkout.example/session");
+        var sent = UpstreamStub.sent("POST", "/dodo/checkouts");
+        assertThat(sent).isNotEmpty();
+        var sentBody = json.readTree(sent.getLast().body());
+        assertThat(sentBody.get("product_cart").get(0).get("product_id").asString()).isEqualTo("pdt_annual");
+        assertThat(sentBody.get("metadata").get("user_id").asString()).isEqualTo(userId);
+        assertThat(sentBody.get("metadata").get("plan").asString()).isEqualTo("annual");
+        assertThat(sentBody.get("return_url").asString()).endsWith("/billing?checkout=success");
+
+        DodoTime now = DodoTime.now();
+        Map<String, Object> data = new LinkedHashMap<>();
+        data.put("subscription_id", "sub_1");
+        data.put("status", "active");
+        data.put("product_id", "pdt_annual");
+        data.put("customer", Map.of("customer_id", "cus_1"));
+        data.put("metadata", Map.of("user_id", userId, "plan", "annual"));
+        data.put("next_billing_date", now.plusMonths(1).toString());
+        data.put("cancel_at_next_billing_date", false);
+        var active = dodoWebhook("evt_active_1", "subscription.active", data, now);
+        assertThat(active.status()).as(active.body().toString()).isEqualTo(200);
+
+        var status = call("GET", "/api/v1/billing/status", access, null);
+        assertThat(status.body().get("hasAccess").asBoolean()).isTrue();
+        assertThat(status.body().get("state").asString()).isEqualTo("ACTIVE");
+        assertThat(status.body().get("plan").asString()).isEqualTo("annual");
+        assertThat(status.body().get("provider").asString()).isEqualTo("DODO");
+        assertThat(status.body().get("canManageBilling").asBoolean()).isTrue();
+
+        // Duplicate delivery is acknowledged but not applied twice.
+        assertThat(dodoWebhook("evt_active_1", "subscription.active", data, now).status()).isEqualTo(200);
+        assertThat(db.sql("SELECT count(*) FROM billing_events WHERE event_id = 'evt_active_1'").query(Long.class).single()).isEqualTo(1);
+
+        var portal = call("POST", "/api/v1/billing/portal", access, null);
+        assertThat(portal.status()).isEqualTo(200);
+        assertThat(portal.body().get("url").asString()).isEqualTo("https://portal.example/session");
+
+        // Cancel at period end keeps access until the next billing date.
+        Map<String, Object> cancelled = new LinkedHashMap<>(data);
+        cancelled.put("cancel_at_next_billing_date", true);
+        cancelled.put("status", "cancelled");
+        assertThat(dodoWebhook("evt_cancel_1", "subscription.cancelled", cancelled, now.plusSeconds(1)).status()).isEqualTo(200);
+        var cancelStatus = call("GET", "/api/v1/billing/status", access, null);
+        assertThat(cancelStatus.body().get("hasAccess").asBoolean()).isTrue();
+        assertThat(cancelStatus.body().get("cancelAtPeriodEnd").asBoolean()).isTrue();
+
+        // An out-of-order older event must not overwrite newer state.
+        assertThat(dodoWebhook("evt_old_1", "subscription.active", data, now.minusSeconds(60)).status()).isEqualTo(200);
+        assertThat(call("GET", "/api/v1/billing/status", access, null).body().get("cancelAtPeriodEnd").asBoolean()).isTrue();
+
+        assertThat(dodoWebhook("evt_expired_1", "subscription.expired", data, now.plusSeconds(2)).status()).isEqualTo(200);
+        var expired = call("GET", "/api/v1/billing/status", access, null);
+        assertThat(expired.body().get("hasAccess").asBoolean()).isFalse();
+        assertThat(expired.body().get("state").asString()).isEqualTo("EXPIRED");
+        assertThat(call("GET", "/api/v1/sync/pull?sinceRev=0&limit=10", access, null).status()).isEqualTo(402);
+    }
+
+    @Test
+    void dodoWebhookRejectsBadSignatureAndStaleTimestamp() throws Exception {
+        var session = register(email());
+        String userId = session.get("userId").asString();
+        Map<String, Object> data = Map.of("payment_id", "pay_1", "product_id", "pdt_lifetime",
+                "customer", Map.of("customer_id", "cus_1"),
+                "metadata", Map.of("user_id", userId, "plan", "lifetime"));
+        String body = json.writeValueAsString(Map.of("type", "payment.succeeded", "timestamp", DodoTime.now().toString(), "data", data));
+
+        var unsigned = rawDodo("/api/v1/billing/webhook/dodo", body, "evt_bad", DodoTime.now().epochSecond, "v1,AAAA");
+        assertThat(unsigned.status()).isEqualTo(401);
+        var stale = rawDodo("/api/v1/billing/webhook/dodo", body, "evt_stale", DodoTime.now().epochSecond - 600, null);
+        assertThat(stale.status()).isEqualTo(401);
+        assertThat(stale.body().get("error").asString()).isEqualTo("WEBHOOK_TIMESTAMP_EXPIRED");
+    }
+
+    @Test
+    void lifetimePaymentIsPermanentAndNotOverwrittenBySubscriptionEvents() throws Exception {
+        var session = register(email());
+        String access = session.get("accessToken").asString();
+        String userId = session.get("userId").asString();
+        Map<String, Object> payment = Map.of(
+                "payment_id", "pay_1", "product_id", "pdt_lifetime",
+                "customer", Map.of("customer_id", "cus_life"),
+                "metadata", Map.of("user_id", userId, "plan", "lifetime"));
+        assertThat(dodoWebhook("evt_life_1", "payment.succeeded", payment, DodoTime.now()).status()).isEqualTo(200);
+        var status = call("GET", "/api/v1/billing/status", access, null);
+        assertThat(status.body().get("state").asString()).isEqualTo("LIFETIME");
+        assertThat(status.body().get("lifetime").asBoolean()).isTrue();
+        assertThat(status.body().get("hasAccess").asBoolean()).isTrue();
+        assertThat(call("POST", "/api/v1/billing/checkout", access, Map.of("plan", "monthly")).status()).isEqualTo(409);
+
+        Map<String, Object> sub = Map.of("subscription_id", "sub_x", "product_id", "pdt_monthly",
+                "customer", Map.of("customer_id", "cus_life"),
+                "metadata", Map.of("user_id", userId, "plan", "monthly"),
+                "next_billing_date", DodoTime.now().plusMonths(1).toString());
+        assertThat(dodoWebhook("evt_life_sub", "subscription.active", sub, DodoTime.now().plusSeconds(5)).status()).isEqualTo(200);
+        assertThat(call("GET", "/api/v1/billing/status", access, null).body().get("state").asString()).isEqualTo("LIFETIME");
+    }
+
+    @Test
+    void iapkitConfirmsMonthlyAndLifetimeAndAppliesLifecycleWebhooks() throws Exception {
+        var session = register(email());
+        String access = session.get("accessToken").asString();
+        String userId = session.get("userId").asString();
+
+        var confirm = call("POST", "/api/v1/billing/iap/confirm", access,
+                Map.of("store", "apple", "purchaseToken", "jws-monthly", "productId", "dev.scrosync.hosted.monthly"));
+        assertThat(confirm.status()).as(confirm.body().toString()).isEqualTo(200);
+        assertThat(confirm.body().get("status").asString()).isEqualTo("entitled");
+        var status = call("GET", "/api/v1/billing/status", access, null);
+        assertThat(status.body().get("hasAccess").asBoolean()).isTrue();
+        assertThat(status.body().get("state").asString()).isEqualTo("ACTIVE");
+        assertThat(status.body().get("provider").asString()).isEqualTo("APPLE");
+        assertThat(status.body().get("plan").asString()).isEqualTo("monthly");
+        assertThat(status.body().get("currentPeriodEnd").asString()).isNotBlank();
+
+        // Invalid receipt is rejected without granting.
+        var invalid = call("POST", "/api/v1/billing/iap/confirm", access,
+                Map.of("store", "apple", "purchaseToken", "bad-jws", "productId", "dev.scrosync.hosted.monthly"));
+        assertThat(invalid.status()).isEqualTo(200);
+        assertThat(invalid.body().get("status").asString()).isEqualTo("invalid");
+
+        // IAPKit lifecycle webhook: cancelled at period end keeps access until expiry.
+        long future = System.currentTimeMillis() + 30L * 86_400_000L;
+        Map<String, Object> sub = new LinkedHashMap<>();
+        sub.put("productId", "dev.scrosync.hosted.monthly");
+        sub.put("state", "Active");
+        sub.put("active", true);
+        sub.put("willRenew", false);
+        sub.put("expiresAt", future);
+        Map<String, Object> event = new LinkedHashMap<>();
+        event.put("eventId", "evt_iap_cancel");
+        event.put("eventType", "subscription.canceled");
+        event.put("eventVersion", "1.0");
+        event.put("occurredAt", System.currentTimeMillis());
+        event.put("processedAt", System.currentTimeMillis());
+        event.put("store", "apple");
+        event.put("environment", "production");
+        event.put("userId", userId);
+        event.put("productId", "dev.scrosync.hosted.monthly");
+        event.put("subscription", sub);
+        var hook = iapkitWebhook(json.writeValueAsString(event), "evt_iap_cancel");
+        assertThat(hook.status()).as(hook.body().toString()).isEqualTo(200);
+        var cancelStatus = call("GET", "/api/v1/billing/status", access, null);
+        assertThat(cancelStatus.body().get("hasAccess").asBoolean()).isTrue();
+        assertThat(cancelStatus.body().get("cancelAtPeriodEnd").asBoolean()).isTrue();
+
+        Map<String, Object> revoke = new LinkedHashMap<>(event);
+        revoke.put("eventId", "evt_iap_revoke");
+        revoke.put("eventType", "entitlement.revoked");
+        revoke.put("occurredAt", System.currentTimeMillis() + 1000);
+        revoke.remove("subscription");
+        assertThat(iapkitWebhook(json.writeValueAsString(revoke), "evt_iap_revoke").status()).isEqualTo(200);
+        assertThat(call("GET", "/api/v1/billing/status", access, null).body().get("hasAccess").asBoolean()).isFalse();
+
+        // Google Play lifetime purchase is a one-time grant tied to this user.
+        var lifetime = call("POST", "/api/v1/billing/iap/confirm", access,
+                Map.of("store", "google", "purchaseToken", "google-life", "productId", "dev.scrosync.hosted.lifetime"));
+        assertThat(lifetime.status()).as(lifetime.body().toString()).isEqualTo(200);
+        assertThat(lifetime.body().get("status").asString()).isEqualTo("entitled");
+        var lifeStatus = call("GET", "/api/v1/billing/status", access, null);
+        assertThat(lifeStatus.body().get("state").asString()).isEqualTo("LIFETIME");
+        assertThat(lifeStatus.body().get("provider").asString()).isEqualTo("GOOGLE");
+
+        String otherAccess = accessToken();
+        var conflict = call("POST", "/api/v1/billing/iap/confirm", otherAccess,
+                Map.of("store", "google", "purchaseToken", "google-life", "productId", "dev.scrosync.hosted.lifetime"));
+        assertThat(conflict.status()).isEqualTo(200);
+        assertThat(conflict.body().get("status").asString()).isEqualTo("ownership_conflict");
+    }
+
+    @Test
+    void iapkitWebhookVerifiesSignatureAndTimestamp() throws Exception {
+        Map<String, Object> event = Map.of(
+                "eventId", "evt_bad_sig", "eventType", "entitlement.revoked", "eventVersion", "1.0",
+                "store", "apple", "environment", "production",
+                "userId", UUID.randomUUID().toString(), "productId", "dev.scrosync.hosted.monthly");
+        String body = json.writeValueAsString(event);
+        long now = Instant.now().getEpochSecond();
+        var bad = rawIapkit(body, String.valueOf(now), "v1=" + "0".repeat(64));
+        assertThat(bad.status()).isEqualTo(401);
+        var stale = rawIapkit(body, String.valueOf(now - 600), "v1=" + "0".repeat(64));
+        assertThat(stale.status()).isEqualTo(401);
+        assertThat(stale.body().get("error").asString()).isEqualTo("WEBHOOK_TIMESTAMP_EXPIRED");
+    }
+
+    private Res dodoWebhook(String eventId, String type, Map<String, Object> data, DodoTime at) throws Exception {
+        Map<String, Object> event = new LinkedHashMap<>();
+        event.put("type", type);
+        event.put("timestamp", at.toString());
+        event.put("data", data);
+        String body = json.writeValueAsString(event);
+        return rawDodo("/api/v1/billing/webhook/dodo", body, eventId, at.epochSecond, null);
+    }
+
+    private Res rawDodo(String path, String body, String eventId, long timestamp, String forcedSignature) throws Exception {
+        String signature = forcedSignature != null ? forcedSignature : signDodo(eventId, timestamp, body);
+        HttpRequest request = HttpRequest.newBuilder(URI.create("http://localhost:" + port + path))
+                .header("Content-Type", "application/json")
+                .header("webhook-id", eventId)
+                .header("webhook-timestamp", String.valueOf(timestamp))
+                .header("webhook-signature", signature)
+                .POST(BodyPublishers.ofString(body)).build();
+        HttpResponse<String> response = http.send(request, BodyHandlers.ofString());
+        return new Res(response.statusCode(), json.readTree(response.body().isEmpty() ? "null" : response.body()), response.headers());
+    }
+
+    private Res iapkitWebhook(String body, String eventId) throws Exception {
+        long now = Instant.now().getEpochSecond();
+        return rawIapkit(body, String.valueOf(now), signIapkit(String.valueOf(now), body));
+    }
+
+    private Res rawIapkit(String body, String timestamp, String signature) throws Exception {
+        HttpRequest request = HttpRequest.newBuilder(URI.create("http://localhost:" + port + "/api/v1/billing/webhook/iapkit"))
+                .header("Content-Type", "application/json")
+                .header("openiap-timestamp", timestamp)
+                .header("openiap-signature", signature)
+                .POST(BodyPublishers.ofString(body)).build();
+        HttpResponse<String> response = http.send(request, BodyHandlers.ofString());
+        return new Res(response.statusCode(), json.readTree(response.body().isEmpty() ? "null" : response.body()), response.headers());
+    }
+
+    private static String signDodo(String eventId, long timestamp, String body) throws Exception {
+        Mac mac = Mac.getInstance("HmacSHA256");
+        mac.init(new SecretKeySpec(BillingWebhookKey.RAW.getBytes(StandardCharsets.UTF_8), "HmacSHA256"));
+        mac.update((eventId + "." + timestamp + ".").getBytes(StandardCharsets.UTF_8));
+        mac.update(body.getBytes(StandardCharsets.UTF_8));
+        return "v1," + Base64.getEncoder().encodeToString(mac.doFinal());
+    }
+
+    private static String signIapkit(String timestamp, String body) throws Exception {
+        Mac mac = Mac.getInstance("HmacSHA256");
+        mac.init(new SecretKeySpec(BillingWebhookKey.IAPKIT_SECRET.getBytes(StandardCharsets.UTF_8), "HmacSHA256"));
+        mac.update((timestamp + ".").getBytes(StandardCharsets.UTF_8));
+        mac.update(body.getBytes(StandardCharsets.UTF_8));
+        return "v1=" + HexFormat.of().formatHex(mac.doFinal());
+    }
+
+    /** Small mutable wrapper so test timestamps stay consistent between body and signature. */
+    private static final class DodoTime {
+        final Instant value;
+        final long epochSecond;
+
+        private DodoTime(Instant value) {
+            this.value = value;
+            this.epochSecond = value.getEpochSecond();
+        }
+
+        static DodoTime now() {
+            return new DodoTime(Instant.now());
+        }
+
+        DodoTime plusSeconds(long seconds) {
+            return new DodoTime(value.plusSeconds(seconds));
+        }
+
+        DodoTime minusSeconds(long seconds) {
+            return new DodoTime(value.minusSeconds(seconds));
+        }
+
+        DodoTime plusMonths(long months) {
+            return new DodoTime(value.atOffset(java.time.ZoneOffset.UTC).plusMonths(months).toInstant());
+        }
+
+        @Override
+        public String toString() {
+            return value.toString();
+        }
+    }
+}

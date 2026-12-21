@@ -1,0 +1,179 @@
+package com.scrosync.auth;
+
+import com.fasterxml.jackson.annotation.JsonInclude;
+import com.scrosync.ApiException;
+import com.scrosync.crypto.KeyRing;
+import com.scrosync.crypto.UserDataKeyService;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.time.Duration;
+import java.time.Instant;
+import java.time.OffsetDateTime;
+import java.util.Arrays;
+import java.util.Locale;
+import java.util.Set;
+import java.util.UUID;
+import java.util.stream.Collectors;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.http.HttpStatus;
+import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.security.oauth2.jwt.JwtClaimsSet;
+import org.springframework.security.oauth2.jwt.JwtEncoder;
+import org.springframework.security.oauth2.jwt.JwtEncoderParameters;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+@Service
+public class AuthService {
+
+    static final Duration ACCESS_TTL = Duration.ofMinutes(15);
+    static final Duration REFRESH_TTL = Duration.ofDays(30);
+    static final Duration REUSE_GRACE = Duration.ofSeconds(30);
+
+    /** refreshToken is null when it travels in the HttpOnly cookie instead (web). */
+    public record Session(UUID userId, String accessToken, long expiresIn,
+                          @JsonInclude(JsonInclude.Include.NON_NULL) String refreshToken) {}
+
+    private record Credential(UUID id, String passwordHash) {}
+
+    private record StoredRefresh(UUID id, UUID userId, UUID familyId, OffsetDateTime expiresAt, boolean revoked, boolean justRotated) {}
+
+    private final JdbcClient db;
+    private final PasswordEncoder passwords;
+    private final JwtEncoder jwt;
+    /** Checked against for unknown emails so login timing does not reveal which accounts exist. */
+    private final String dummyHash;
+    private final String registrationMode;
+    private final Set<String> inviteCodes;
+    private final KeyRing keyRing;
+    private final UserDataKeyService dataKeys;
+
+    AuthService(JdbcClient db, PasswordEncoder passwords, JwtEncoder jwt, KeyRing keyRing, UserDataKeyService dataKeys,
+                @Value("${scrosync.registration-mode:OPEN}") String registrationMode,
+                @Value("${scrosync.invite-codes:}") String inviteCodes) {
+        this.db = db;
+        this.passwords = passwords;
+        this.jwt = jwt;
+        this.keyRing = keyRing;
+        this.dataKeys = dataKeys;
+        this.dummyHash = passwords.encode(Tokens.random());
+        this.registrationMode = registrationMode == null ? "OPEN" : registrationMode.trim().toUpperCase(Locale.ROOT);
+        if (!this.registrationMode.equals("OPEN") && !this.registrationMode.equals("INVITE") && !this.registrationMode.equals("CLOSED")) {
+            throw new IllegalStateException("scrosync.registration-mode must be OPEN, INVITE or CLOSED");
+        }
+        this.inviteCodes = Arrays.stream(inviteCodes == null ? new String[0] : inviteCodes.split(","))
+                .map(String::trim).filter(s -> !s.isEmpty()).collect(Collectors.toUnmodifiableSet());
+    }
+
+    @Transactional
+    public Session register(String email, String password, String inviteCode) {
+        if (registrationMode.equals("CLOSED")) throw new ApiException(HttpStatus.FORBIDDEN, "REGISTRATION_CLOSED");
+        if (registrationMode.equals("INVITE") && !validInvite(inviteCode)) {
+            throw new ApiException(HttpStatus.FORBIDDEN, "INVALID_INVITE");
+        }
+        UUID id = UUID.randomUUID();
+        String emailHash = keyRing.emailHash(email);
+        int inserted = db.sql("""
+                        INSERT INTO users (id, email_hash, password_hash)
+                        VALUES (:id, :hash, :passwordHash)
+                        ON CONFLICT (email_hash) DO NOTHING
+                        """)
+                .param("id", id).param("hash", emailHash).param("passwordHash", passwords.encode(password)).update();
+        if (inserted == 0) throw new ApiException(HttpStatus.CONFLICT, "EMAIL_TAKEN");
+        db.sql("INSERT INTO user_sync_state (user_id) VALUES (:id)").param("id", id).update();
+        // DEK row references users, so encrypt the e-mail after the user row exists (same transaction).
+        db.sql("UPDATE users SET email_encrypted = :encrypted WHERE id = :id")
+                .param("encrypted", dataKeys.encryptEmail(id, email)).param("id", id).update();
+        return issue(id, UUID.randomUUID());
+    }
+
+    /** Permanently removes the account and all cascaded data (library, credentials, secrets, tokens). */
+    @Transactional
+    public void deleteAccount(UUID userId, String password) {
+        var credential = db.sql("SELECT id, password_hash FROM users WHERE id = :id")
+                .param("id", userId).query((rs, row) -> new Credential(rs.getObject("id", UUID.class), rs.getString("password_hash"))).optional();
+        boolean ok = credential.isPresent() && passwords.matches(password, credential.get().passwordHash());
+        if (!ok) throw new ApiException(HttpStatus.UNAUTHORIZED, "INVALID_CREDENTIALS");
+        db.sql("DELETE FROM users WHERE id = :id").param("id", userId).update();
+    }
+
+    private boolean validInvite(String inviteCode) {
+        if (inviteCode == null || inviteCode.isBlank() || inviteCodes.isEmpty()) return false;
+        byte[] given = inviteCode.trim().getBytes(StandardCharsets.UTF_8);
+        boolean any = false;
+        for (String code : inviteCodes) {
+            any |= MessageDigest.isEqual(given, code.getBytes(StandardCharsets.UTF_8));
+        }
+        return any;
+    }
+
+    public Session login(String email, String password) {
+        var credential = db.sql("SELECT id, password_hash FROM users WHERE email_hash = :emailHash")
+                .param("emailHash", keyRing.emailHash(email))
+                .query((rs, row) -> new Credential(rs.getObject("id", UUID.class), rs.getString("password_hash"))).optional();
+        boolean ok = passwords.matches(password, credential.map(Credential::passwordHash).orElse(dummyHash));
+        if (credential.isEmpty() || !ok) throw new ApiException(HttpStatus.UNAUTHORIZED, "INVALID_CREDENTIALS");
+        return issue(credential.get().id(), UUID.randomUUID());
+    }
+
+    /**
+     * Rotates a refresh token. Presenting an already-rotated token means it leaked (or two clients share it):
+     * the whole family is revoked, so the attacker's and the victim's copies both die.
+     * Exception: within REUSE_GRACE of the rotation, while its successor is unused, the old token gets another
+     * successor. A reloaded browser tab cancels the in-flight refresh after the server rotated but before the new
+     * cookie landed, and would otherwise sign the user out.
+     * noRollbackFor keeps that revocation committed while the 401 propagates.
+     */
+    @Transactional(noRollbackFor = ApiException.class)
+    public Session refresh(String rawToken) {
+        // FOR UPDATE serializes concurrent use of one token: the loser sees revoked=true and trips reuse detection.
+        var token = db.sql("""
+                        SELECT t.id, t.user_id, t.family_id, t.expires_at, t.revoked,
+                               coalesce(n.created_at > now() - make_interval(secs => :grace) AND NOT n.revoked, false) AS just_rotated
+                        FROM refresh_tokens t LEFT JOIN refresh_tokens n ON n.id = t.replaced_by_id
+                        WHERE t.token_hash = :hash FOR UPDATE OF t""")
+                .param("hash", Tokens.sha256(rawToken)).param("grace", REUSE_GRACE.toSeconds())
+                .query((rs, row) -> new StoredRefresh(
+                        rs.getObject("id", UUID.class), rs.getObject("user_id", UUID.class), rs.getObject("family_id", UUID.class),
+                        rs.getObject("expires_at", OffsetDateTime.class), rs.getBoolean("revoked"), rs.getBoolean("just_rotated"))).optional()
+                .orElseThrow(() -> new ApiException(HttpStatus.UNAUTHORIZED, "INVALID_REFRESH_TOKEN"));
+        if (token.justRotated() && token.expiresAt().isAfter(OffsetDateTime.now())) return issue(token.userId(), token.familyId());
+        if (token.revoked()) {
+            db.sql("UPDATE refresh_tokens SET revoked = true WHERE family_id = :family").param("family", token.familyId()).update();
+            throw new ApiException(HttpStatus.UNAUTHORIZED, "TOKEN_REUSE_DETECTED");
+        }
+        if (token.expiresAt().isBefore(OffsetDateTime.now())) {
+            throw new ApiException(HttpStatus.UNAUTHORIZED, "REFRESH_TOKEN_EXPIRED");
+        }
+        UUID nextId = UUID.randomUUID();
+        db.sql("UPDATE refresh_tokens SET revoked = true, replaced_by_id = :next WHERE id = :id")
+                .param("next", nextId).param("id", token.id()).update();
+        return issue(token.userId(), token.familyId(), nextId);
+    }
+
+    /** Revokes the token's whole family (this device's login). Unknown tokens are ignored. */
+    public void logout(String rawToken) {
+        db.sql("UPDATE refresh_tokens SET revoked = true WHERE family_id = (SELECT family_id FROM refresh_tokens WHERE token_hash = :hash)")
+                .param("hash", Tokens.sha256(rawToken)).update();
+    }
+
+    private Session issue(UUID userId, UUID familyId) {
+        return issue(userId, familyId, UUID.randomUUID());
+    }
+
+    private Session issue(UUID userId, UUID familyId, UUID tokenId) {
+        String refresh = Tokens.random();
+        db.sql("INSERT INTO refresh_tokens (id, user_id, token_hash, family_id, expires_at) VALUES (:id, :user, :hash, :family, :expires)")
+                .param("id", tokenId).param("user", userId).param("hash", Tokens.sha256(refresh))
+                .param("family", familyId).param("expires", OffsetDateTime.now().plus(REFRESH_TTL))
+                .update();
+        Instant now = Instant.now();
+        var claims = JwtClaimsSet.builder()
+                .issuer("scrosync").subject(userId.toString())
+                .issuedAt(now).expiresAt(now.plus(ACCESS_TTL))
+                .build();
+        String access = jwt.encode(JwtEncoderParameters.from(claims)).getTokenValue();
+        return new Session(userId, access, ACCESS_TTL.toSeconds(), refresh);
+    }
+}

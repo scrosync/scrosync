@@ -1,5 +1,5 @@
 {
-  "name": "@stream-sync/resolver",
+  "name": "@scrosync/resolver",
   "version": "0.0.0",
   "private": true,
   "type": "module",
@@ -13,8 +13,8 @@
     "typecheck": "tsc -p ."
   },
   "dependencies": {
-    "@stream-sync/adapters": "workspace:*",
-    "@stream-sync/core": "workspace:*"
+    "@scrosync/adapters": "workspace:*",
+    "@scrosync/core": "workspace:*"
   },
   "devDependencies": {
     "@types/node": "^24",

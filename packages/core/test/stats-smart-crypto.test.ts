@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { computeStats } from '../src/stats';
 import { matchesFilter, parseSmartFilter } from '../src/smartlist';
-import { blind, keysFromMaster, open, seal } from '../src/e2ee';
+import { blind, keysFromMaster, open, openSecret, seal, sealSecret } from '../src/e2ee';
 import type { WatchEvent } from '../src/schemas';
 
 const play = (watchedAt: string, provider: string, mediaType: 'movie' | 'episode', key: string): WatchEvent => ({
@@ -71,6 +71,13 @@ describe('e2ee', () => {
     bytes[bytes.length - 1]! ^= 1;
     expect(() => open(keys, btoa(String.fromCharCode(...bytes)))).toThrow();
     expect(() => open(keysFromMaster(new Uint8Array(32)), sealed)).toThrow();
+  });
+  it('seals named secrets with a separate subkey and binds them to the name', () => {
+    const sealed = sealSecret(keys, 'scrobble-api-token.1', 'super-secret-token');
+    expect(openSecret(keys, 'scrobble-api-token.1', sealed)).toBe('super-secret-token');
+    expect(() => openSecret(keys, 'scrobble-api-token.2', sealed)).toThrow();
+    expect(() => openSecret(keysFromMaster(new Uint8Array(32)), 'scrobble-api-token.1', sealed)).toThrow();
+    expect(() => open(keys, sealed)).toThrow();
   });
   it('blinding is deterministic per key and hides the input', () => {
     expect(blind(keys, 'movie:tmdb:603')).toBe(blind(keys, 'movie:tmdb:603'));

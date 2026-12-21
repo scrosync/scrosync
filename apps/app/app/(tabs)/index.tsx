@@ -1,8 +1,8 @@
 import { useState } from 'react';
 import { Pressable, ScrollView, View } from 'react-native';
 import { router } from 'expo-router';
-import { calendar, showKeyOf, upNext } from '@stream-sync/core';
-import { PROVIDERS } from '@stream-sync/adapters';
+import { calendar, showKeyOf, upNext } from '@scrosync/core';
+import { PROVIDERS } from '@scrosync/adapters';
 import { signedOutProviders } from '@/svod/sync';
 import { Artwork, Avatar, Banner, Button, Card, Divider, Empty, ListRow, Loading, Poster, Progress, Screen, Section, Txt, useToast } from '@/components/ui';
 import { EpisodeSheet } from '@/components/title/EpisodeSheet';

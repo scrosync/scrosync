@@ -1,4 +1,4 @@
-import { SvodItemSchema, type RunResult, type SvodItem } from '@stream-sync/adapters';
+import { SvodItemSchema, type RunResult, type SvodItem } from '@scrosync/adapters';
 import * as z from 'zod';
 import { TransportError, WATCHDOG_MS, type BridgeMessage, type Transport } from './protocol';
 
@@ -20,8 +20,8 @@ const chromeRuntime = (): Runtime | undefined => (globalThis as { chrome?: { run
 const Ping = z.object({ ok: z.literal(true), version: z.string(), granted: z.array(z.string()) });
 
 // Firefox and Safari bridge app pages through a content script using window.postMessage.
-const BRIDGE_REQUEST = '__streamsyncBridgeRequest';
-const BRIDGE_MESSAGE = '__streamsyncBridgeMessage';
+const BRIDGE_REQUEST = '__scrosyncBridgeRequest';
+const BRIDGE_MESSAGE = '__scrosyncBridgeMessage';
 interface Pending {
   resolve: (value: unknown) => void;
   reject: (e: Error) => void;
@@ -81,12 +81,12 @@ function ensureBridgeListener() {
 
 function bridgeSend(msg: { type: 'ping' | 'grant' | 'revoke'; provider?: string }): Promise<unknown> {
   ensureBridgeListener();
-  if (typeof window === 'undefined') return Promise.reject(new TransportError('StreamSync extension not installed', 'unavailable'));
+  if (typeof window === 'undefined') return Promise.reject(new TransportError('ScroSync extension not installed', 'unavailable'));
   const id = newId();
   return new Promise((resolve, reject) => {
     const timer = setTimeout(() => {
       pending.delete(id);
-      reject(new TransportError('StreamSync extension not installed', 'unavailable'));
+      reject(new TransportError('ScroSync extension not installed', 'unavailable'));
     }, 1200);
     pending.set(id, { resolve, reject, timer });
     window.postMessage({ [BRIDGE_REQUEST]: true, id, ...msg }, globalThis.location.origin);
@@ -95,7 +95,7 @@ function bridgeSend(msg: { type: 'ping' | 'grant' | 'revoke'; provider?: string 
 
 function bridgeRun(req: Parameters<Transport['run']>[0], onChunk: (items: SvodItem[]) => void): Promise<RunResult> {
   ensureBridgeListener();
-  if (typeof window === 'undefined') return Promise.reject(new TransportError('StreamSync extension not installed', 'unavailable'));
+  if (typeof window === 'undefined') return Promise.reject(new TransportError('ScroSync extension not installed', 'unavailable'));
   const id = newId();
   return new Promise((resolve, reject) => {
     const timer = setTimeout(() => {

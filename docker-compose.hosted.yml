@@ -1,0 +1,128 @@
+# Hosted / direct-port production: Postgres + OpenBao (KMS) + Spring Boot API. NO Caddy, NO bundled static web.
+# The platform ingress (Cloud Run, Render, Fly, Railway, Koyeb) or your existing reverse proxy handles TLS.
+# Build and serve apps/app/dist (Expo web) separately on a CDN/static host, or put it behind the same proxy.
+#
+#   cp .env.example .env
+#   docker compose -f docker-compose.hosted.yml up -d --build
+#
+# API listens on PORT (default 8080). Health probe: GET /healthz.
+# OpenBao Transit is the default KMS; set SCROSYNC_KMS_PROVIDER=LOCAL only for local dev.
+services:
+  db:
+    image: postgres:18-alpine
+    environment:
+      POSTGRES_DB: scrosync
+      POSTGRES_USER: scrosync
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+    command:
+      - postgres
+      - -c
+      - log_statement=none
+      - -c
+      - log_min_duration_statement=-1
+      - -c
+      - log_connections=off
+      - -c
+      - log_disconnections=off
+      - -c
+      - log_min_error_statement=PANIC
+    volumes:
+      - db:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U scrosync -d scrosync"]
+      interval: 5s
+      retries: 20
+    restart: unless-stopped
+    logging:
+      driver: none
+
+  openbao:
+    image: quay.io/openbao/openbao:2.7.4
+    user: "0:0"
+    entrypoint: ["/bin/sh", "/openbao/start.sh"]
+    environment:
+      BAO_ADDR: http://127.0.0.1:8200
+    volumes:
+      - ./deploy/openbao/config.hcl:/openbao/config.hcl:ro
+      - ./deploy/openbao/start.sh:/openbao/start.sh:ro
+      - openbao-data:/openbao/file
+      - openbao-keys:/openbao/keys
+    healthcheck:
+      test: ["CMD-SHELL", "bao status >/dev/null 2>&1 && test -s /openbao/keys/app-token"]
+      interval: 5s
+      timeout: 3s
+      retries: 24
+      start_period: 20s
+    restart: unless-stopped
+    logging:
+      driver: none
+
+  server:
+    build: apps/server
+    depends_on:
+      db:
+        condition: service_healthy
+      openbao:
+        condition: service_healthy
+    environment:
+      PORT: ${PORT:-8080}
+      SPRING_DATASOURCE_URL: jdbc:postgresql://db:5432/scrosync
+      SPRING_DATASOURCE_USERNAME: scrosync
+      SPRING_DATASOURCE_PASSWORD: ${POSTGRES_PASSWORD}
+      SCROSYNC_MASTER_KEY: ${SCROSYNC_MASTER_KEY:-}
+      SCROSYNC_MASTER_KEYS: ${SCROSYNC_MASTER_KEYS:-}
+      SCROSYNC_EMAIL_PEPPER: ${SCROSYNC_EMAIL_PEPPER:?set SCROSYNC_EMAIL_PEPPER in .env}
+      SCROSYNC_JWT_KEY: ${SCROSYNC_JWT_KEY:-}
+      SCROSYNC_JWT_KEY_B64: ${SCROSYNC_JWT_KEY_B64:-}
+      SCROSYNC_ROLE: ${SCROSYNC_ROLE:-ALL}
+      SCROSYNC_KMS_PROVIDER: ${SCROSYNC_KMS_PROVIDER:-OPENBAO}
+      SCROSYNC_KMS_URL: ${SCROSYNC_KMS_URL:-http://openbao:8200}
+      SCROSYNC_KMS_TOKEN_FILE: ${SCROSYNC_KMS_TOKEN_FILE:-/openbao/keys/app-token}
+      SCROSYNC_KMS_TRANSIT_KEY: ${SCROSYNC_KMS_TRANSIT_KEY:-scrosync-dek}
+      SCROSYNC_KMS_MOUNT: ${SCROSYNC_KMS_MOUNT:-transit}
+      SCROSYNC_KMS_KEY_ID: ${SCROSYNC_KMS_KEY_ID:-}
+      SCROSYNC_KMS_REGION: ${SCROSYNC_KMS_REGION:-}
+      SCROSYNC_KMS_ENDPOINT: ${SCROSYNC_KMS_ENDPOINT:-}
+      SCROSYNC_KMS_ACCESS_KEY: ${SCROSYNC_KMS_ACCESS_KEY:-}
+      SCROSYNC_KMS_SECRET_KEY: ${SCROSYNC_KMS_SECRET_KEY:-}
+      SCROSYNC_KMS_SESSION_TOKEN: ${SCROSYNC_KMS_SESSION_TOKEN:-}
+      SCROSYNC_ACTIVE_KEY_ID: ${SCROSYNC_ACTIVE_KEY_ID:-}
+      SCROSYNC_REGISTRATION_MODE: ${SCROSYNC_REGISTRATION_MODE:-OPEN}
+      SCROSYNC_INVITE_CODES: ${SCROSYNC_INVITE_CODES:-}
+      SCROSYNC_AUTH_RATE_LIMIT_PER_MINUTE: ${SCROSYNC_AUTH_RATE_LIMIT_PER_MINUTE:-30}
+      # Hosted-only billing. Self-hosted compose does not set these.
+      SCROSYNC_HOSTED: "true"
+      SCROSYNC_APP_URL: ${SCROSYNC_APP_URL:-}
+      SCROSYNC_BILLING_TRIAL_DAYS: ${SCROSYNC_BILLING_TRIAL_DAYS:-7}
+      DODO_PAYMENTS_API_KEY: ${DODO_PAYMENTS_API_KEY:-}
+      DODO_PAYMENTS_WEBHOOK_KEY: ${DODO_PAYMENTS_WEBHOOK_KEY:-}
+      DODO_PAYMENTS_BASE_URL: ${DODO_PAYMENTS_BASE_URL:-https://live.dodopayments.com}
+      DODO_PRODUCT_ID_MONTHLY: ${DODO_PRODUCT_ID_MONTHLY:-}
+      DODO_PRODUCT_ID_ANNUAL: ${DODO_PRODUCT_ID_ANNUAL:-}
+      DODO_PRODUCT_ID_LIFETIME: ${DODO_PRODUCT_ID_LIFETIME:-}
+      IAPKIT_BASE_URL: ${IAPKIT_BASE_URL:-https://kit.openiap.dev}
+      IAPKIT_SECRET_KEY: ${IAPKIT_SECRET_KEY:-}
+      IAPKIT_WEBHOOK_SECRET: ${IAPKIT_WEBHOOK_SECRET:-}
+      IAPKIT_PRODUCT_MONTHLY: ${IAPKIT_PRODUCT_MONTHLY:-}
+      IAPKIT_PRODUCT_LIFETIME: ${IAPKIT_PRODUCT_LIFETIME:-}
+      IAPKIT_ACCEPT_SANDBOX: ${IAPKIT_ACCEPT_SANDBOX:-false}
+      SCROSYNC_TRAKT_CLIENT_ID: ${SCROSYNC_TRAKT_CLIENT_ID:-}
+      SCROSYNC_TRAKT_CLIENT_SECRET: ${SCROSYNC_TRAKT_CLIENT_SECRET:-}
+      SCROSYNC_SIMKL_CLIENT_ID: ${SCROSYNC_SIMKL_CLIENT_ID:-}
+      SCROSYNC_ANILIST_CLIENT_ID: ${SCROSYNC_ANILIST_CLIENT_ID:-}
+      # Public web origin if the Expo web app is served from a different domain than the API.
+      SCROSYNC_CORS_ALLOWED_ORIGINS: ${SCROSYNC_CORS_ALLOWED_ORIGINS:-}
+    ports:
+      - "${PORT:-8080}:${PORT:-8080}"
+    volumes:
+      - openbao-keys:/openbao/keys:ro
+    restart: unless-stopped
+    logging:
+      driver: none
+    ulimits:
+      core: 0
+
+volumes:
+  db:
+  openbao-data:
+  openbao-keys:

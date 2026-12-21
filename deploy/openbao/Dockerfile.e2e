@@ -1,0 +1,7 @@
+# E2E OpenBao image: copies the bundled config and init script so it works with a remote Docker daemon too.
+FROM quay.io/openbao/openbao:2.7.4
+USER 0:0
+COPY config.hcl /openbao/config.hcl
+COPY start.sh /openbao/start.sh
+RUN chmod 755 /openbao/start.sh
+ENTRYPOINT ["/bin/sh", "/openbao/start.sh"]

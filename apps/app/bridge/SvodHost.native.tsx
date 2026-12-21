@@ -2,8 +2,8 @@ import { useEffect, useRef, useSyncExternalStore } from 'react';
 import { AppState, Modal, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import WebView, { type WebViewMessageEvent, type WebViewNavigation } from 'react-native-webview';
-import bundle from '@stream-sync/adapters/bundle';
-import { PROVIDERS, SvodItemSchema } from '@stream-sync/adapters';
+import bundle from '@scrosync/adapters/bundle';
+import { PROVIDERS, SvodItemSchema } from '@scrosync/adapters';
 import * as z from 'zod';
 import { Button, Row, Txt } from '@/components/ui';
 import { TransportError, WATCHDOG_MS, pageScript, type BridgeMessage } from './protocol';
@@ -94,7 +94,7 @@ function LoginModal({ provider, onDone }: { provider: string; onDone: () => void
     <Modal visible animationType="slide" onRequestClose={onDone}>
       <SafeAreaView className="flex-1 bg-bg">
         <Row className="flex-nowrap justify-between border-b border-border px-4 py-2.5">
-          <Txt variant="sub" className="flex-1">Sign in to {config.name}, pick your profile, then tap Done. StreamSync never sees your password.</Txt>
+          <Txt variant="sub" className="flex-1">Sign in to {config.name}, pick your profile, then tap Done. ScroSync never sees your password.</Txt>
           <Button label="Done" size="sm" onPress={onDone} />
         </Row>
         <WebView<object> source={{ uri: config.loginUrl }} style={{ flex: 1 }} setSupportMultipleWindows={false} />

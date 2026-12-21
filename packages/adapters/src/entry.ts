@@ -1,4 +1,4 @@
-import { sha256Hex } from '@stream-sync/core/ids';
+import { sha256Hex } from '@scrosync/core/ids';
 import { PROVIDERS } from './config';
 import { SecurityViolationError } from './errors';
 import { registry } from './registry';
@@ -10,7 +10,7 @@ const pageFetch: typeof fetch = globalThis.fetch.bind(globalThis);
 export type InvokeOptions = Pick<RunOptions, 'mode' | 'checkpointJson' | 'prevSnapshot' | 'emit'>;
 
 /**
- * IIFE entry (global StreamSyncAdapters), executed identically in the mobile hidden WebView and in the extension's
+ * IIFE entry (global ScroSyncAdapters), executed identically in the mobile hidden WebView and in the extension's
  * MAIN-world script. The transport supplies emit() for the 50-item chunks.
  */
 export async function run(provider: string, opts: InvokeOptions): Promise<RunResult> {

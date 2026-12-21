@@ -1,6 +1,6 @@
 import { View } from 'react-native';
 import { router } from 'expo-router';
-import { calendar } from '@stream-sync/core';
+import { calendar } from '@scrosync/core';
 import { Badge, Card, Empty, Loading, Poster, Screen, Txt } from '@/components/ui';
 import { today, useLibrary, useServices } from '@/storage/ServicesProvider';
 

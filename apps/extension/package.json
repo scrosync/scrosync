@@ -1,20 +1,20 @@
 {
-  "name": "@stream-sync/extension",
+  "name": "@scrosync/extension",
   "version": "0.1.0",
   "private": true,
   "type": "module",
   "scripts": {
-    "build": "node build.mjs",
-    "build:chrome": "node build.mjs chrome",
-    "build:firefox": "node build.mjs firefox",
-    "build:safari": "node build.mjs safari",
-    "build:all": "node build.mjs all",
+    "build": "bun build.mjs",
+    "build:chrome": "bun build.mjs chrome",
+    "build:firefox": "bun build.mjs firefox",
+    "build:safari": "bun build.mjs safari",
+    "build:all": "bun build.mjs all",
     "safari:project": "sh ./safari.sh",
     "test": "vitest run",
     "typecheck": "tsc -p ."
   },
   "dependencies": {
-    "@stream-sync/adapters": "workspace:*"
+    "@scrosync/adapters": "workspace:*"
   },
   "devDependencies": {
     "@types/chrome": "^0.1.0",

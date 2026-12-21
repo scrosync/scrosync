@@ -1,8 +1,12 @@
-import { View } from 'react-native';
-import { router } from 'expo-router';
+import { useCallback, useState } from 'react';
+import { Linking, View } from 'react-native';
+import { router, useFocusEffect } from 'expo-router';
+import type { BillingStatus } from '@scrosync/core';
 import { Avatar, Card, Divider, ListRow, Screen, Section, Txt } from '@/components/ui';
+import { fetchBillingStatus, statusSummary } from '@/lib/billing';
+import { SPONSORS_URL } from '@/lib/links';
 import { statsOf } from '@/lib/media';
-import { today, timeZone, useLibrary, useLive } from '@/storage/ServicesProvider';
+import { today, timeZone, useLibrary, useLive, useServices } from '@/storage/ServicesProvider';
 
 function syncedAgo(iso: string | null | undefined): string {
   if (!iso) return 'Not synced yet';
@@ -17,6 +21,19 @@ function syncedAgo(iso: string | null | undefined): string {
 }
 
 export default function You() {
+  const s = useServices();
+  const [billing, setBilling] = useState<BillingStatus | null | undefined>(undefined);
+  useFocusEffect(
+    useCallback(() => {
+      let alive = true;
+      void fetchBillingStatus({ api: s.api })
+        .then((next) => alive && setBilling(next))
+        .catch(() => alive && setBilling(null));
+      return () => {
+        alive = false;
+      };
+    }, [s.api]),
+  );
   const account = useLive((s) => s.store.getMeta('account'));
   const lastSyncAt = useLive((s) => s.store.getMeta('lastSyncAt'));
   const review = useLive((s) => s.store.allDocs('match_review').then((d) => d.length));
@@ -51,9 +68,9 @@ export default function You() {
       <Card padded={false}>
         <ListRow title="Streaming services" icon="tv" tile="red" right="chevron" onPress={() => router.push('/providers')} />
         <Divider inset={58} />
-        <ListRow title="Integrations" sub="Stremio, Jellyfin, Plex, Emby, Kodi" icon="plug" tile="blue" right="chevron" onPress={() => router.push('/integrations')} />
+        <ListRow title="Integrations" sub="Stremio, media servers, trackers" icon="plug" tile="blue" right="chevron" onPress={() => router.push('/integrations')} />
         <Divider inset={58} />
-        <ListRow title="Import / export" sub="Trakt, Letterboxd, IMDb" icon="download" tile="green" right="chevron" onPress={() => router.push('/import')} />
+        <ListRow title="Import / export" sub="Trakt, Letterboxd, IMDb, MyDramaList" icon="download" tile="green" right="chevron" onPress={() => router.push('/import')} />
         <Divider inset={58} />
         <ListRow
           title="Match review"
@@ -66,6 +83,28 @@ export default function You() {
         <ListRow title="Settings" sub="Privacy, passphrase, account" icon="settings" tile="gray" right="chevron" onPress={() => router.push('/settings')} />
         <Divider inset={58} />
         <ListRow title="Diagnostics" icon="info" tile="violet" right="chevron" onPress={() => router.push('/diagnostics')} />
+        {billing?.hosted ? (
+          <>
+            <Divider inset={58} />
+            <ListRow
+              title="Hosted plan"
+              sub={statusSummary(billing)}
+              icon="credit-card"
+              tile={billing.hasAccess ? 'green' : 'orange'}
+              right="chevron"
+              onPress={() => router.push('/billing')}
+            />
+          </>
+        ) : null}
+        <Divider inset={58} />
+        <ListRow
+          title="Support ScroSync"
+          sub="Sponsor on GitHub"
+          icon="star"
+          tile="accent"
+          right="chevron"
+          onPress={() => void Linking.openURL(SPONSORS_URL)}
+        />
       </Card>
     </Screen>
   );

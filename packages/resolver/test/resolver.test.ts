@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import type { SvodItem } from '@stream-sync/adapters';
-import { Library, LocalStore, type Mapping } from '@stream-sync/core';
+import type { SvodItem } from '@scrosync/adapters';
+import { Library, LocalStore, type Mapping } from '@scrosync/core';
 import { nodeDriver } from '../../core/test/nodeDriver';
 import { AUTO_ACCEPT, REVIEW, Resolver, ingest, matchEpisode, resolveReview, normalize, score, type SearchHit, type TitleDetails, type TmdbSource } from '../src';
 

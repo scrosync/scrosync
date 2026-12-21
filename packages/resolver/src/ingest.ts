@@ -1,5 +1,5 @@
-import type { SvodItem } from '@stream-sync/adapters';
-import { svodEventId, type Library, type LocalStore, type MediaState, type WatchEvent } from '@stream-sync/core';
+import type { SvodItem } from '@scrosync/adapters';
+import { svodEventId, type Library, type LocalStore, type MediaState, type WatchEvent } from '@scrosync/core';
 import { titleKey, type Candidate, type Resolution, type Resolver } from './resolver';
 
 /** One Match Review inbox entry per provider title, holding every unresolved play of it. */

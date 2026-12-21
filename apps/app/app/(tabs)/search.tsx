@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { Pressable, ScrollView, View } from 'react-native';
 import { router } from 'expo-router';
 import { z } from 'zod';
-import { showKeyOf } from '@stream-sync/core';
+import { showKeyOf } from '@scrosync/core';
 import { Avatar, Badge, Button, Card, Divider, Empty, Field, Icon, Poster, Screen, Section, Segmented, Txt, useTheme, useToast } from '@/components/ui';
 import { idsOf, libraryEntries } from '@/lib/media';
 import { searchPeople, searchTitles, trending as fetchTrending } from '@/storage/metadata';

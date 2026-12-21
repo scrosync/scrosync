@@ -1,0 +1,76 @@
+# Full-stack E2E test stack: actual Postgres, OpenBao Transit, native ScroSync server and Jellyfin.
+# Driven by scripts/e2e-stack.mjs. Not for production.
+services:
+  db:
+    image: postgres:18-alpine
+    environment:
+      POSTGRES_DB: scrosync
+      POSTGRES_USER: scrosync
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-scrosync-e2e-db}
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U scrosync -d scrosync"]
+      interval: 2s
+      retries: 30
+
+  openbao:
+    build:
+      context: deploy/openbao
+      dockerfile: Dockerfile.e2e
+    environment:
+      BAO_ADDR: http://127.0.0.1:8200
+    volumes:
+      - openbao-data:/openbao/file
+      - openbao-keys:/openbao/keys
+    healthcheck:
+      test: ["CMD-SHELL", "bao status >/dev/null 2>&1 && test -s /openbao/keys/app-token"]
+      interval: 2s
+      timeout: 3s
+      retries: 60
+      start_period: 5s
+
+  server:
+    build: apps/server
+    image: scrosync-server:e2e
+    depends_on:
+      db:
+        condition: service_healthy
+      openbao:
+        condition: service_healthy
+    environment:
+      PORT: 8080
+      SPRING_DATASOURCE_URL: jdbc:postgresql://db:5432/scrosync
+      SPRING_DATASOURCE_USERNAME: scrosync
+      SPRING_DATASOURCE_PASSWORD: ${POSTGRES_PASSWORD:-scrosync-e2e-db}
+      SCROSYNC_EMAIL_PEPPER: e2e-email-pepper-long-random-value
+      SCROSYNC_AUTH_RATE_LIMIT_PER_MINUTE: 1000
+      SCROSYNC_ROLE: ALL
+      SCROSYNC_KMS_PROVIDER: OPENBAO
+      SCROSYNC_KMS_URL: http://openbao:8200
+      SCROSYNC_KMS_TOKEN_FILE: /openbao/keys/app-token
+      SCROSYNC_KMS_TRANSIT_KEY: scrosync-dek
+      SCROSYNC_KMS_MOUNT: transit
+      SCROSYNC_HOSTED: "true"
+      SCROSYNC_APP_URL: http://localhost:${E2E_API_PORT:-18090}
+      SCROSYNC_BILLING_TRIAL_DAYS: 7
+      DODO_PAYMENTS_WEBHOOK_KEY: ${DODO_PAYMENTS_WEBHOOK_KEY:?set in e2e script}
+      DODO_PRODUCT_ID_MONTHLY: pdt_e2e_monthly
+      DODO_PRODUCT_ID_ANNUAL: pdt_e2e_annual
+      DODO_PRODUCT_ID_LIFETIME: pdt_e2e_lifetime
+      IAPKIT_WEBHOOK_SECRET: ${IAPKIT_WEBHOOK_SECRET:?set in e2e script}
+      IAPKIT_PRODUCT_MONTHLY: dev.scrosync.hosted.monthly
+      IAPKIT_PRODUCT_LIFETIME: dev.scrosync.hosted.lifetime
+    volumes:
+      - openbao-keys:/openbao/keys:ro
+    ports:
+      - "${E2E_API_PORT:-18090}:8080"
+
+  jellyfin:
+    image: jellyfin/jellyfin:latest
+    environment:
+      JELLYFIN_PublishedServerUrl: http://localhost:${E2E_JELLYFIN_PORT:-18096}
+    ports:
+      - "${E2E_JELLYFIN_PORT:-18096}:8096"
+
+volumes:
+  openbao-data:
+  openbao-keys:

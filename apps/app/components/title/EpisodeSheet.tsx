@@ -30,7 +30,7 @@ export function EpisodeSheet({ showKey, season, episode, onClose, fromDetail }: 
     showTitle,
     ep?.airDate ? (aired ? ep.airDate : `Airs ${ep.airDate}`) : null,
     aired && (ep?.runtime ?? meta?.runtimeMins) ? `${ep?.runtime ?? meta?.runtimeMins} min` : null,
-    d?.rating ? `TMDB ${d.rating}` : null,
+    d?.rating ? `Rating ${d.rating}` : null,
   ]
     .filter(Boolean)
     .join(' · ');

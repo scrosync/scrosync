@@ -17,6 +17,8 @@ export interface Keys {
   enc: Uint8Array;
   /** HMAC key that blinds row keys in Strict E2EE mode, so the server cannot read canonical ids. */
   blind: Uint8Array;
+  /** Separate XChaCha20-Poly1305 key for named client-sealed user secrets. */
+  secrets: Uint8Array;
 }
 
 export const newSalt = (): Uint8Array => randomBytes(16);
@@ -32,8 +34,9 @@ export async function deriveKeys(passphrase: string, salt: Uint8Array): Promise<
 
 export function keysFromMaster(master: Uint8Array): Keys {
   return {
-    enc: hkdf(sha256, master, undefined, utf8ToBytes('streamsync/enc'), 32),
-    blind: hkdf(sha256, master, undefined, utf8ToBytes('streamsync/blind'), 32),
+    enc: hkdf(sha256, master, undefined, utf8ToBytes('scrosync/enc'), 32),
+    blind: hkdf(sha256, master, undefined, utf8ToBytes('scrosync/blind'), 32),
+    secrets: hkdf(sha256, master, undefined, utf8ToBytes('scrosync/secrets'), 32),
   };
 }
 
@@ -50,6 +53,19 @@ export function open(keys: Keys, sealed: string): string {
 }
 
 export const blind = (keys: Keys, value: string): string => bytesToHex(hmac(sha256, keys.blind, utf8ToBytes(value)));
+
+/** Named client secret: separate HKDF subkey + AAD binding so a blob cannot be swapped between fields. */
+const secretAad = (name: string) => utf8ToBytes(`scrosync/secret/v1/${name}`);
+
+export function sealSecret(keys: Keys, name: string, plaintext: string): string {
+  const nonce = randomBytes(NONCE);
+  return toBase64(concatBytes(nonce, xchacha20poly1305(keys.secrets, nonce, secretAad(name)).encrypt(utf8ToBytes(plaintext))));
+}
+
+export function openSecret(keys: Keys, name: string, sealed: string): string {
+  const all = fromBase64(sealed);
+  return bytesToUtf8(xchacha20poly1305(keys.secrets, all.subarray(0, NONCE), secretAad(name)).decrypt(all.subarray(NONCE)));
+}
 
 export function toBase64(bytes: Uint8Array): string {
   let s = '';

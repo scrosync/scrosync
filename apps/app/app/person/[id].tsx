@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { Pressable, useWindowDimensions, View } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
 import { z } from 'zod';
-import { showKeyOf } from '@stream-sync/core';
+import { showKeyOf } from '@scrosync/core';
 import { Avatar, Badge, Chip, Chips, Empty, Loading, Poster, Row, Screen, Txt } from '@/components/ui';
 import { personDetail } from '@/storage/metadata';
 import { useLibrary, useLive } from '@/storage/ServicesProvider';

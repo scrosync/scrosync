@@ -15,7 +15,7 @@ describe('in-page IIFE bundle', () => {
     const ctx = createContext({ ...sandbox, globalThis: undefined });
     runInContext('globalThis = this;', ctx);
     runInContext(code, ctx);
-    const api = runInContext('StreamSyncAdapters', ctx);
+    const api = runInContext('ScroSyncAdapters', ctx);
     expect(Object.keys(api).sort()).toEqual(['providers', 'run']);
     expect(api.providers()).toEqual(['netflix', 'primevideo', 'crunchyroll', 'youtube', 'jiohotstar', 'disneyplus', 'sonyliv', 'zee5', 'max', 'appletv']);
     await expect(api.run('nope', { mode: 'incremental', emit: () => {} })).rejects.toThrow(/no adapter/);

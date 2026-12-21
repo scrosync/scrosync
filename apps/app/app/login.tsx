@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Pressable, View } from 'react-native';
 import { Redirect } from 'expo-router';
-import { ApiError } from '@stream-sync/core';
+import { ApiError } from '@scrosync/core';
 import { Button, Field, Icon, Illustration, Screen, Segmented, Txt, useTheme } from '@/components/ui';
 import { useServices } from '@/storage/ServicesProvider';
 
@@ -11,6 +11,7 @@ export default function Login() {
   const [server, setServer] = useState(s.serverUrl);
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [invite, setInvite] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [mode, setMode] = useState(0);
@@ -24,7 +25,7 @@ export default function Login() {
     setError(null);
     try {
       const target = server.trim() !== s.serverUrl ? await s.setServerUrl(server.trim()) : s;
-      await target.api.signIn(email.trim(), password, register);
+      await target.api.signIn(email.trim(), password, register, register && invite.trim() ? invite.trim() : undefined);
       if (register) setCreated(true);
       await s.markSignedIn(email.trim());
     } catch (e) {
@@ -38,7 +39,7 @@ export default function Login() {
 
   return (
     <Screen hero={<Illustration name="welcome" />}>
-      <Txt variant="largeTitle">StreamSync</Txt>
+      <Txt variant="largeTitle">ScroSync</Txt>
       <Txt tone="muted">Everything you watch, in one place.</Txt>
       <Segmented items={['Create account', 'Sign in']} value={mode} onChange={setMode} />
       <Field testID="login-email" label="Email" icon="mail" value={email} onChangeText={setEmail} autoCapitalize="none" autoComplete="email" keyboardType="email-address" textContentType="username" />
@@ -53,6 +54,17 @@ export default function Login() {
         textContentType="password"
         onSubmitEditing={() => void submit(mode === 0)}
       />
+      {mode === 0 ? (
+        <Field
+          testID="login-invite"
+          label="Invite code (if required)"
+          icon="key-round"
+          value={invite}
+          onChangeText={setInvite}
+          autoCapitalize="none"
+          autoCorrect={false}
+        />
+      ) : null}
       <Pressable
         testID="login-advanced"
         onPress={() => setAdvanced(!advanced)}
@@ -76,6 +88,9 @@ export default function Login() {
         disabled={busy || !email || (mode === 0 ? password.length < 12 : !password)}
         busy={busy}
       />
+      <Txt variant="sub" tone="muted">
+        This application uses TMDB and the TMDB APIs but is not endorsed, certified, or otherwise approved by TMDB. TV data from TVmaze and Wikipedia summaries are licensed under CC BY-SA 4.0; Wikidata data is CC0.
+      </Txt>
     </Screen>
   );
 }

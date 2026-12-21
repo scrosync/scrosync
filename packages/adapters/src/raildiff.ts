@@ -1,4 +1,4 @@
-import { svodEventId } from '@stream-sync/core/ids';
+import { svodEventId } from '@scrosync/core/ids';
 import type { RailItem, RailSnapshot, SvodItem } from './types';
 
 export const PRESENT_COMPLETE_PCT = 85;

@@ -7,7 +7,7 @@ import { createServices } from './services';
  * Headless SQLite <-> server JSON delta sync only. Never mounts a WebView: SVOD extraction is foreground-only
  * (invariant 2), because iOS/Android background workers cannot host one reliably.
  */
-export const SYNC_TASK = 'streamsync-delta-sync';
+export const SYNC_TASK = 'scrosync-delta-sync';
 
 TaskManager.defineTask(SYNC_TASK, async () => {
   try {

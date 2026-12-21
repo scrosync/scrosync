@@ -1,9 +1,10 @@
 plugins {
     java
     id("org.springframework.boot") version "4.2.0"
+    id("org.graalvm.buildtools.native") version "1.1.21"
 }
 
-group = "com.streamsync"
+group = "com.scrosync"
 
 java {
     toolchain {
@@ -38,5 +39,18 @@ tasks.test {
     testLogging {
         events("passed", "failed", "skipped")
         exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
+    }
+}
+
+graalvmNative {
+    binaries {
+        named("main") {
+            imageName.set("scrosync-server")
+            mainClass.set("com.scrosync.ScroSyncApplication")
+            // Outbound connectors (Jellyfin/Plex/Stremio/Trakt) need HTTPS in native mode.
+            buildArgs.add("--enable-url-protocols=http,https")
+            // Flyway scans migrations from the classpath at runtime; include them in the native image.
+            buildArgs.add("-H:IncludeResources=db/migration/.*")
+        }
     }
 }

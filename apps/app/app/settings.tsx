@@ -1,10 +1,13 @@
 import { useEffect, useState } from 'react';
 import { router } from 'expo-router';
-import { ApiError, type Account } from '@stream-sync/core';
+import { Linking } from 'react-native';
+import { Image } from 'expo-image';
+import { ApiError, type Account } from '@scrosync/core';
 import { Button, Card, Field, Icon, Loading, Row, Screen, Section, Segmented, Txt, useTheme } from '@/components/ui';
 import { confirm } from '@/lib/media';
+import { SPONSORS_URL } from '@/lib/links';
 import { setPassphrase, setPrivacyMode } from '@/lib/privacy';
-import { localApiKeys, saveApiKey } from '@/storage/metadataKeys';
+import { localApiKeys, saveTmdbToken } from '@/storage/metadataKeys';
 import { useLive, useServices } from '@/storage/ServicesProvider';
 
 export default function Settings() {
@@ -16,15 +19,14 @@ export default function Settings() {
   const [msg, setMsg] = useState<string | null>(null);
   const [, rerender] = useState(0);
   const [tmdb, setTmdb] = useState('');
-  const [omdb, setOmdb] = useState('');
   const [hasTmdb, setHasTmdb] = useState(false);
-  const [hasOmdb, setHasOmdb] = useState(false);
+  const [deletePass, setDeletePass] = useState('');
   const themePref = useLive((x) => x.store.getMeta('themePreference'));
+  const hosted = useLive((x) => x.store.getMeta('hosted'));
   const themeIndex = themePref === 'light' ? 1 : themePref === 'dark' ? 2 : 0;
   const loadKeys = () =>
     void localApiKeys().then((k) => {
       setHasTmdb(!!k.tmdbToken);
-      setHasOmdb(!!k.omdbKey);
     });
   useEffect(() => loadKeys(), []);
 
@@ -117,8 +119,13 @@ export default function Settings() {
 
       <Section title="Metadata & API keys" />
       <Card>
+        {hosted === '1' && !hasTmdb ? (
+          <Txt variant="sub" tone="danger">
+            Hosted ScroSync requires your own TMDB read access token. Add it to unlock the app.
+          </Txt>
+        ) : null}
         <Txt variant="sub" tone="muted">
-          Metadata is fetched on this device, never by your server. With a TMDB read access token, search, matching and details come from TMDB. Without one, search and matching fall back to Wikidata and TVmaze, and title details are hidden.
+          Metadata is fetched on this device, never by your server. With a TMDB read access token, search, matching and details come from TMDB. Hosted accounts must add their own token; self-hosted deployments without one fall back to Wikidata, TVmaze and Wikipedia.
         </Txt>
         <Field icon="key-round" label={hasTmdb ? 'TMDB token (saved)' : 'TMDB read access token'} value={tmdb} onChangeText={setTmdb} secureTextEntry autoCapitalize="none" />
         <Row>
@@ -128,7 +135,7 @@ export default function Settings() {
             disabled={!tmdb.trim() || busy}
             onPress={() =>
               void run(async () => {
-                await saveApiKey(s, 'tmdbToken', tmdb.trim());
+                await saveTmdbToken(s, tmdb.trim());
                 setTmdb('');
                 loadKeys();
                 setMsg(s.keys() ? 'TMDB token saved and synced.' : 'TMDB token saved on this device. Set an encryption passphrase above to sync keys across devices.');
@@ -143,7 +150,7 @@ export default function Settings() {
               disabled={busy}
               onPress={() =>
                 void run(async () => {
-                  await saveApiKey(s, 'tmdbToken', null);
+                  await saveTmdbToken(s, null);
                   loadKeys();
                   setMsg('TMDB token removed.');
                 })
@@ -151,39 +158,44 @@ export default function Settings() {
             />
           ) : null}
         </Row>
-        <Field icon="key-round" label={hasOmdb ? 'OMDb key (saved)' : 'OMDb key (optional, ratings and awards)'} value={omdb} onChangeText={setOmdb} secureTextEntry autoCapitalize="none" />
+        <Txt variant="sub" tone="muted">
+          Keys sync across devices encrypted with your passphrase; the server stores only ciphertext. Without an unlocked passphrase they stay on this device.
+        </Txt>
+      </Card>
+
+      <Section title="Legal & attribution" />
+      <Card>
+        <Image
+          source={require('../assets/images/tmdb-logo.png')}
+          style={{ width: 154, height: 20 }}
+          contentFit="contain"
+          cachePolicy="memory-disk"
+          accessibilityLabel="TMDB"
+        />
+        <Txt variant="sub" tone="muted">
+          This application uses TMDB and the TMDB APIs but is not endorsed, certified, or otherwise approved by TMDB.
+        </Txt>
+        <Txt variant="sub" tone="link" onPress={() => void Linking.openURL('https://www.themoviedb.org/')}>
+          themoviedb.org
+        </Txt>
+        <Txt variant="sub" tone="muted">
+          TVmaze and Wikipedia data are used under CC BY-SA 4.0. Wikidata is CC0.
+        </Txt>
         <Row>
-          <Button
-            size="sm"
-            label="Save OMDb key"
-            disabled={!omdb.trim() || busy}
-            onPress={() =>
-              void run(async () => {
-                await saveApiKey(s, 'omdbKey', omdb.trim());
-                setOmdb('');
-                loadKeys();
-                setMsg(s.keys() ? 'OMDb key saved and synced.' : 'OMDb key saved on this device. Set an encryption passphrase above to sync keys across devices.');
-              })
-            }
-          />
-          {hasOmdb ? (
-            <Button
-              size="sm"
-              kind="outline"
-              label="Remove OMDb key"
-              disabled={busy}
-              onPress={() =>
-                void run(async () => {
-                  await saveApiKey(s, 'omdbKey', null);
-                  loadKeys();
-                  setMsg('OMDb key removed.');
-                })
-              }
-            />
-          ) : null}
+          <Txt variant="sub" tone="link" onPress={() => void Linking.openURL('https://www.tvmaze.com/')}>
+            TVmaze
+          </Txt>
+          <Txt variant="sub" tone="muted">·</Txt>
+          <Txt variant="sub" tone="link" onPress={() => void Linking.openURL('https://creativecommons.org/licenses/by-sa/4.0/')}>
+            CC BY-SA 4.0
+          </Txt>
+          <Txt variant="sub" tone="muted">·</Txt>
+          <Txt variant="sub" tone="link" onPress={() => void Linking.openURL('https://www.wikidata.org/')}>
+            Wikidata (CC0)
+          </Txt>
         </Row>
         <Txt variant="sub" tone="muted">
-          Keys sync across devices encrypted with your passphrase; the server stores only ciphertext. Without an unlocked passphrase they stay on this device. Metadata from TMDB; this product uses the TMDB API but is not endorsed or certified by TMDB. Keyless fallback uses Wikidata and TVmaze (CC BY-SA). OMDb data is CC BY-NC 4.0.
+          Metadata and artwork are cached on this device for display only. TMDB metadata and images are refreshed or purged within 6 months, the image cache is cleared periodically, and local user data is cleared on sign-out or account deletion. OMDb is not used.
         </Txt>
       </Card>
 
@@ -194,6 +206,20 @@ export default function Settings() {
           items={['System', 'Light', 'Dark']}
           value={themeIndex}
           onChange={(i) => void s.store.setMeta('themePreference', i === 0 ? null : i === 1 ? 'light' : 'dark')}
+        />
+      </Card>
+
+      <Section title="Support ScroSync" />
+      <Card>
+        <Txt variant="sub" tone="muted">
+          ScroSync is free to self-host. If it saves you time, support development with GitHub Sponsors.
+        </Txt>
+        <Button
+          kind="outline"
+          icon="external-link"
+          label="Sponsor on GitHub"
+          className="self-stretch"
+          onPress={() => void Linking.openURL(SPONSORS_URL)}
         />
       </Card>
 
@@ -211,6 +237,23 @@ export default function Settings() {
             await s.signOut();
             router.replace('/login');
           }}
+        />
+        <Field icon="key-round" label="Password (to delete account)" value={deletePass} onChangeText={setDeletePass} secureTextEntry autoCapitalize="none" />
+        <Button
+          kind="danger"
+          label="Delete account"
+          disabled={busy || !deletePass}
+          className="self-stretch"
+          onPress={() =>
+            void run(async () => {
+              const ok = await confirm('Delete account?', 'This permanently deletes your account, library, encrypted data, connector credentials and tokens from the server. This device is signed out and its local data is cleared.');
+              if (!ok) return;
+              await s.api.request('DELETE', '/api/v1/account', { password: deletePass });
+              setDeletePass('');
+              await s.signOut();
+              router.replace('/login');
+            })
+          }
         />
       </Card>
     </Screen>

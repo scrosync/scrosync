@@ -3,10 +3,10 @@ import { copyFileSync, cpSync, mkdirSync, readFileSync, writeFileSync } from 'no
 import { createRequire } from 'node:module';
 
 const require = createRequire(import.meta.url);
-const providers = JSON.parse(readFileSync(require.resolve('@stream-sync/adapters/provider-config.json'), 'utf8')).providers;
+const providers = JSON.parse(readFileSync(require.resolve('@scrosync/adapters/provider-config.json'), 'utf8')).providers;
 const pkg = JSON.parse(readFileSync(new URL('package.json', import.meta.url), 'utf8'));
-// Self-hosted app origins allowed to talk to the extension, e.g. STREAMSYNC_ORIGINS=https://streamsync.example.com
-const extraOrigins = (process.env.STREAMSYNC_ORIGINS ?? '')
+// Self-hosted app origins allowed to talk to the extension, e.g. SCROSYNC_ORIGINS=https://scrosync.example.com
+const extraOrigins = (process.env.SCROSYNC_ORIGINS ?? '')
   .split(',')
   .map((o) => o.trim().replace(/\/+$/, ''))
   .filter(Boolean);
@@ -20,9 +20,9 @@ const OUT_DIRS = { chrome: 'dist', firefox: 'dist-firefox', safari: 'dist-safari
 export function manifest(browser = 'chrome') {
   const base = {
     manifest_version: 3,
-    name: 'StreamSync Companion',
+    name: 'ScroSync Companion',
     version: pkg.version,
-    description: "Runs StreamSync's read-only history adapters inside your own signed-in streaming tabs.",
+    description: "Runs ScroSync's read-only history adapters inside your own signed-in streaming tabs.",
     icons: {
       16: 'icons/icon-16.png',
       32: 'icons/icon-32.png',
@@ -50,7 +50,7 @@ export function manifest(browser = 'chrome') {
       ...base,
       browser_specific_settings: {
         gecko: {
-          id: 'streamsync-companion@streamsync.dev',
+          id: 'scrosync-companion@scrosync.dev',
           strict_min_version: '142.0',
           data_collection_permissions: { required: ['none'] },
         },
@@ -88,7 +88,7 @@ async function buildFor(browser) {
     outdir,
     logLevel: 'warning',
   });
-  copyFileSync(require.resolve('@stream-sync/adapters/dist/adapters.iife.js'), `${outdir}/adapters.iife.js`);
+  copyFileSync(require.resolve('@scrosync/adapters/dist/adapters.iife.js'), `${outdir}/adapters.iife.js`);
   copyFileSync('src/options.html', `${outdir}/options.html`);
   cpSync('icons', `${outdir}/icons`, { recursive: true });
   writeFileSync(`${outdir}/manifest.json`, `${JSON.stringify(manifest(browser), null, 2)}\n`);

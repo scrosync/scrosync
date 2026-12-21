@@ -1,5 +1,5 @@
 {
-  "name": "@stream-sync/stremio-codec",
+  "name": "@scrosync/stremio-codec",
   "version": "0.0.0",
   "private": true,
   "type": "module",
@@ -13,7 +13,7 @@
     "typecheck": "tsc -p ."
   },
   "dependencies": {
-    "@stream-sync/core": "workspace:*",
+    "@scrosync/core": "workspace:*",
     "fflate": "^0.8.3"
   },
   "devDependencies": {

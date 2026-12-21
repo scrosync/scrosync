@@ -1,5 +1,5 @@
 {
-  "name": "@stream-sync/adapters",
+  "name": "@scrosync/adapters",
   "version": "0.0.0",
   "private": true,
   "type": "module",
@@ -15,12 +15,12 @@
     "./dist/adapters.iife.js": "./dist/adapters.iife.js"
   },
   "scripts": {
-    "build": "node build.mjs",
+    "build": "bun build.mjs",
     "test": "vitest run",
     "typecheck": "tsc -p ."
   },
   "dependencies": {
-    "@stream-sync/core": "workspace:*",
+    "@scrosync/core": "workspace:*",
     "zod": "^4.6.7"
   },
   "devDependencies": {

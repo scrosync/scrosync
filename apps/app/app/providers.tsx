@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { Platform, View } from 'react-native';
 import { router } from 'expo-router';
 import * as z from 'zod';
-import { PROVIDERS, registry } from '@stream-sync/adapters';
+import { PROVIDERS, registry } from '@scrosync/adapters';
 import { transport } from '@/bridge/transport';
 import type { TransportStatus } from '@/bridge/protocol';
 import { Badge, Button, Card, Chip, ListRow, Row, Screen, Txt } from '@/components/ui';
@@ -63,13 +63,13 @@ export default function Providers() {
   return (
     <Screen back="You" title="Streaming services" onRefresh={() => void refresh()}>
       <Txt tone="muted" className="text-[14px]">
-        Syncs run only while StreamSync is open and in front, one service at a time, read-only, at most every 6–12 hours.
-        {Platform.OS === 'web' ? ' On the web they run in your own signed-in browser tabs through the StreamSync extension.' : ' Sign-ins stay inside the app’s browser; StreamSync never sees your password.'}
+        Syncs run only while ScroSync is open and in front, one service at a time, read-only, at most every 6–12 hours.
+        {Platform.OS === 'web' ? ' On the web they run in your own signed-in browser tabs through the ScroSync extension.' : ' Sign-ins stay inside the app’s browser; ScroSync never sees your password.'}
       </Txt>
       {Platform.OS === 'web' && bridge && !bridge.available ? (
         <Card>
-          <Txt variant="headline">Install the StreamSync extension</Txt>
-          <Txt variant="sub" tone="muted">Load the StreamSync Companion extension for Chrome, Firefox or Safari (see docs/svod.md), then reload this page. ({bridge.detail})</Txt>
+          <Txt variant="headline">Install the ScroSync extension</Txt>
+          <Txt variant="sub" tone="muted">Load the ScroSync Companion extension for Chrome, Firefox or Safari (see docs/svod.md), then reload this page. ({bridge.detail})</Txt>
         </Card>
       ) : null}
       {review ? (

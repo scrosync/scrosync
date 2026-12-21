@@ -1,7 +1,7 @@
 import { useRef, useState } from 'react';
 import { Pressable, View } from 'react-native';
-import { PROVIDERS } from '@stream-sync/adapters';
-import { resolveReview, type ReviewEntry } from '@stream-sync/resolver';
+import { PROVIDERS } from '@scrosync/adapters';
+import { resolveReview, type ReviewEntry } from '@scrosync/resolver';
 import { Button, Card, Divider, Empty, Icon, Poster, Progress, Row, Screen, Txt, goBack, useTheme } from '@/components/ui';
 import { timeZone, useLive, useServices } from '@/storage/ServicesProvider';
 import { makeResolver } from '@/svod/sources';

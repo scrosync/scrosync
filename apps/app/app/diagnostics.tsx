@@ -1,6 +1,6 @@
 import { Platform, View } from 'react-native';
-import { ENTITIES } from '@stream-sync/core';
-import { PROVIDERS } from '@stream-sync/adapters';
+import { ENTITIES } from '@scrosync/core';
+import { PROVIDERS } from '@scrosync/adapters';
 import { Button, Card, Divider, ListRow, Loading, Screen, Section, Txt } from '@/components/ui';
 import { saveTextFile } from '@/storage/files';
 import { useLive, useServices } from '@/storage/ServicesProvider';
@@ -55,7 +55,7 @@ export default function Diagnostics() {
         <Button
           size="sm"
           label="Export debug report"
-          onPress={() => void saveTextFile('streamsync-debug.json', JSON.stringify({ platform: Platform.OS, at: new Date().toISOString(), svod: info.svod }, null, 2), 'application/json')}
+          onPress={() => void saveTextFile('scrosync-debug.json', JSON.stringify({ platform: Platform.OS, at: new Date().toISOString(), svod: info.svod }, null, 2), 'application/json')}
         />
       </Card>
     </Screen>

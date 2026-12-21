@@ -1,7 +1,7 @@
 import {
   ArrowUpRight, Ban, RotateCcw, Bookmark, BookmarkPlus, CalendarDays, ChartColumn, Check, ChevronDown, ChevronLeft,
   ChevronRight, ChevronUp, Circle, CircleCheck, CircleUser, Clapperboard, Clock, CloudOff, Download, Ellipsis, ExternalLink,
-  EyeOff, FileDown, FileUp, Film, History, House, Inbox, Info, KeyRound, LayoutGrid, Library, Link, List, ListVideo,
+  CreditCard, EyeOff, FileDown, FileUp, Film, History, House, Inbox, Info, KeyRound, LayoutGrid, Library, Link, List, ListVideo,
   LockKeyhole, Mail, MonitorPlay, Pencil, Play, Plug, PlugZap, Plus, Popcorn, RefreshCw, Rows3, Search, Server,
   Settings, Share, ShieldCheck, SlidersHorizontal, Smartphone, Sparkles, Star, Stethoscope, Trash2, TriangleAlert, Tv,
   Upload, User, Users, WifiOff, X,
@@ -14,7 +14,7 @@ const ICONS = {
   'arrow-up-right': ArrowUpRight, ban: Ban, bookmark: Bookmark, 'bookmark-plus': BookmarkPlus, 'calendar-days': CalendarDays,
   'chart-column': ChartColumn, check: Check, 'chevron-down': ChevronDown, 'chevron-left': ChevronLeft,
   'chevron-right': ChevronRight, 'chevron-up': ChevronUp, circle: Circle, 'rotate-ccw': RotateCcw, 'circle-check': CircleCheck,
-  'circle-user': CircleUser, clapperboard: Clapperboard, clock: Clock, 'cloud-off': CloudOff, download: Download,
+  'circle-user': CircleUser, clapperboard: Clapperboard, clock: Clock, 'cloud-off': CloudOff, 'credit-card': CreditCard, download: Download,
   ellipsis: Ellipsis, 'external-link': ExternalLink, 'eye-off': EyeOff, 'file-down': FileDown, 'file-up': FileUp,
   film: Film, history: History, house: House, inbox: Inbox, info: Info, 'key-round': KeyRound, 'layout-grid': LayoutGrid,
   library: Library, link: Link, list: List, 'list-video': ListVideo, 'lock-keyhole': LockKeyhole, mail: Mail,

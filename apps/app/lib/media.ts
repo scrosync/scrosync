@@ -1,5 +1,5 @@
 import { Alert, Platform, Share } from 'react-native';
-import { computeStats, parseCanonicalKey, showKeyOf, showProgress, type Ids, type MediaState, type Metadata, type SmartItem } from '@stream-sync/core';
+import { computeStats, parseCanonicalKey, showKeyOf, showProgress, type Ids, type MediaState, type Metadata, type SmartItem } from '@scrosync/core';
 import type { LibraryData } from '@/storage/ServicesProvider';
 
 /** Shared by Stats and the You summary: full or one-year stats with runtimes and genres per event. */

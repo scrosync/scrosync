@@ -1,6 +1,6 @@
-import { CheckpointSchema, registry, successCooldownMs, type RailSnapshot, type RunResult, type SvodItem } from '@stream-sync/adapters';
-import { LeaseResultSchema, type LeaseRelease } from '@stream-sync/core';
-import { ingest } from '@stream-sync/resolver';
+import { CheckpointSchema, registry, successCooldownMs, type RailSnapshot, type RunResult, type SvodItem } from '@scrosync/adapters';
+import { LeaseResultSchema, type LeaseRelease } from '@scrosync/core';
+import { ingest } from '@scrosync/resolver';
 import { transport } from '@/bridge/transport';
 import { TransportError } from '@/bridge/protocol';
 import type { Services } from '@/storage/services';

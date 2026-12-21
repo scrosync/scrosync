@@ -1,4 +1,4 @@
-import type { SvodItem } from '@stream-sync/adapters';
+import type { SvodItem } from '@scrosync/adapters';
 import { normalize, titleSimilarity } from './score';
 
 export interface EpisodeRef {

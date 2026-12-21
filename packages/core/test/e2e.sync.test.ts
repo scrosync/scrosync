@@ -7,10 +7,10 @@ import { keysFromMaster, toBase64 } from '../src/e2ee';
 import { nodeDriver } from './nodeDriver';
 
 /**
- * M2 gate against a real server: STREAMSYNC_E2E_URL=http://localhost:8080 (./gradlew bootTestRun).
+ * M2 gate against a real server: SCROSYNC_E2E_URL=http://localhost:8080 (./gradlew bootTestRun).
  * "Mobile" uses the native body-token flow; "web" uses the HttpOnly cookie flow through a tiny cookie jar.
  */
-const BASE = process.env.STREAMSYNC_E2E_URL;
+const BASE = process.env.SCROSYNC_E2E_URL;
 
 function cookieJarFetch(): typeof fetch {
   let cookie: string | null = null;
@@ -41,7 +41,7 @@ async function device(web: boolean, email: string, register: boolean) {
 
 describe.skipIf(!BASE)('offline mobile writes reach web through the server', () => {
   it('syncs history, ratings, encrypted notes, lists and later conflicts; then survives a switch to Strict E2EE', async () => {
-    const email = `${crypto.randomUUID()}@e2e.streamsync.dev`;
+    const email = `${crypto.randomUUID()}@e2e.scrosync.dev`;
     const mobile = await device(false, email, true);
     const web = await device(true, email, false);
 

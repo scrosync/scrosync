@@ -1,14 +1,14 @@
 {
-  "name": "@stream-sync/app",
+  "name": "@scrosync/app",
   "version": "1.0.0",
   "main": "expo-router/entry",
   "dependencies": {
     "@expo-google-fonts/manrope": "^0.4.3",
     "@expo/ui": "~58.1.0",
     "@preeternal/react-native-cookie-manager": "^7.0.0",
-    "@stream-sync/adapters": "workspace:*",
-    "@stream-sync/core": "workspace:*",
-    "@stream-sync/resolver": "workspace:*",
+    "@scrosync/adapters": "workspace:*",
+    "@scrosync/core": "workspace:*",
+    "@scrosync/resolver": "workspace:*",
     "clsx": "^2.1.1",
     "expo": "~58.1.1",
     "expo-background-task": "~58.0.14",
@@ -20,6 +20,7 @@
     "expo-file-system": "~58.0.16",
     "expo-font": "~58.0.12",
     "expo-glass-effect": "~58.0.6",
+    "expo-iap": "6.7.2",
     "expo-image": "~58.0.19",
     "expo-linking": "~58.0.17",
     "expo-router": "~58.0.34",
@@ -51,7 +52,8 @@
   },
   "devDependencies": {
     "@types/react": "~19.3.0",
-    "typescript": "~6.0.3"
+    "typescript": "~6.0.3",
+    "vitest": "^5.1.2"
   },
   "scripts": {
     "start": "expo start",
@@ -60,10 +62,10 @@
     "android": "expo run:android",
     "typecheck": "tsc --noEmit",
     "build": "expo export --platform web --output-dir dist",
-    "test": "tsc --noEmit",
-    "e2e:mobile": "node ../../scripts/e2e-mobile.mjs",
-    "e2e:ios": "node ../../scripts/e2e-mobile.mjs --platform ios",
-    "e2e:android": "node ../../scripts/e2e-mobile.mjs --platform android"
+    "test": "tsc --noEmit && vitest run",
+    "e2e:mobile": "bun ../../scripts/e2e-mobile.mjs",
+    "e2e:ios": "bun ../../scripts/e2e-mobile.mjs --platform ios",
+    "e2e:android": "bun ../../scripts/e2e-mobile.mjs --platform android"
   },
   "private": true
 }

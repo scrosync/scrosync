@@ -1,5 +1,6 @@
-import { deriveMaster, fromBase64, keysFromMaster, newSalt, toBase64, type Account } from '@stream-sync/core';
+import { deriveMaster, fromBase64, keysFromMaster, newSalt, toBase64, type Account } from '@scrosync/core';
 import { syncMetadataKeys } from '@/storage/metadataKeys';
+import { syncSecrets } from '@/storage/secretsSync';
 import type { useServices } from '@/storage/ServicesProvider';
 
 type S = ReturnType<typeof useServices>;
@@ -17,6 +18,7 @@ export async function setPassphrase(s: S, pass: string): Promise<Account> {
   await s.setMasterKey(master);
   await s.sync();
   await syncMetadataKeys(s).catch(() => undefined);
+  await syncSecrets(s).catch(() => undefined);
   return acct;
 }
 

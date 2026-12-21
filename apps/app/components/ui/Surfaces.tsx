@@ -110,16 +110,17 @@ export function Progress({ pct, height = 4 }: { pct: number; height?: number }) 
   );
 }
 
-type BadgeTone = 'accent' | 'good' | 'danger' | 'muted';
+type BadgeTone = 'accent' | 'good' | 'danger' | 'muted' | 'warn';
 
 const BADGE_BG: Record<BadgeTone, string> = {
   accent: 'bg-accent-soft-strong',
   good: 'bg-good-soft',
   danger: 'bg-danger-soft',
   muted: 'bg-surface-2',
+  warn: 'bg-surface-2',
 };
 
-const BADGE_TONE = { accent: 'link', good: 'good', danger: 'danger', muted: 'muted' } as const;
+const BADGE_TONE = { accent: 'link', good: 'good', danger: 'danger', muted: 'muted', warn: 'warn' } as const;
 
 export function Badge({ label, tone = 'accent' }: { label: string; tone?: BadgeTone }) {
   return (
@@ -144,6 +145,7 @@ export function Avatar({ name, size = 40, path }: { name: string; size?: number;
         style={{ width: size, height: size, borderRadius: size / 2 }}
         className="bg-surface-2"
         contentFit="cover"
+        cachePolicy="memory-disk"
         accessibilityIgnoresInvertColors
       />
     );

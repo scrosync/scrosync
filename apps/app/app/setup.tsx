@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react';
 import { Pressable, View } from 'react-native';
 import { Redirect, router } from 'expo-router';
-import { ApiError } from '@stream-sync/core';
-import { PROVIDERS, registry } from '@stream-sync/adapters';
+import { ApiError } from '@scrosync/core';
+import { PROVIDERS, registry } from '@scrosync/adapters';
 import {
   Button, Card, Divider, Field, Icon, Illustration, ListRow, Progress, Row, Screen, Txt, useTheme, type IconName,
 } from '@/components/ui';
@@ -54,7 +54,7 @@ const IMPORTS: [string, string][] = [
   ['Trakt', 'JSON export'],
   ['Letterboxd', 'CSV export'],
   ['IMDb', 'Ratings or watchlist CSV'],
-  ['StreamSync backup', 'JSON from another device'],
+  ['ScroSync backup', 'JSON from another device'],
 ];
 
 export default function Setup() {

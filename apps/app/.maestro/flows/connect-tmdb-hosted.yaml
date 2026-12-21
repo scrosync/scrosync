@@ -1,0 +1,28 @@
+appId: dev.scrosync.app
+name: Hosted account requires own TMDB token
+tags:
+  - hosted
+---
+# Requires a hosted server and an account without a saved TMDB token.
+- launchApp
+- extendedWaitUntil:
+    visible: "Connect TMDB"
+    timeout: 25000
+- assertVisible: "Hosted ScroSync is bring-your-own-key.*"
+- tapOn:
+    text: "TMDB read access token"
+- waitForAnimationToEnd
+- inputText: ${E2E_TMDB_TOKEN}
+- runFlow:
+    when:
+      platform: Android
+    commands:
+      - hideKeyboard
+- scrollUntilVisible:
+    element:
+      text: "Save token"
+    direction: DOWN
+- tapOn: "Save token"
+- extendedWaitUntil:
+    visible: "Home"
+    timeout: 25000

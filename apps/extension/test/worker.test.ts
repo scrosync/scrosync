@@ -99,7 +99,7 @@ describe('MV3 service worker', () => {
     const { p, sent } = f.port();
     const running = w.run(p as never, runMsg as never);
     await vi.waitFor(() => expect(f.session.get('inv:n3')).toMatchObject({ tabId: 7, created: false, provider: 'netflix' }));
-    const relay = (tabId: number, nonce: string) => new Promise((r) => f.ev.onMessage.fire({ __streamsync: true, nonce, items: [{ i: tabId }] }, { id: 'ext', tab: { id: tabId } }, r));
+    const relay = (tabId: number, nonce: string) => new Promise((r) => f.ev.onMessage.fire({ __scrosync: true, nonce, items: [{ i: tabId }] }, { id: 'ext', tab: { id: tabId } }, r));
     expect(await relay(9, 'n3')).toBe(false);
     expect(await relay(7, 'other')).toBe(false);
     expect(await relay(7, 'n3')).toBe(true);
@@ -153,10 +153,10 @@ describe('MV3 service worker', () => {
     createWorker(f.chrome);
     const sender = { id: 'ext', url: 'http://localhost:8081/' };
     const ask = (msg: unknown, from: unknown) => new Promise<any>((r) => f.ev.onMessage.fire(msg, from, r));
-    expect((await ask({ __streamsyncApp: true, type: 'ping' }, sender)).ok).toBe(true);
-    expect(await ask({ __streamsyncApp: true, type: 'grant', provider: 'netflix' }, sender)).toEqual({ ok: true });
-    expect(f.ev.onMessage.fire({ __streamsyncApp: true, type: 'ping' }, { id: 'ext', url: 'https://evil.example/' })).toEqual([false]);
-    expect(f.ev.onMessage.fire({ __streamsyncApp: true, type: 'ping' }, { id: 'other', url: 'http://localhost:8081/' })).toEqual([false]);
+    expect((await ask({ __scrosyncApp: true, type: 'ping' }, sender)).ok).toBe(true);
+    expect(await ask({ __scrosyncApp: true, type: 'grant', provider: 'netflix' }, sender)).toEqual({ ok: true });
+    expect(f.ev.onMessage.fire({ __scrosyncApp: true, type: 'ping' }, { id: 'ext', url: 'https://evil.example/' })).toEqual([false]);
+    expect(f.ev.onMessage.fire({ __scrosyncApp: true, type: 'ping' }, { id: 'other', url: 'http://localhost:8081/' })).toEqual([false]);
   });
 
   it('runs a provider from an app content-script port after checking its origin', async () => {
@@ -182,14 +182,14 @@ describe('in-page invocation', () => {
       postMessage(data: any, origin: string) {
         posted.push({ data, origin });
         // The relay acks in a later task, like the real isolated-world script.
-        if (data.__streamsync) setTimeout(() => target.dispatchEvent(Object.assign(new Event('message'), { data: { __streamsyncAck: data.__streamsync, seq: data.seq }, source: win })), 5);
+        if (data.__scrosync) setTimeout(() => target.dispatchEvent(Object.assign(new Event('message'), { data: { __scrosyncAck: data.__scrosync, seq: data.seq }, source: win })), 5);
       },
     });
     const g = globalThis as any;
     g.window = win;
     g.location = { origin: 'https://www.netflix.com' };
     const order: string[] = [];
-    g.StreamSyncAdapters = {
+    g.ScroSyncAdapters = {
       run: async (_p: string, o: { emit: (i: unknown[]) => Promise<void> }) => {
         await o.emit([1]);
         order.push('acked 1');
@@ -201,11 +201,11 @@ describe('in-page invocation', () => {
     const out = await invokeInPage('netflix', {}, 'nonce');
     expect(out.ok).toBe(true);
     expect(order).toEqual(['acked 1', 'acked 2']);
-    expect(posted.map((p) => [p.data.__streamsync, p.data.seq, p.origin])).toEqual([['nonce', 1, 'https://www.netflix.com'], ['nonce', 2, 'https://www.netflix.com']]);
-    g.StreamSyncAdapters = { run: async () => { throw Object.assign(new Error('blocked /login'), { name: 'SecurityViolationError' }); } };
+    expect(posted.map((p) => [p.data.__scrosync, p.data.seq, p.origin])).toEqual([['nonce', 1, 'https://www.netflix.com'], ['nonce', 2, 'https://www.netflix.com']]);
+    g.ScroSyncAdapters = { run: async () => { throw Object.assign(new Error('blocked /login'), { name: 'SecurityViolationError' }); } };
     expect(await invokeInPage('netflix', {}, 'n')).toEqual({ ok: false, message: 'blocked /login', security: true });
     delete g.window;
     delete g.location;
-    delete g.StreamSyncAdapters;
+    delete g.ScroSyncAdapters;
   });
 });

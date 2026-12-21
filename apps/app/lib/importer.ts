@@ -1,4 +1,4 @@
-import { applyImport, importStreamSync, parseImportFile } from '@stream-sync/resolver';
+import { applyImport, importScroSync, parseImportFile } from '@scrosync/resolver';
 import { pickTextFile } from '@/storage/files';
 import { timeZone, type useServices } from '@/storage/ServicesProvider';
 import { makeFindImdb, makeResolver } from '@/svod/sources';
@@ -10,7 +10,7 @@ export async function importFromFile(s: S): Promise<string | null> {
   const file = await pickTextFile();
   if (!file) return null;
   const parsed = parseImportFile(file.name, file.text);
-  if (parsed.source === 'streamsync') return `Restored ${await importStreamSync(s.store, parsed.backup)} rows from the backup.`;
+  if (parsed.source === 'scrosync') return `Restored ${await importScroSync(s.store, parsed.backup)} rows from the backup.`;
   const r = await applyImport(s.library, s.store, parsed.source, parsed.rows, { resolver: await makeResolver(s), findImdb: await makeFindImdb(s), timeZone });
   return `${file.name}: ${r.plays} plays, ${r.ratings} ratings, ${r.watchlist} watchlist${r.review ? `, ${r.review} to review` : ''}${r.unmatched ? `, ${r.unmatched} unmatched` : ''}.`;
 }

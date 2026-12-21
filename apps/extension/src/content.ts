@@ -2,7 +2,7 @@ import { ext } from './api';
 
 /**
  * App-page bridge for Firefox and Safari, where web pages cannot call runtime.sendMessage directly.
- * Only injected on StreamSync app origins (content_scripts matches). Uses window.postMessage between
+ * Only injected on ScroSync app origins (content_scripts matches). Uses window.postMessage between
  * the page and this isolated-world content script; the background worker still validates the sender.
  */
 interface RunRequest {
@@ -12,8 +12,8 @@ interface RunRequest {
   prevSnapshot: unknown;
 }
 
-const REQUEST = '__streamsyncBridgeRequest';
-const MESSAGE = '__streamsyncBridgeMessage';
+const REQUEST = '__scrosyncBridgeRequest';
+const MESSAGE = '__scrosyncBridgeMessage';
 
 function post(id: string, payload: Record<string, unknown>) {
   window.postMessage({ [MESSAGE]: true, id, ...payload }, location.origin);
@@ -31,7 +31,7 @@ window.addEventListener('message', (e) => {
 
   if (m.type === 'ping' || m.type === 'grant' || m.type === 'revoke') {
     ext.runtime
-      .sendMessage({ __streamsyncApp: true, type: m.type, provider: m.provider })
+      .sendMessage({ __scrosyncApp: true, type: m.type, provider: m.provider })
       .then(
         (value) => post(id, { kind: 'reply', value }),
         (e) => post(id, { kind: 'reply', error: String(e?.message ?? e) }),

@@ -1,8 +1,8 @@
 import * as SQLite from 'expo-sqlite';
-import { serialized, type SqlDriver } from '@stream-sync/core';
+import { serialized, type SqlDriver } from '@scrosync/core';
 
 /** expo-sqlite on iOS/Android, wa-sqlite on web; one serialized connection either way. */
-export async function openDriver(name = 'streamsync.db'): Promise<SqlDriver> {
+export async function openDriver(name = 'scrosync.db'): Promise<SqlDriver> {
   const db = await open(name);
   return serialized({
     exec: (sql) => db.execAsync(sql),

@@ -1,15 +1,24 @@
 {
-  "name": "stream-sync",
+  "name": "scrosync",
   "private": true,
   "type": "module",
-  "packageManager": "pnpm@12.26.0",
+  "packageManager": "bun@1.5.0",
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
+  "trustedDependencies": [
+    "esbuild"
+  ],
   "scripts": {
     "build": "turbo run build",
     "test": "turbo run test",
-    "sanitize-har": "node scripts/sanitize-har.ts",
-    "e2e:mobile": "pnpm --filter @stream-sync/app e2e:mobile",
-    "e2e:ios": "pnpm --filter @stream-sync/app e2e:ios",
-    "e2e:android": "pnpm --filter @stream-sync/app e2e:android"
+    "typecheck": "turbo run typecheck",
+    "sanitize-har": "bun scripts/sanitize-har.ts",
+    "e2e:stack": "bun scripts/e2e-stack.mjs",
+    "e2e:mobile": "bun run --filter @scrosync/app e2e:mobile",
+    "e2e:ios": "bun run --filter @scrosync/app e2e:ios",
+    "e2e:android": "bun run --filter @scrosync/app e2e:android"
   },
   "devDependencies": {
     "turbo": "^2.11.13"

@@ -1,4 +1,4 @@
-// Usage: pnpm sanitize-har .tmp/raw.har packages/adapters/__fixtures__/<provider>.json
+// Usage: bun sanitize-har .tmp/raw.har packages/adapters/__fixtures__/<provider>.json
 // One-shot HAR -> committed fixture (spec §8D). Prints counts only, never content, and always deletes the raw HAR.
 import { readFileSync, rmSync, writeFileSync, mkdirSync } from 'node:fs';
 import { basename, dirname } from 'node:path';

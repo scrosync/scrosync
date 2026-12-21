@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Linking, Pressable, View } from 'react-native';
 import { Stack, useLocalSearchParams } from 'expo-router';
-import { parseCanonicalKey, showProgress, type EpisodeMeta } from '@stream-sync/core';
+import { parseCanonicalKey, showProgress, type EpisodeMeta } from '@scrosync/core';
 import { Button, Card, Chip, Chips, Divider, Field, Icon, type IconName, ListRow, Loading, PosterHero, Progress, Row, Screen, Section, Sheet, Still, Txt, useTheme, useToast } from '@/components/ui';
 import { EpisodeSheet } from '@/components/title/EpisodeSheet';
 import { Facts, PeopleRow, money, useTitleDetails } from '@/components/title/details';
@@ -256,9 +256,7 @@ export default function Item() {
           <Section title="Details" />
           <Facts
             rows={[
-              ['TMDB rating', details.rating ? `${details.rating}/10 · ${(details.vote_count ?? 0).toLocaleString()} votes` : null],
-              ...details.ratings.map((r): [string, string] => [r.source, r.votes ? `${r.value} · ${r.votes} votes` : r.value]),
-              ['Awards', details.awards],
+              ['Rating', details.rating ? `${details.rating}/10${details.vote_count ? ` · ${details.vote_count.toLocaleString()} votes` : ''}` : null],
               ['Rated', details.certification],
               ['Status', details.status],
               ['Episodes', isShow && details.episodes ? `${details.episodes} in ${details.seasons ?? 1} season${(details.seasons ?? 1) > 1 ? 's' : ''}` : null],
@@ -268,7 +266,7 @@ export default function Item() {
               ['Runtime', meta?.runtimeMins ? `${meta.runtimeMins} min` : null],
               ['Original title', details.original_title && details.original_title !== title ? details.original_title : null],
               ['Budget', money(details.budget)],
-              ['Box office', money(details.revenue) ?? details.box_office],
+              ['Box office', money(details.revenue)],
             ]}
           />
         </>

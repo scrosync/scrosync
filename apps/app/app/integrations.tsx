@@ -1,10 +1,11 @@
 import { Fragment, useCallback, useEffect, useState } from 'react';
 import { Linking, View } from 'react-native';
 import { z } from 'zod';
-import { ApiError } from '@stream-sync/core';
+import { ApiError } from '@scrosync/core';
 import { Button, Card, Chip, Divider, Field, ListRow, Row, Screen, Section, Txt } from '@/components/ui';
 import { confirm } from '@/lib/media';
 import { useServices } from '@/storage/ServicesProvider';
+import { deleteSyncedSecret, getSyncedSecret, saveSyncedSecret, scrobbleTokenSecretName, syncSecrets } from '@/storage/secretsSync';
 
 const SCOPES = ['STREMIO_ADDON', 'WEBHOOK_JELLYFIN', 'WEBHOOK_PLEX', 'WEBHOOK_EMBY', 'SCROBBLE_API'] as const;
 type Scope = (typeof SCOPES)[number];
@@ -25,8 +26,9 @@ export default function Integrations() {
   const [showForm, setShowForm] = useState(false);
   const [servers, setServers] = useState<z.infer<typeof Connection>[]>([]);
   const [created, setCreated] = useState<z.infer<typeof Created> | null>(null);
+  const [revealed, setRevealed] = useState<Record<string, string>>({});
   const [msg, setMsg] = useState<string | null>(null);
-  const [form, setForm] = useState({ type: 'JELLYFIN', baseUrl: '', token: '', externalUserId: '', syncDirection: 'INBOUND' as string });
+  const [form, setForm] = useState({ type: 'JELLYFIN', baseUrl: '', token: '', externalUserId: '', syncDirection: 'TWO_WAY' as string });
   const [tracker, setTracker] = useState<{ type: string; userCode?: string | null; verificationUrl: string; deviceCode?: string | null; token: string } | null>(null);
   const [pending, setPending] = useState<{ kind: 'plex'; id: number; authUrl: string } | { kind: 'stremio'; code: string; link: string } | null>(null);
 
@@ -141,7 +143,7 @@ export default function Integrations() {
                 <Button size="sm" kind="outline" label="Open link.stremio.com" onPress={() => void Linking.openURL(pending.link)} />
               </>
             ) : (
-              <Txt>Approve StreamSync in the Plex page that opened, then continue.</Txt>
+              <Txt>Approve ScroSync in the Plex page that opened, then continue.</Txt>
             )}
             <Button size="sm" label="I've confirmed it" onPress={() => void run(async () => {
               const path = pending.kind === 'plex' ? `/api/v1/integrations/plex/pin/${pending.id}` : `/api/v1/integrations/stremio/link/${pending.code}?syncDirection=${form.syncDirection}`;
@@ -171,8 +173,8 @@ export default function Integrations() {
       ) : null}
 
       <View className="gap-1">
-        <Section title="Trackers (push only)" />
-        <Txt variant="sub" tone="muted">Copies your watch history to Trakt, SIMKL or AniList. Off in end-to-end encrypted mode.</Txt>
+        <Section title="Trackers" />
+        <Txt variant="sub" tone="muted">Syncs watch history and episode progress both ways with Trakt, SIMKL or AniList. Off in Strict E2EE.</Txt>
       </View>
       <Card padded={false}>
         {['TRAKT', 'SIMKL', 'ANILIST'].map((type, i) => (
@@ -194,7 +196,7 @@ export default function Integrations() {
       </Card>
       {tracker ? (
         <Card>
-          {tracker.userCode ? <Txt selectable>Enter code {tracker.userCode} at {tracker.verificationUrl}</Txt> : <Txt>Approve StreamSync on the AniList page, then paste the token it shows.</Txt>}
+          {tracker.userCode ? <Txt selectable>Enter code {tracker.userCode} at {tracker.verificationUrl}</Txt> : <Txt>Approve ScroSync on the AniList page, then paste the token it shows.</Txt>}
           {tracker.type === 'ANILIST' ? <Field label="AniList token" value={tracker.token} onChangeText={(token) => setTracker({ ...tracker, token })} autoCapitalize="none" secureTextEntry /> : null}
           <Button size="sm" label="I've approved it" onPress={() => void run(async () => {
             const body = tracker.type === 'ANILIST' ? { token: tracker.token } : { deviceCode: tracker.deviceCode };
@@ -208,13 +210,18 @@ export default function Integrations() {
 
       <View className="gap-1">
         <Section title="Tokens" />
-        <Txt variant="sub" tone="muted">Each token works for one purpose only and can be revoked here. It is shown once.</Txt>
+        <Txt variant="sub" tone="muted">Each token works for one purpose only and can be revoked here. It is shown once. Scrobble API tokens are also sealed with your passphrase and synced encrypted when unlocked.</Txt>
       </View>
       <Row>
         {SCOPES.map((scope) => (
           <Button key={scope} size="sm" kind="outline" label={`+ ${LABEL[scope]}`} onPress={() => void run(async () => {
-            setCreated(await s.api.request('POST', '/api/v1/tokens', { scope, label: LABEL[scope] }, Created));
+            const made = await s.api.request('POST', '/api/v1/tokens', { scope, label: LABEL[scope] }, Created);
+            setCreated(made);
+            if (made.scope === 'SCROBBLE_API') await saveSyncedSecret(s, scrobbleTokenSecretName(made.id), made.token).catch(() => undefined);
             await load();
+            if (made.scope === 'SCROBBLE_API') {
+              setMsg(s.keys() ? 'Token saved and synced encrypted.' : 'Token saved on this device. Set an encryption passphrase in Settings to sync it encrypted across devices.');
+            }
           })} />
         ))}
       </Row>
@@ -235,13 +242,41 @@ export default function Integrations() {
                 icon="key-round"
                 title={LABEL[tok.scope as Scope] ?? tok.scope}
                 sub={tok.lastUsedAt ? `used ${new Date(tok.lastUsedAt).toLocaleDateString()}` : 'never used'}
-                right={<Button size="sm" kind="outline" label="Revoke" onPress={() => void run(async () => {
-                  if (!(await confirm('Revoke token?', 'Anything using it stops working immediately.'))) return;
-                  await s.api.request('DELETE', `/api/v1/tokens/${tok.id}`);
-                  await load();
-                })} />}
+                right={
+                  <Row className="gap-2">
+                    {tok.scope === 'SCROBBLE_API' ? (
+                      <Button size="sm" kind="outline" label="Show" onPress={() => void run(async () => {
+                        await syncSecrets(s).catch(() => undefined);
+                        const value = await getSyncedSecret(scrobbleTokenSecretName(tok.id));
+                        if (!value) throw new Error(s.keys() ? 'No encrypted copy is synced for this token.' : 'Unlock your passphrase in Settings to view synced tokens.');
+                        setRevealed((r) => ({ ...r, [tok.id]: value }));
+                      })} />
+                    ) : null}
+                    <Button size="sm" kind="outline" label="Revoke" onPress={() => void run(async () => {
+                      if (!(await confirm('Revoke token?', 'Anything using it stops working immediately.'))) return;
+                      await s.api.request('DELETE', `/api/v1/tokens/${tok.id}`);
+                      if (tok.scope === 'SCROBBLE_API') await deleteSyncedSecret(s, scrobbleTokenSecretName(tok.id)).catch(() => undefined);
+                      setRevealed((r) => {
+                        const next = { ...r };
+                        delete next[tok.id];
+                        return next;
+                      });
+                      await load();
+                    })} />
+                  </Row>
+                }
               />
             </Fragment>
+          ))}
+        </Card>
+      ) : null}
+      {Object.entries(revealed).length ? (
+        <Card>
+          {Object.entries(revealed).map(([id, value]) => (
+            <View key={id} className="gap-1">
+              <Txt variant="label" tone="muted">{LABEL.SCROBBLE_API}</Txt>
+              <Txt selectable>{value}</Txt>
+            </View>
           ))}
         </Card>
       ) : null}

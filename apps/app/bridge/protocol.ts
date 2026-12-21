@@ -1,4 +1,4 @@
-import type { RailSnapshot, RunResult, SvodItem, SyncMode } from '@stream-sync/adapters';
+import type { RailSnapshot, RunResult, SvodItem, SyncMode } from '@scrosync/adapters';
 
 /** What the host asks one adapter run to do. Everything here is JSON and crosses into the provider page. */
 export interface RunRequest {
@@ -53,6 +53,6 @@ export function pageScript(bundle: string, id: string, req: RunRequest, post: st
   return `(function(){var id=${JSON.stringify(id)};var post=function(m){m.invocationId=id;${post}};try{
 ${bundle}
 var o=${opts};o.emit=function(items){post({type:'chunk',items:items});};
-StreamSyncAdapters.run(${JSON.stringify(req.provider)},o).then(function(r){post({type:'done',result:r});},function(e){post({type:'error',message:String(e&&e.message||e),security:!!e&&e.name==='SecurityViolationError'});});
+ScroSyncAdapters.run(${JSON.stringify(req.provider)},o).then(function(r){post({type:'done',result:r});},function(e){post({type:'error',message:String(e&&e.message||e),security:!!e&&e.name==='SecurityViolationError'});});
 }catch(e){post({type:'error',message:String(e&&e.message||e),security:false});}})();true;`;
 }

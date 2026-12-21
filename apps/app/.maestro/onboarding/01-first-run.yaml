@@ -1,4 +1,4 @@
-appId: dev.streamsync.app
+appId: dev.scrosync.app
 name: First run onboarding
 tags:
   - onboarding
@@ -22,7 +22,7 @@ tags:
     when:
       platform: iOS
     commands:
-      - tapOn: "StreamSync"
+      - tapOn: "ScroSync"
 - tapOn:
     id: "login-email"
 - waitForAnimationToEnd
@@ -36,7 +36,7 @@ tags:
     when:
       platform: iOS
     commands:
-      - tapOn: "StreamSync"
+      - tapOn: "ScroSync"
 - tapOn:
     id: "login-password"
 - waitForAnimationToEnd
@@ -50,7 +50,7 @@ tags:
     when:
       platform: iOS
     commands:
-      - tapOn: "StreamSync"
+      - tapOn: "ScroSync"
 - scrollUntilVisible:
     element:
       id: "login-submit"

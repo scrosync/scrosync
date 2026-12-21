@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Pressable, Switch, View } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
-import { matchesFilter, parseCanonicalKey, parseSmartFilter, showKeyOf } from '@stream-sync/core';
+import { matchesFilter, parseCanonicalKey, parseSmartFilter, showKeyOf } from '@scrosync/core';
 import { Button, Card, Divider, Empty, Field, ListRow, Loading, Poster, Screen, Txt, useTheme } from '@/components/ui';
 import { confirm, libraryEntries, STATUS_LABEL, titleOf } from '@/lib/media';
 import { today, useLibrary, useServices } from '@/storage/ServicesProvider';

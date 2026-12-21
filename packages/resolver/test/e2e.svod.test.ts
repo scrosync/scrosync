@@ -1,19 +1,19 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { netflix, runAdapter } from '@stream-sync/adapters';
-import { ApiClient, Library, LeaseResultSchema, LocalStore, MappingSchema, SyncEngine, type Mapping } from '@stream-sync/core';
+import { netflix, runAdapter } from '@scrosync/adapters';
+import { ApiClient, Library, LeaseResultSchema, LocalStore, MappingSchema, SyncEngine, type Mapping } from '@scrosync/core';
 import * as z from 'zod';
 import { replay } from '../../adapters/test/helpers';
 import { nodeDriver } from '../../core/test/nodeDriver';
 import { Resolver, ingest, type TmdbSource } from '../src';
 
 /**
- * M5 gate, offline half, against a real server: STREAMSYNC_E2E_URL=http://localhost:8080 (./gradlew bootTestRun).
+ * M5 gate, offline half, against a real server: SCROSYNC_E2E_URL=http://localhost:8080 (./gradlew bootTestRun).
  * The live half (one real 1-page Netflix sync in the browser) needs the user's own signed-in session and is not automated.
  * Here the adapter reads a synthetic page, in the shape of the 2026-12-04 capture, through the same runner the in-page
  * bundle uses. Netflix history carries no progress and My List is not read, so the Stremio Continue Watching and
  * Watchlist catalogs are covered by the server's StremioAddonTest instead.
  */
-const BASE = process.env.STREAMSYNC_E2E_URL;
+const BASE = process.env.SCROSYNC_E2E_URL;
 
 // Synthetic TMDB answers for the fixture's synthetic titles.
 const l3: TmdbSource = {
@@ -72,7 +72,7 @@ describe.skipIf(!BASE)('M5: SVOD sync on one device, SKIP_COOLDOWN + pull on the
   afterAll(() => void delete g.netflix);
 
   it('runs end to end', async () => {
-    const email = `${crypto.randomUUID()}@e2e.streamsync.dev`;
+    const email = `${crypto.randomUUID()}@e2e.scrosync.dev`;
     const web = await device(email, true, 'web');
     const mobile = await device(email, false, 'mobile');
 
