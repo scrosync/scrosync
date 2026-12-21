@@ -1,0 +1,121 @@
+@import 'tailwindcss';
+@import 'uniwind';
+
+/*
+ * Design tokens: design/figcraft/SPEC.md §1 (Cinema Dark direction, P1 Amber Marquee, T3 Manrope).
+ * Semantic colours are defined once here and switch with the active Uniwind light/dark theme.
+ */
+@theme {
+  --color-bg: #0b0b0d;
+  --color-surface: #17171b;
+  --color-surface-2: #232329;
+  --color-text: #f4f4f5;
+  --color-muted: #9a9aa3;
+  --color-border: #2a2a31;
+  --color-accent: #f5b841;
+  --color-on-accent: #1a1200;
+  --color-link: #f5b841;
+  --color-good: #4ade80;
+  --color-warn: #fbbf24;
+  --color-danger: #f87171;
+  --color-accent-soft: #f5b8411f;
+  --color-accent-soft-strong: #f5b84129;
+  --color-accent-muted: #f5b84159;
+  --color-good-soft: #4ade801f;
+  --color-warn-soft: #fbbf242e;
+  --color-danger-soft: #f8717124;
+  --color-on-danger: #1a1200;
+  --color-segment-active: #f4f4f51f;
+  --color-border-strong: #f4f4f51a;
+  --color-tile-red: #e5484d;
+  --color-tile-blue: #3b82f6;
+  --color-tile-green: #10b981;
+  --color-tile-orange: #f59e0b;
+  --color-tile-gray: #6b7280;
+  --color-tile-violet: #8b5cf6;
+
+  --font-manrope: Manrope_400Regular;
+  --font-manrope-medium: Manrope_500Medium;
+  --font-manrope-semibold: Manrope_600SemiBold;
+  --font-manrope-bold: Manrope_700Bold;
+  --font-manrope-extrabold: Manrope_800ExtraBold;
+
+  --text-large-title: 34px;
+  --text-large-title--line-height: 40px;
+  --text-title: 30px;
+  --text-title--line-height: 36px;
+  --text-hero: 32px;
+  --text-hero--line-height: 38px;
+  --text-section: 20px;
+  --text-section--line-height: 26px;
+  --text-headline: 16px;
+  --text-headline--line-height: 22px;
+  --text-body: 15px;
+  --text-body--line-height: 21px;
+  --text-sub: 13px;
+  --text-sub--line-height: 18px;
+  --text-label: 12px;
+  --text-label--line-height: 16px;
+  --text-label--letter-spacing: 1.5px;
+  --text-tab: 10.5px;
+  --text-tab--line-height: 13px;
+
+  --radius-card: 24px;
+  --radius-poster: 16px;
+  --radius-thumb: 10px;
+  --radius-pill: 999px;
+  --radius-sheet: 28px;
+  --radius-tile: 10px;
+}
+
+@layer theme {
+  :root {
+    @variant dark {
+      --color-bg: #0b0b0d;
+      --color-surface: #17171b;
+      --color-surface-2: #232329;
+      --color-text: #f4f4f5;
+      --color-muted: #9a9aa3;
+      --color-border: #2a2a31;
+      --color-accent: #f5b841;
+      --color-on-accent: #1a1200;
+      --color-link: #f5b841;
+      --color-good: #4ade80;
+      --color-warn: #fbbf24;
+      --color-danger: #f87171;
+      --color-accent-soft: #f5b8411f;
+      --color-accent-soft-strong: #f5b84129;
+      --color-accent-muted: #f5b84159;
+      --color-good-soft: #4ade801f;
+      --color-warn-soft: #fbbf242e;
+      --color-danger-soft: #f8717124;
+      --color-on-danger: #1a1200;
+      --color-segment-active: #f4f4f51f;
+      --color-border-strong: #f4f4f51a;
+    }
+
+    @variant light {
+      --color-bg: #f7f6f3;
+      --color-surface: #ffffff;
+      --color-surface-2: #eceae5;
+      --color-text: #141416;
+      --color-muted: #6a6a72;
+      --color-border: #e2e0da;
+      --color-accent: #f2b33d;
+      --color-on-accent: #1a1200;
+      --color-link: #a86a00;
+      --color-good: #15803d;
+      --color-warn: #b45309;
+      --color-danger: #dc2626;
+      --color-accent-soft: #f2b33d1f;
+      --color-accent-soft-strong: #f2b33d29;
+      --color-accent-muted: #f2b33d59;
+      --color-good-soft: #15803d1f;
+      --color-warn-soft: #b453092e;
+      --color-danger-soft: #dc262624;
+      --color-on-danger: #ffffff;
+      --color-segment-active: #ffffff;
+      --color-border-strong: #1414161a;
+    }
+  }
+}

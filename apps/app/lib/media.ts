@@ -1,4 +1,4 @@
-import { Alert, Platform } from 'react-native';
+import { Alert, Platform, Share } from 'react-native';
 import { computeStats, parseCanonicalKey, showKeyOf, showProgress, type Ids, type MediaState, type Metadata, type SmartItem } from '@stream-sync/core';
 import type { LibraryData } from '@/storage/ServicesProvider';
 
@@ -103,6 +103,10 @@ export const BRAND: Record<string, { mono: string; color: string }> = {
   jiohotstar: { mono: 'JH', color: '#2438B8' },
   crunchyroll: { mono: 'CR', color: '#F47521' },
   youtube: { mono: 'YT', color: '#FF0033' },
+  disneyplus: { mono: 'D', color: '#113CCF' },
+  sonyliv: { mono: 'S', color: '#E4002B' },
+  zee5: { mono: 'Z', color: '#8230C6' },
+  max: { mono: 'M', color: '#002BE7' },
   appletv: { mono: 'tv', color: '#3A3A3C' },
 };
 
@@ -128,4 +132,31 @@ export function confirm(title: string, message: string): Promise<boolean> {
 export function stremioUrl(imdbId: string, season?: number, episode?: number): string {
   const path = season != null && episode != null ? `detail/series/${imdbId}/${imdbId}:${season}:${episode}` : `detail/series/${imdbId}`;
   return Platform.OS === 'web' ? `https://web.stremio.com/#/${path}` : `stremio:///${path}`;
+}
+
+/** Shares a title from the detail hero; on web without Web Share it copies the text instead. */
+export async function shareTitle(title: string, subtitle?: string | null): Promise<'shared' | 'copied' | 'failed'> {
+  const text = [title, subtitle].filter(Boolean).join(' · ');
+  if (Platform.OS === 'web') {
+    const nav = globalThis.navigator as (Navigator & { share?: (data: { title: string; text: string }) => Promise<void> }) | undefined;
+    try {
+      if (nav?.share) {
+        await nav.share({ title, text });
+        return 'shared';
+      }
+      if (nav?.clipboard) {
+        await nav.clipboard.writeText(text);
+        return 'copied';
+      }
+    } catch {
+      return 'failed';
+    }
+    return 'failed';
+  }
+  try {
+    await Share.share({ title, message: text });
+    return 'shared';
+  } catch {
+    return 'failed';
+  }
 }

@@ -56,12 +56,12 @@ export default function Login() {
         onPress={() => setAdvanced(!advanced)}
         accessibilityRole="button"
         accessibilityState={{ expanded: advanced }}
-        style={({ pressed }) => [{ flexDirection: 'row', alignItems: 'center', gap: 8, paddingVertical: 4 }, pressed && { opacity: 0.7 }]}
+        className="flex-row items-center gap-2 py-1 active:opacity-70"
       >
         <Icon name="server" color={t.link} size={18} />
         <Txt tone="link" weight={600}>Advanced</Txt>
         <Icon name={advanced ? 'chevron-down' : 'chevron-right'} color={t.link} size={18} />
-        <View style={{ flex: 1 }} />
+        <View className="flex-1" />
         <Txt variant="sub" tone="muted">{isDefaultServer ? 'Server: default' : server}</Txt>
       </Pressable>
       {advanced ? <Field label="Server URL" icon="server" value={server} onChangeText={setServer} autoCapitalize="none" autoCorrect={false} keyboardType="url" /> : null}

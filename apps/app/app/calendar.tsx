@@ -18,7 +18,7 @@ export default function Calendar() {
       <Txt tone="muted">Next 30 days of episodes and releases</Txt>
       {days.length === 0 ? <Empty art="empty-calendar" title="Nothing scheduled">New episodes of shows you watch and watchlisted movie releases appear here.</Empty> : null}
       {days.map((d) => (
-        <View key={d} style={{ gap: 8 }}>
+        <View key={d} className="gap-2">
           {d === now ? <Badge label={`Today · ${label(d)}`} /> : <Txt variant="sub" tone="muted" weight={700}>{label(d)}</Txt>}
           {entries
             .filter((e) => e.date === d)
@@ -26,10 +26,10 @@ export default function Calendar() {
               <Card
                 key={`${e.key}:${e.season}:${e.episode}`}
                 onPress={() => router.push({ pathname: '/item/[key]', params: { key: e.key } })}
-                style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}
+                className="flex-row items-center gap-3"
               >
                 <Poster path={e.posterPath} size={44} />
-                <View style={{ flex: 1, gap: 2 }}>
+                <View className="flex-1 gap-0.5">
                   <Txt variant="headline" numberOfLines={1}>{e.title}</Txt>
                   <Txt variant="sub" tone="muted">
                     {e.kind === 'episode'

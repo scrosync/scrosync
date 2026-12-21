@@ -93,7 +93,7 @@ export function useEpisodeDetails(tmdbId: number | null | undefined, season: num
 export function PeopleRow({ people, from, onOpen }: { people: PersonCredit[]; from: string; onOpen?: () => void }) {
   if (people.length === 0) return null;
   return (
-    <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginHorizontal: -20 }} contentContainerStyle={{ paddingHorizontal: 20, gap: 14 }}>
+    <ScrollView horizontal showsHorizontalScrollIndicator={false} className="-mx-5" contentContainerClassName="gap-3.5 px-5">
       {people.map((p, i) => {
         const role = [p.role, p.episodes ? `${p.episodes} ep` : null].filter(Boolean).join(' · ');
         return (
@@ -105,7 +105,7 @@ export function PeopleRow({ people, from, onOpen }: { people: PersonCredit[]; fr
             }}
             accessibilityRole="button"
             accessibilityLabel={[p.name, role].filter(Boolean).join(', ')}
-            style={{ width: 84, gap: 4, alignItems: 'center' }}
+            className="w-[84px] items-center gap-1 active:opacity-70"
           >
             <Avatar name={p.name ?? '?'} path={p.profile_path} size={72} />
             <Txt variant="sub" weight={700} numberOfLines={2} center>{p.name}</Txt>
@@ -126,9 +126,9 @@ export function Facts({ rows }: { rows: [string, string | null | undefined][] })
       {shown.map(([label, value], i) => (
         <View key={label}>
           {i > 0 ? <Divider inset={16} /> : null}
-          <View style={{ flexDirection: 'row', gap: 16, paddingHorizontal: 16, paddingVertical: 12 }}>
+          <View className="flex-row gap-4 px-4 py-3">
             <Txt tone="muted">{label}</Txt>
-            <Txt style={{ flex: 1, textAlign: 'right' }}>{value}</Txt>
+            <Txt className="flex-1 text-right">{value}</Txt>
           </View>
         </View>
       ))}

@@ -2,10 +2,11 @@ import { useEffect, useState } from 'react';
 import { Linking, Pressable, View } from 'react-native';
 import { Stack, useLocalSearchParams } from 'expo-router';
 import { parseCanonicalKey, showProgress, type EpisodeMeta } from '@stream-sync/core';
-import { Button, Card, Chip, Chips, Divider, Field, Icon, type IconName, Loading, PosterHero, Progress, Row, Screen, Section, Still, Txt, useTheme, useToast } from '@/components/ui';
-import { EpisodeSheet } from '@/components/EpisodeSheet';
-import { Facts, PeopleRow, money, useTitleDetails } from '@/components/details';
-import { STATUS_LABEL, idsOf, stremioUrl, titleOf } from '@/components/media';
+import { Button, Card, Chip, Chips, Divider, Field, Icon, type IconName, ListRow, Loading, PosterHero, Progress, Row, Screen, Section, Sheet, Still, Txt, useTheme, useToast } from '@/components/ui';
+import { EpisodeSheet } from '@/components/title/EpisodeSheet';
+import { Facts, PeopleRow, money, useTitleDetails } from '@/components/title/details';
+import { cn } from '@/lib/cn';
+import { STATUS_LABEL, idsOf, shareTitle, stremioUrl, titleOf } from '@/lib/media';
 import { refreshMetadata } from '@/storage/metadata';
 import { today, useLibrary, useServices } from '@/storage/ServicesProvider';
 
@@ -17,6 +18,7 @@ export default function Item() {
   const [notes, setNotes] = useState<string | null>(null);
   const [seasonSel, setSeasonSel] = useState<number | null>(null);
   const [sheet, setSheet] = useState<{ season: number; episode: number } | null>(null);
+  const [listSheet, setListSheet] = useState(false);
   const [more, setMore] = useState(false);
   const toast = useToast();
   const parsed = parseCanonicalKey(key);
@@ -62,6 +64,7 @@ export default function Item() {
     for (const e of meta!.episodes) if (e.season === season && aired(e) && !episodeStates.has(`${e.season}:${e.episode}`)) await s.library.markWatched({ ...ids, mediaType: 'episode', season: e.season, episode: e.episode });
   };
   const inList = new Set(data.items.filter((i) => i.canonicalKey === key).map((i) => i.listId));
+  const manualLists = data.lists.filter((l) => !l.isSmart);
 
   // Hero copy: kind · year · up to 2 genres, then runtime/seasons and the user's rating.
   const kindLabel = parsed.kind === 'movie' ? 'Movie' : parsed.season != null ? 'Episode' : 'Show';
@@ -79,10 +82,17 @@ export default function Item() {
 
   const tiles: { icon: IconName; label: string; onPress: () => void }[] = [
     { icon: 'bookmark', label: state?.status === 'plan_to_watch' ? 'On watchlist' : 'Watchlist', onPress: () => void s.library.setStatus(ids, state?.status === 'plan_to_watch' ? null : 'plan_to_watch') },
-    ...(state?.playCount ? [{ icon: 'rotate-ccw' as IconName, label: 'Unwatch', onPress: () => void s.library.markUnwatched(key) }] : []),
-    ...(isShow ? [{ icon: 'ban' as IconName, label: state?.status === 'dropped' ? 'Resume' : 'Drop', onPress: () => void s.library.setStatus(ids, state?.status === 'dropped' ? null : 'dropped') }] : []),
-    ...(isShow ? [{ icon: 'eye-off' as IconName, label: state?.hiddenFromProgress ? 'Show in Up Next' : 'Hide from Up Next', onPress: () => void s.library.update(key, { hiddenFromProgress: !state?.hiddenFromProgress }) }] : []),
-    ...(ids.imdbId ? [{ icon: 'external-link' as IconName, label: 'Stremio', onPress: () => void Linking.openURL(stremioUrl(ids.imdbId!, parsed.season, parsed.episode)) }] : []),
+    { icon: 'list-video', label: 'Add to list', onPress: () => setListSheet(true) },
+    ...(isShow
+      ? [{ icon: 'ban' as IconName, label: state?.status === 'dropped' ? 'Resume' : 'Drop', onPress: () => void s.library.setStatus(ids, state?.status === 'dropped' ? null : 'dropped') }]
+      : state?.playCount
+        ? [{ icon: 'rotate-ccw' as IconName, label: 'Unwatch', onPress: () => void s.library.markUnwatched(key) }]
+        : []),
+    ...(isShow
+      ? [{ icon: 'eye-off' as IconName, label: state?.hiddenFromProgress ? 'Show in Up Next' : 'Hide', onPress: () => void s.library.update(key, { hiddenFromProgress: !state?.hiddenFromProgress }) }]
+      : ids.imdbId
+        ? [{ icon: 'external-link' as IconName, label: 'Stremio', onPress: () => void Linking.openURL(stremioUrl(ids.imdbId!, parsed.season, parsed.episode)) }]
+        : []),
   ];
 
   const activeSeason =
@@ -92,16 +102,22 @@ export default function Item() {
         ? seasonSel
         : (seasons.find((sn) => meta!.episodes.some((e) => e.season === sn && aired(e) && !episodeStates.has(`${e.season}:${e.episode}`))) ?? seasons[0] ?? null);
 
+  const share = async () => {
+    const result = await shareTitle(title, eyebrow);
+    if (result === 'copied') toast({ message: 'Copied title' });
+    else if (result === 'failed') toast({ message: 'Sharing is not available' });
+  };
+
   return (
     <Screen
       hero={
-        <PosterHero path={meta?.posterPath}>
+        <PosterHero path={meta?.posterPath} onShare={() => void share()}>
           <Txt variant="label" tone="link">{eyebrow}</Txt>
           <Txt variant="hero" numberOfLines={2}>{title}</Txt>
-          <Row style={{ gap: 8 }}>
+          <Row className="gap-2">
             {heroMeta ? <Txt variant="sub" tone="muted">{heroMeta}</Txt> : null}
             {state?.userRating ? (
-              <Row style={{ gap: 4 }}>
+              <Row className="gap-1">
                 <Icon name="star" size={14} color={t.link} />
                 <Txt variant="sub" tone="muted">{state.userRating}/10 your rating</Txt>
               </Row>
@@ -114,12 +130,12 @@ export default function Item() {
       <Stack.Screen options={{ title: '' }} />
 
       {!isShow ? (
-        <Button icon="check" label={state?.playCount ? 'Watched again' : 'Mark watched'} style={{ alignSelf: 'stretch' }} onPress={() => void s.library.markWatched(ids)} />
+        <Button icon="check" label={state?.playCount ? 'Watched again' : 'Mark watched'} className="self-stretch" onPress={() => void s.library.markWatched(ids)} />
       ) : nextEp ? (
         <Button
           icon="check"
           label={`Mark S${nextEp.season} · E${nextEp.episode} watched`}
-          style={{ alignSelf: 'stretch' }}
+          className="self-stretch"
           onPress={() => {
             const k = epKey(nextEp);
             void s.library.markWatched({ ...ids, mediaType: 'episode', season: nextEp.season, episode: nextEp.episode });
@@ -131,27 +147,27 @@ export default function Item() {
         />
       ) : null}
 
-      <Row style={{ gap: 8, alignItems: 'stretch' }}>
+      <Row className="flex-nowrap items-stretch gap-2">
         {tiles.map((a) => (
-          <Card key={a.label} onPress={a.onPress} style={{ flex: 1, minWidth: 76, alignItems: 'center', padding: 10, gap: 6 }}>
-            <Icon name={a.icon} size={22} color={t.link} />
-            <Txt variant="sub" tone="muted" numberOfLines={2} center>{a.label}</Txt>
+          <Card key={a.label} onPress={a.onPress} className="min-w-0 flex-1 items-center gap-1.5 p-2.5">
+            <Icon name={a.icon} size={22} color={t.text} />
+            <Txt variant="sub" tone="muted" numberOfLines={2} center className="text-[12px] leading-4">{a.label}</Txt>
           </Card>
         ))}
       </Row>
 
-      {details?.tagline ? <Txt tone="muted" style={{ fontStyle: 'italic' }}>{details.tagline}</Txt> : null}
+      {details?.tagline ? <Txt tone="muted" className="italic">{details.tagline}</Txt> : null}
       {details?.overview ? (
-        <Pressable onPress={() => setMore(!more)} accessibilityRole="button" accessibilityHint={more ? 'Shows less' : 'Shows the full overview'}>
+        <Pressable onPress={() => setMore(!more)} accessibilityRole="button" accessibilityHint={more ? 'Shows less' : 'Shows the full overview'} className="active:opacity-80">
           <Txt numberOfLines={more ? undefined : 4}>{details.overview}</Txt>
         </Pressable>
       ) : null}
       {details?.trailer ? (
-        <Button kind="secondary" icon="play" label="Watch trailer" style={{ alignSelf: 'stretch' }} onPress={() => void Linking.openURL(`https://www.youtube.com/watch?v=${details.trailer}`)} />
+        <Button kind="secondary" icon="play" label="Watch trailer" className="self-stretch" onPress={() => void Linking.openURL(`https://www.youtube.com/watch?v=${details.trailer}`)} />
       ) : null}
 
       {progress ? (
-        <View style={{ gap: 6 }}>
+        <View className="gap-1.5">
           <Txt variant="sub" tone="muted">
             {progress.watched} of {progress.aired} aired · {progress.pct}%
           </Txt>
@@ -189,17 +205,17 @@ export default function Item() {
                 return (
                   <View key={e.episode}>
                     {i > 0 ? <Divider inset={16} /> : null}
-                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 16, paddingVertical: 10, opacity: canWatch ? 1 : 0.5 }}>
+                    <View className={cn('flex-row items-center gap-3 px-4 py-2.5', !canWatch && 'opacity-50')}>
                       <Pressable
                         onPress={() => setSheet({ season: e.season, episode: e.episode })}
                         accessibilityRole="button"
                         accessibilityLabel={`${title} S${e.season} E${e.episode}`}
-                        style={{ flexDirection: 'row', alignItems: 'center', gap: 12, flex: 1 }}
+                        className="flex-1 flex-row items-center gap-3 active:opacity-80"
                       >
-                        <View style={{ flex: 1, gap: 8 }}>
-                          <Row style={{ gap: 12, flexWrap: 'nowrap' }}>
+                        <View className="flex-1 gap-2">
+                          <Row className="flex-nowrap gap-3">
                             <Still path={e.stillPath} />
-                            <View style={{ flex: 1, gap: 2 }}>
+                            <View className="flex-1 gap-0.5">
                               <Txt variant="headline" numberOfLines={2}>
                                 {e.episode} · {e.name ?? 'Episode'}
                               </Txt>
@@ -216,6 +232,7 @@ export default function Item() {
                         accessibilityRole="checkbox"
                         accessibilityLabel={`Episode ${e.episode} watched`}
                         accessibilityState={{ checked: done, disabled: !canWatch }}
+                        className="active:opacity-70"
                       >
                         <Icon name={done ? 'circle-check' : 'circle'} size={22} color={done ? t.link : t.muted} />
                       </Pressable>
@@ -274,7 +291,7 @@ export default function Item() {
       <Section title="Notes" />
       <Card>
         {!keys() ? <Txt tone="muted">Set an encryption passphrase in Settings to sync notes. Until then they stay on this device.</Txt> : <Txt tone="muted">Encrypted on this device before upload.</Txt>}
-        <Field label="Private notes" value={notes ?? state?.notes ?? ''} onChangeText={setNotes} multiline style={{ minHeight: 80 }} />
+        <Field label="Private notes" value={notes ?? state?.notes ?? ''} onChangeText={setNotes} multiline className="min-h-20" />
         {notes != null && notes !== (state?.notes ?? '') ? (
           <Button
             size="sm"
@@ -293,17 +310,39 @@ export default function Item() {
           <Section title="Lists" />
           <Card>
             <Row>
-              {data.lists
-                .filter((l) => !l.isSmart)
-                .map((l) => (
-                  <Chip key={l.id} label={l.name ?? 'Untitled'} active={inList.has(l.id)} onPress={() => void (inList.has(l.id) ? s.library.removeFromList(l.id, key) : s.library.addToList(l.id, key))} />
-                ))}
+              {manualLists.map((l) => (
+                <Chip key={l.id} label={l.name ?? 'Untitled'} active={inList.has(l.id)} onPress={() => void (inList.has(l.id) ? s.library.removeFromList(l.id, key) : s.library.addToList(l.id, key))} />
+              ))}
             </Row>
           </Card>
         </>
       ) : null}
 
       {sheet ? <EpisodeSheet showKey={key} season={sheet.season} episode={sheet.episode} fromDetail onClose={() => setSheet(null)} /> : null}
+
+      <Sheet visible={listSheet} onClose={() => setListSheet(false)}>
+        <Txt variant="headline">Add to list</Txt>
+        <Txt variant="sub" tone="muted">Tap a list to add or remove this title.</Txt>
+        {manualLists.length === 0 ? (
+          <Txt tone="muted">No manual lists yet. Create one in Library › Lists.</Txt>
+        ) : (
+          <Card padded={false}>
+            {manualLists.map((l, i) => (
+              <View key={l.id}>
+                {i > 0 ? <Divider inset={58} /> : null}
+                <ListRow
+                  icon={inList.has(l.id) ? 'circle-check' : 'list'}
+                  title={l.name ?? 'Untitled'}
+                  sub={inList.has(l.id) ? 'In this list' : 'Not in this list'}
+                  right={inList.has(l.id) ? 'Added' : 'Add'}
+                  onPress={() => void (inList.has(l.id) ? s.library.removeFromList(l.id, key) : s.library.addToList(l.id, key))}
+                />
+              </View>
+            ))}
+          </Card>
+        )}
+        <Button kind="secondary" label="Done" className="self-stretch" onPress={() => setListSheet(false)} />
+      </Sheet>
     </Screen>
   );
 }

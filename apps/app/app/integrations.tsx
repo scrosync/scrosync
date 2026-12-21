@@ -3,7 +3,7 @@ import { Linking, View } from 'react-native';
 import { z } from 'zod';
 import { ApiError } from '@stream-sync/core';
 import { Button, Card, Chip, Divider, Field, ListRow, Row, Screen, Section, Txt } from '@/components/ui';
-import { confirm } from '@/components/media';
+import { confirm } from '@/lib/media';
 import { useServices } from '@/storage/ServicesProvider';
 
 const SCOPES = ['STREMIO_ADDON', 'WEBHOOK_JELLYFIN', 'WEBHOOK_PLEX', 'WEBHOOK_EMBY', 'SCROBBLE_API'] as const;
@@ -22,6 +22,7 @@ const Report = z.object({ imported: z.number(), exported: z.number(), skipped: z
 export default function Integrations() {
   const s = useServices();
   const [tokens, setTokens] = useState<z.infer<typeof TokenInfo>>([]);
+  const [showForm, setShowForm] = useState(false);
   const [servers, setServers] = useState<z.infer<typeof Connection>[]>([]);
   const [created, setCreated] = useState<z.infer<typeof Created> | null>(null);
   const [msg, setMsg] = useState<string | null>(null);
@@ -74,7 +75,7 @@ export default function Integrations() {
   const statusOf = (c: z.infer<typeof Connection>) =>
     `${DIR_LABEL[c.syncDirection] ?? c.syncDirection}${c.lastSyncedAt ? ` · synced ${new Date(c.lastSyncedAt).toLocaleString()}` : ''}${c.status === 'ERROR' ? ' · last sync failed' : ''}`;
   const serverActions = (c: z.infer<typeof Connection>) => (
-    <Row style={{ gap: 8 }}>
+    <Row className="gap-2">
       <Button size="sm" kind="outline" label="Sync now" onPress={() => void syncServer(c.id)} />
       <Button size="sm" kind="outline" label="Remove" onPress={() => void removeServer(c.id)} />
     </Row>
@@ -87,7 +88,7 @@ export default function Integrations() {
     <Screen back="You" title="Integrations">
       {msg ? <Txt variant="sub" tone="muted">{msg}</Txt> : null}
 
-      <Section title="Media servers" />
+      <Section title="Media servers" action={showForm ? 'Close' : 'Add'} onAction={() => setShowForm((v) => !v)} />
       {mediaServers.length ? (
         <Card padded={false}>
           {mediaServers.map((c, i) => (
@@ -99,6 +100,7 @@ export default function Integrations() {
         </Card>
       ) : null}
 
+      {showForm ? (
       <Card>
         <Txt variant="label" tone="muted">Connect a server</Txt>
         <Row>
@@ -152,6 +154,7 @@ export default function Integrations() {
           </Card>
         ) : null}
       </Card>
+      ) : null}
 
       {stremioServers.length ? (
         <>
@@ -167,7 +170,7 @@ export default function Integrations() {
         </>
       ) : null}
 
-      <View style={{ gap: 4 }}>
+      <View className="gap-1">
         <Section title="Trackers (push only)" />
         <Txt variant="sub" tone="muted">Copies your watch history to Trakt, SIMKL or AniList. Off in end-to-end encrypted mode.</Txt>
       </View>
@@ -203,7 +206,7 @@ export default function Integrations() {
         </Card>
       ) : null}
 
-      <View style={{ gap: 4 }}>
+      <View className="gap-1">
         <Section title="Tokens" />
         <Txt variant="sub" tone="muted">Each token works for one purpose only and can be revoked here. It is shown once.</Txt>
       </View>

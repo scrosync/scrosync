@@ -1,7 +1,7 @@
+import { useRef, useState } from 'react';
 import { Pressable, View } from 'react-native';
 import { PROVIDERS } from '@stream-sync/adapters';
 import { resolveReview, type ReviewEntry } from '@stream-sync/resolver';
-import { useRef, useState } from 'react';
 import { Button, Card, Divider, Empty, Icon, Poster, Progress, Row, Screen, Txt, goBack, useTheme } from '@/components/ui';
 import { timeZone, useLive, useServices } from '@/storage/ServicesProvider';
 import { makeResolver } from '@/svod/sources';
@@ -48,9 +48,9 @@ export default function Review() {
       <Txt tone="muted">These titles from your streaming services matched more than one TMDB entry or matched only loosely. Pick the right one; every play of it is updated.</Txt>
       {error ? <Txt tone="danger">{error}</Txt> : null}
       {list.length > 0 ? (
-        <Row>
+        <Row className="flex-nowrap">
           <Txt variant="sub" tone="link" weight={700}>{`${done + 1} of ${total.current}`}</Txt>
-          <View style={{ flex: 1 }}>
+          <View className="flex-1">
             <Progress pct={(done / total.current) * 100} />
           </View>
         </Row>
@@ -82,11 +82,11 @@ export default function Review() {
                         disabled: busy != null,
                       }}
                       accessibilityLabel={`Match to ${c.title} ${c.year ?? ''}`}
-                      style={{ paddingVertical: 6 }}
+                      className="py-1.5 active:opacity-80"
                     >
-                      <Row style={{ flexWrap: 'nowrap', gap: 12 }}>
+                      <Row className="flex-nowrap gap-3">
                         <Poster path={c.posterPath} size={48} />
-                        <View style={{ flex: 1, gap: 2 }}>
+                        <View className="flex-1 gap-0.5">
                           <Txt variant="headline" numberOfLines={1}>
                             {c.title}
                           </Txt>
@@ -101,7 +101,7 @@ export default function Review() {
                 );
               })}
             </View>
-            <Button label="Use this match" disabled={busy != null || sel == null} style={{ alignSelf: 'stretch' }} onPress={() => void decide(key, sel)} />
+            <Button label="Use this match" disabled={busy != null || sel == null} className="self-stretch" onPress={() => void decide(key, sel)} />
             <Button kind="ghost" label="None of these — keep the original title" disabled={busy != null} onPress={() => void decide(key, null)} />
           </Card>
         );

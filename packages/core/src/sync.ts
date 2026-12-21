@@ -14,7 +14,6 @@ import {
   type LeaseRelease,
   type ListItem,
   type MediaState,
-  type Metadata,
   type PushRequest,
   type WatchEvent,
 } from './schemas';

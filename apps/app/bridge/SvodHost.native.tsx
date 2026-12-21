@@ -1,11 +1,11 @@
 import { useEffect, useRef, useSyncExternalStore } from 'react';
-import { AppState, Modal, StyleSheet, View } from 'react-native';
+import { AppState, Modal, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import WebView, { type WebViewMessageEvent, type WebViewNavigation } from 'react-native-webview';
 import bundle from '@stream-sync/adapters/bundle';
 import { PROVIDERS, SvodItemSchema } from '@stream-sync/adapters';
 import * as z from 'zod';
-import { Button, Row, Txt, useTheme } from '@/components/ui';
+import { Button, Row, Txt } from '@/components/ui';
 import { TransportError, WATCHDOG_MS, pageScript, type BridgeMessage } from './protocol';
 import { host, type Job } from './transport.native';
 
@@ -70,7 +70,8 @@ function HiddenRunner({ job }: { job: Job }) {
   };
 
   return (
-    <View style={styles.hidden} pointerEvents="none" accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
+    // Invariant 2: 1x1 px, opacity 0.01, no touches.
+    <View className="absolute left-0 top-0 h-px w-px opacity-[0.01]" pointerEvents="none" accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
       <WebView<object>
         ref={ref}
         source={{ uri: config.startUrl }}
@@ -89,12 +90,11 @@ function HiddenRunner({ job }: { job: Job }) {
 
 function LoginModal({ provider, onDone }: { provider: string; onDone: () => void }) {
   const config = PROVIDERS[provider]!;
-  const t = useTheme();
   return (
     <Modal visible animationType="slide" onRequestClose={onDone}>
-      <SafeAreaView style={{ flex: 1, backgroundColor: t.bg }}>
-        <Row style={{ paddingHorizontal: 16, paddingVertical: 10, justifyContent: 'space-between', flexWrap: 'nowrap', borderBottomWidth: StyleSheet.hairlineWidth, borderColor: t.border }}>
-          <Txt variant="sub" style={{ flex: 1 }}>Sign in to {config.name}, pick your profile, then tap Done. StreamSync never sees your password.</Txt>
+      <SafeAreaView className="flex-1 bg-bg">
+        <Row className="flex-nowrap justify-between border-b border-border px-4 py-2.5">
+          <Txt variant="sub" className="flex-1">Sign in to {config.name}, pick your profile, then tap Done. StreamSync never sees your password.</Txt>
           <Button label="Done" size="sm" onPress={onDone} />
         </Row>
         <WebView<object> source={{ uri: config.loginUrl }} style={{ flex: 1 }} setSupportMultipleWindows={false} />
@@ -102,8 +102,3 @@ function LoginModal({ provider, onDone }: { provider: string; onDone: () => void
     </Modal>
   );
 }
-
-const styles = StyleSheet.create({
-  // Invariant 2: 1x1 px, opacity 0.01, no touches.
-  hidden: { position: 'absolute', top: 0, left: 0, width: 1, height: 1, opacity: 0.01 },
-});

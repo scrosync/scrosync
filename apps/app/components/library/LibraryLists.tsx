@@ -16,7 +16,7 @@ export function LibraryLists() {
     router.push({ pathname: '/list/[id]', params: { id } });
   };
   return (
-    <View style={{ gap: 16 }}>
+    <View className="gap-4">
       <Card>
         <Field label="New list" value={name} onChangeText={setName} placeholder="Weekend movies" />
         <Row>

@@ -4,16 +4,15 @@ import { router } from 'expo-router';
 import { calendar, showKeyOf, upNext } from '@stream-sync/core';
 import { PROVIDERS } from '@stream-sync/adapters';
 import { signedOutProviders } from '@/svod/sync';
-import { Artwork, Avatar, Banner, Button, Card, Divider, Empty, ListRow, Loading, Poster, Progress, Screen, Section, Txt, useTheme, useToast } from '@/components/ui';
-import { EpisodeSheet } from '@/components/EpisodeSheet';
-import { STATUS_LABEL, idsOf, titleOf } from '@/components/media';
+import { Artwork, Avatar, Banner, Button, Card, Divider, Empty, ListRow, Loading, Poster, Progress, Screen, Section, Txt, useToast } from '@/components/ui';
+import { EpisodeSheet } from '@/components/title/EpisodeSheet';
+import { idsOf, titleOf } from '@/lib/media';
 import { today, useLibrary, useLive, useServices } from '@/storage/ServicesProvider';
 
 export default function Home() {
   const s = useServices();
   const data = useLibrary();
   const account = useLive((s) => s.store.getMeta('account'));
-  const t = useTheme();
   const toast = useToast();
   const [sheet, setSheet] = useState<{ showKey: string; season: number; episode: number } | null>(null);
   const pending = useLive((x) => x.store.outboxSize());
@@ -34,12 +33,12 @@ export default function Home() {
   const greeting = hour < 12 ? 'Good morning' : hour < 17 ? 'Good afternoon' : 'Good evening';
   const headline = hour >= 17 ? 'Tonight' : 'Today';
   const header = (
-    <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
-      <View style={{ flex: 1, gap: 2 }}>
+    <View className="flex-row items-center justify-between gap-3">
+      <View className="flex-1 gap-0.5">
         <Txt variant="sub" tone="muted">{greeting}</Txt>
         <Txt variant="largeTitle" numberOfLines={1} accessibilityRole="header">{headline}</Txt>
       </View>
-      <Pressable onPress={() => router.push('/you')} accessibilityRole="button" accessibilityLabel="Your profile" hitSlop={8}>
+      <Pressable onPress={() => router.push('/you')} accessibilityRole="button" accessibilityLabel="Your profile" hitSlop={8} className="active:opacity-80">
         <Avatar name={account ?? '?'} />
       </Pressable>
     </View>
@@ -47,10 +46,34 @@ export default function Home() {
 
   const hero = watching[0];
   const nothing = watching.length === 0 && next.length === 0;
+  const heroNext = hero ? next.find((e) => e.showKey === hero.canonicalKey) : undefined;
   const dayLabel = (d: string) =>
     d === now
       ? 'Today'
       : new Date(`${d}T12:00:00Z`).toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', timeZone: 'UTC' }).replace(/,/g, '');
+
+  const markNext = (e: (typeof next)[number]) => {
+    const ids = idsOf(e.showKey, data.meta.get(e.showKey));
+    if (!ids) return;
+    const k = `${e.showKey}:s${e.next.season}:e${e.next.episode}`;
+    void s.library.markWatched({ ...ids, mediaType: 'episode', season: e.next.season, episode: e.next.episode });
+    toast({
+      message: `Marked S${e.next.season} · E${e.next.episode} watched`,
+      action: { label: 'Undo', onPress: () => void s.library.markUnwatched(k) },
+    });
+  };
+
+  const markHeroWatched = () => {
+    if (!hero) return;
+    if (heroNext) return markNext(heroNext);
+    const ids = idsOf(hero.canonicalKey, data.meta.get(showKeyOf(hero.canonicalKey) ?? hero.canonicalKey));
+    if (!ids) return;
+    void s.library.markWatched(ids);
+    toast({
+      message: `${titleOf(hero.canonicalKey, hero, data.meta)} marked watched`,
+      action: { label: 'Undo', onPress: () => void s.library.markUnwatched(hero.canonicalKey) },
+    });
+  };
 
   return (
     <Screen header={header} onRefresh={() => void s.sync()} refreshing={s.syncing}>
@@ -90,17 +113,17 @@ export default function Home() {
 
       {nothing ? (
         <Empty
-            art="empty-home"
-            title="Nothing to watch yet"
-            actions={
-              <>
-                <Button icon="plug" label="Connect a service" onPress={() => router.push('/providers')} />
-                <Button kind="ghost" label="Search for a show" onPress={() => router.push('/search')} />
-              </>
-            }
-          >
-            Connect a streaming service or search for a show to start tracking.
-          </Empty>
+          art="empty-home"
+          title="Nothing to watch yet"
+          actions={
+            <>
+              <Button icon="plug" label="Connect a service" onPress={() => router.push('/providers')} />
+              <Button kind="ghost" label="Search for a show" onPress={() => router.push('/search')} />
+            </>
+          }
+        >
+          Connect a streaming service or search for a show to start tracking.
+        </Empty>
       ) : (
         <>
           {hero ? (
@@ -108,43 +131,27 @@ export default function Home() {
               path={posterOf(hero.canonicalKey)}
               onPress={() => open(hero.canonicalKey)}
               accessibilityLabel={`Continue ${titleOf(hero.canonicalKey, hero, data.meta)}`}
+              overlay={
+                <>
+                  <Button size="sm" icon="play" label="Resume" onPress={() => open(hero.canonicalKey)} />
+                  <Button size="sm" kind="secondary" icon="check" accessibilityLabel="Mark watched" onPress={markHeroWatched} />
+                </>
+              }
             >
-              <Txt variant="label" style={{ color: t.accent }}>CONTINUE</Txt>
-              <Txt variant="hero" tone="white" numberOfLines={1}>{titleOf(hero.canonicalKey, hero, data.meta)}</Txt>
-              <Txt variant="sub" tone="white">
-                {STATUS_LABEL[hero.status ?? ''] ?? ''} · {Math.round(hero.maxProgressPct ?? 0)}%
-              </Txt>
-              <Progress pct={hero.maxProgressPct ?? 0} />
+              <Txt variant="label" tone="link" weight={600}>CONTINUE</Txt>
+              <Txt variant="hero" tone="white" numberOfLines={1} className="text-[26px] leading-[32px]">{titleOf(hero.canonicalKey, hero, data.meta)}</Txt>
+              <View className="max-w-[52%] gap-1.5">
+                <Txt variant="sub" tone="white" numberOfLines={1}>
+                  {heroNext
+                    ? `S${heroNext.next.season} · E${heroNext.next.episode}${heroNext.next.name ? ` · ${heroNext.next.name}` : ''}`
+                    : `${Math.round(hero.maxProgressPct ?? 0)}% watched`}
+                </Txt>
+                <Progress pct={hero.maxProgressPct ?? 0} />
+              </View>
             </Artwork>
           ) : null}
 
-          {watching.length > 1 ? (
-            <>
-              <Section title="Keep watching" />
-              <ScrollView
-                horizontal
-                showsHorizontalScrollIndicator={false}
-                style={{ marginHorizontal: -20 }}
-                contentContainerStyle={{ paddingHorizontal: 20, gap: 12 }}
-              >
-                {watching.slice(1).map((x) => (
-                  <Pressable
-                    key={x.canonicalKey}
-                    onPress={() => open(x.canonicalKey)}
-                    accessibilityRole="button"
-                    accessibilityLabel={titleOf(x.canonicalKey, x, data.meta)}
-                    style={{ gap: 6 }}
-                  >
-                    <Poster path={posterOf(x.canonicalKey)} size={110} />
-                    <Progress pct={x.maxProgressPct ?? 0} />
-                    <Txt variant="sub" numberOfLines={1} style={{ width: 110 }}>{titleOf(x.canonicalKey, x, data.meta)}</Txt>
-                  </Pressable>
-                ))}
-              </ScrollView>
-            </>
-          ) : null}
-
-          <Section title="Up next" />
+          <Section title="Up next" action="All" onAction={() => router.push('/library')} />
           {next.length === 0 ? (
             <Empty>Mark an episode watched to start tracking a show.</Empty>
           ) : (
@@ -152,15 +159,15 @@ export default function Home() {
               {next.map((e, i) => (
                 <View key={e.showKey}>
                   {i > 0 ? <Divider inset={72} /> : null}
-                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 16, paddingVertical: 12 }}>
+                  <View className="flex-row items-center gap-3 px-4 py-3">
                     <Pressable
                       onPress={() => setSheet({ showKey: e.showKey, season: e.next.season, episode: e.next.episode })}
                       accessibilityRole="button"
                       accessibilityLabel={e.title}
-                      style={{ flexDirection: 'row', alignItems: 'center', gap: 16, flex: 1 }}
+                      className="flex-1 flex-row items-center gap-4 active:opacity-80"
                     >
                       <Poster path={e.posterPath} size={40} />
-                      <View style={{ flex: 1, gap: 2 }}>
+                      <View className="flex-1 gap-0.5">
                         <Txt variant="headline" numberOfLines={1}>{e.title}</Txt>
                         <Txt variant="sub" tone="muted" numberOfLines={1}>
                           S{e.next.season} · E{e.next.episode}
@@ -169,22 +176,7 @@ export default function Home() {
                         <Txt variant="sub" tone="muted">{e.progress.watched}/{e.progress.aired} episodes</Txt>
                       </View>
                     </Pressable>
-                    <Button
-                      icon="check"
-                      kind="secondary"
-                      size="sm"
-                      accessibilityLabel="Mark watched"
-                      onPress={() => {
-                        const ids = idsOf(e.showKey, data.meta.get(e.showKey));
-                        if (!ids) return;
-                        const k = `${e.showKey}:s${e.next.season}:e${e.next.episode}`;
-                        void s.library.markWatched({ ...ids, mediaType: 'episode', season: e.next.season, episode: e.next.episode });
-                        toast({
-                          message: `Marked S${e.next.season} · E${e.next.episode} watched`,
-                          action: { label: 'Undo', onPress: () => void s.library.markUnwatched(k) },
-                        });
-                      }}
-                    />
+                    <Button icon="check" kind="secondary" size="sm" accessibilityLabel="Mark watched" onPress={() => markNext(e)} />
                   </View>
                 </View>
               ))}
@@ -196,22 +188,17 @@ export default function Home() {
 
       <Section title="This week" action="Calendar" onAction={() => router.push('/calendar')} />
       {week.length === 0 ? (
-        <Txt tone="muted">Nothing airs in the next 7 days.</Txt>
+        <Txt tone="muted">Shows you follow will appear here.</Txt>
       ) : (
-        <ScrollView
-          horizontal
-          showsHorizontalScrollIndicator={false}
-          style={{ marginHorizontal: -20 }}
-          contentContainerStyle={{ paddingHorizontal: 20, gap: 12 }}
-        >
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} className="-mx-5" contentContainerClassName="gap-3 px-5">
           {week.slice(0, 10).map((e, i) => (
             <Card
               key={`${e.key}:${e.season}:${e.episode}:${i}`}
               onPress={() => open(e.key)}
-              style={{ width: 220, flexDirection: 'row', alignItems: 'center', gap: 12 }}
+              className="w-[220px] flex-row items-center gap-3"
             >
               <Poster path={e.posterPath} size={40} />
-              <View style={{ flex: 1, gap: 2 }}>
+              <View className="flex-1 gap-0.5">
                 <Txt variant="sub" tone="link" weight={700}>{dayLabel(e.date)}</Txt>
                 <Txt variant="headline" numberOfLines={1}>{e.title}</Txt>
                 <Txt variant="sub" tone="muted" numberOfLines={1}>

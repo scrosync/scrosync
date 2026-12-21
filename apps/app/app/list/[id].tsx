@@ -2,8 +2,8 @@ import { useState } from 'react';
 import { Pressable, Switch, View } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
 import { matchesFilter, parseCanonicalKey, parseSmartFilter, showKeyOf } from '@stream-sync/core';
-import { Button, Card, Divider, Empty, Field, ListRow, Loading, Poster, Screen, Txt } from '@/components/ui';
-import { confirm, libraryEntries, STATUS_LABEL, titleOf } from '@/components/media';
+import { Button, Card, Divider, Empty, Field, ListRow, Loading, Poster, Screen, Txt, useTheme } from '@/components/ui';
+import { confirm, libraryEntries, STATUS_LABEL, titleOf } from '@/lib/media';
 import { today, useLibrary, useServices } from '@/storage/ServicesProvider';
 
 const EXAMPLE = '{"all":[{"field":"status","op":"neq","value":"completed"},{"field":"runtime","op":"lte","value":105},{"field":"genres","op":"contains","value":"Science Fiction"}]}';
@@ -11,6 +11,7 @@ const EXAMPLE = '{"all":[{"field":"status","op":"neq","value":"completed"},{"fie
 export default function ListScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const s = useServices();
+  const t = useTheme();
   const data = useLibrary();
   const [name, setName] = useState<string | null>(null);
   const [filter, setFilter] = useState<string | null>(null);
@@ -36,7 +37,7 @@ export default function ListScreen() {
         {`${keys.length} ${keys.length === 1 ? 'title' : 'titles'} · ${list.isSmart ? 'Smart list' : 'Manual list'}`}
       </Txt>
       <Card padded={false}>
-        <View style={{ padding: 16, gap: 10 }}>
+        <View className="gap-2.5 p-4">
           <Field
             label="Name"
             value={name ?? list.name ?? ''}
@@ -49,24 +50,29 @@ export default function ListScreen() {
           title="Show in Stremio"
           sub={list.exposeInStremio ? 'Shown in Stremio' : 'Hidden from Stremio'}
           right={
-            <Switch value={!!list.exposeInStremio} onValueChange={(v) => void save({ name: list.name ?? '', exposeInStremio: v })} />
+            <Switch
+              value={!!list.exposeInStremio}
+              onValueChange={(v) => void save({ name: list.name ?? '', exposeInStremio: v })}
+              trackColor={{ false: t.border, true: t.good }}
+              thumbColor={t.surface}
+            />
           }
         />
         {list.isSmart ? (
           <>
             <Divider inset={16} />
-            <View style={{ padding: 16, gap: 10 }}>
+            <View className="gap-2.5 p-4">
               <Txt variant="sub" tone="muted">
                 Rules (JSON). Fields: status, mediaType, runtime, genres, rating, year, title. Ops: eq, neq, lt, lte, gt, gte, in, contains.
               </Txt>
-              <Field label="Filter" value={filterText} onChangeText={setFilter} multiline autoCapitalize="none" autoCorrect={false} style={{ minHeight: 100 }} placeholder={EXAMPLE} />
+              <Field label="Filter" value={filterText} onChangeText={setFilter} multiline autoCapitalize="none" autoCorrect={false} className="min-h-[100px]" placeholder={EXAMPLE} />
               {!parsed ? <Txt tone="danger">Not a valid filter; the list shows nothing until fixed.</Txt> : null}
               {filter != null && parsed ? <Button size="sm" label="Save rules" onPress={() => void save({ name: list.name ?? '', smartFilterJson: filterText }).then(() => setFilter(null))} /> : null}
             </View>
           </>
         ) : null}
         <Divider inset={16} />
-        <View style={{ padding: 16 }}>
+        <View className="p-4">
           <Button
             size="sm"
             kind="danger"
@@ -93,17 +99,17 @@ export default function ListScreen() {
             return (
               <View key={key}>
                 {i > 0 ? <Divider inset={76} /> : null}
-                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 16, paddingVertical: 10 }}>
+                <View className="flex-row items-center gap-3 px-4 py-2.5">
                   <Poster size={44} path={poster} />
-                  <Pressable style={{ flex: 1, gap: 2 }} onPress={() => router.push({ pathname: '/item/[key]', params: { key } })} accessibilityRole="button">
+                  <Pressable className="flex-1 gap-0.5 active:opacity-70" onPress={() => router.push({ pathname: '/item/[key]', params: { key } })} accessibilityRole="button">
                     <Txt variant="headline" numberOfLines={1}>{titleOf(key, state, data.meta)}</Txt>
                     <Txt variant="sub" tone="muted">{meta}</Txt>
                   </Pressable>
                   {!list.isSmart ? (
-                    <View style={{ flexDirection: 'row', gap: 4 }}>
-                      <Button size="sm" kind="outline" label="↑" onPress={() => move(i, i - 1)} disabled={i === 0} accessibilityLabel="Move up" />
-                      <Button size="sm" kind="outline" label="↓" onPress={() => move(i, i + 1)} disabled={i === keys.length - 1} accessibilityLabel="Move down" />
-                      <Button size="sm" kind="danger" label="Remove" onPress={() => void s.library.removeFromList(list.id, key)} />
+                    <View className="flex-row gap-1">
+                      <Button size="sm" kind="outline" icon="chevron-up" onPress={() => move(i, i - 1)} disabled={i === 0} accessibilityLabel="Move up" />
+                      <Button size="sm" kind="outline" icon="chevron-down" onPress={() => move(i, i + 1)} disabled={i === keys.length - 1} accessibilityLabel="Move down" />
+                      <Button size="sm" kind="ghost" icon="trash-2" onPress={() => void s.library.removeFromList(list.id, key)} accessibilityLabel="Remove from list" />
                     </View>
                   ) : null}
                 </View>

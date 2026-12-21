@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { exportStreamSync } from '@stream-sync/resolver';
 import { Button, Card, Icon, Row, Screen, Txt, useTheme } from '@/components/ui';
-import { importFromFile } from '@/components/importer';
+import { importFromFile } from '@/lib/importer';
 import { saveTextFile } from '@/storage/files';
 import { useServices } from '@/storage/ServicesProvider';
 

@@ -4,12 +4,12 @@ import { Redirect, router } from 'expo-router';
 import { ApiError } from '@stream-sync/core';
 import { PROVIDERS, registry } from '@stream-sync/adapters';
 import {
-  alpha, Button, Card, Divider, Field, Icon, Illustration, ListRow, Progress, Row, Screen, Txt, useTheme,
-  type IconName,
+  Button, Card, Divider, Field, Icon, Illustration, ListRow, Progress, Row, Screen, Txt, useTheme, type IconName,
 } from '@/components/ui';
-import { BRAND } from '@/components/media';
-import { importFromFile } from '@/components/importer';
-import { setPassphrase, setPrivacyMode } from '@/components/privacy';
+import { cn } from '@/lib/cn';
+import { BRAND } from '@/lib/media';
+import { importFromFile } from '@/lib/importer';
+import { setPassphrase, setPrivacyMode } from '@/lib/privacy';
 import { timeZone, useLive, useServices } from '@/storage/ServicesProvider';
 import { connectProvider, connectedProviders, syncProvider, type SvodReport } from '@/svod/sync';
 
@@ -21,14 +21,14 @@ function Option({ icon, title, tag, body, selected, onSelect }: {
 }) {
   const t = useTheme();
   return (
-    <Pressable accessibilityRole="radio" accessibilityState={{ selected }} onPress={onSelect} style={({ pressed }) => pressed && { opacity: 0.8 }}>
-      <Card style={selected ? { borderWidth: 2, borderColor: t.accent, backgroundColor: alpha(t.accent, 0.12) } : undefined}>
-        <Row style={{ justifyContent: 'space-between', alignItems: 'flex-start' }}>
-          <Row style={{ gap: 12, flex: 1 }}>
-            <View style={{ width: 40, height: 40, borderRadius: 12, alignItems: 'center', justifyContent: 'center', backgroundColor: selected ? t.accent : t.surface2 }}>
+    <Pressable accessibilityRole="radio" accessibilityState={{ selected }} onPress={onSelect} className="active:opacity-80">
+      <Card className={cn(selected && 'border-2 border-accent bg-accent-soft')}>
+        <Row className="flex-nowrap items-start justify-between">
+          <Row className="flex-1 flex-nowrap gap-3">
+            <View className={cn('h-10 w-10 items-center justify-center rounded-xl', selected ? 'bg-accent' : 'bg-surface-2')}>
               <Icon name={icon} size={24} color={selected ? t.onAccent : t.text} />
             </View>
-            <View style={{ gap: 2, flex: 1 }}>
+            <View className="flex-1 gap-0.5">
               <Txt variant="headline">{title}</Txt>
               <Txt variant="sub" tone={selected ? 'link' : 'muted'} weight={selected ? 700 : 500}>{tag}</Txt>
             </View>
@@ -187,16 +187,16 @@ export default function Setup() {
           ))}
         </Card>
         {done ? null : <Txt variant="sub" tone="muted">Syncing your services…</Txt>}
-        <Button label="Go to Home" onPress={() => router.replace('/')} style={{ alignSelf: 'stretch' }} />
+        <Button label="Go to Home" onPress={() => router.replace('/')} className="self-stretch" />
       </Screen>
     );
   }
 
   const header = (
-    <View style={{ gap: 10 }}>
-      <Row style={{ justifyContent: 'space-between' }}>
+    <View className="gap-2.5">
+      <Row className="flex-nowrap justify-between">
         <Txt variant="label" tone="link">Step {step} of 3</Txt>
-        <Pressable onPress={next} accessibilityRole="button" accessibilityLabel="Skip this step" hitSlop={8} style={({ pressed }) => pressed && { opacity: 0.7 }}>
+        <Pressable onPress={next} accessibilityRole="button" accessibilityLabel="Skip this step" hitSlop={8} className="active:opacity-70">
           <Txt tone="link" weight={600}>Skip</Txt>
         </Pressable>
       </Row>
@@ -230,14 +230,14 @@ export default function Setup() {
           {mode === 'E2EE' ? (
             <>
               <Field icon="key-round" label="Passphrase" value={pass} onChangeText={setPass} secureTextEntry autoCapitalize="none" placeholder="At least 8 characters" />
-              <Row style={{ gap: 8, alignItems: 'flex-start' }}>
+              <Row className="flex-nowrap items-start gap-2">
                 <Icon name="info" size={16} color={t.muted} />
-                <Txt variant="sub" tone="muted" style={{ flex: 1 }}>Forget the passphrase and Strict data cannot be recovered.</Txt>
+                <Txt variant="sub" tone="muted" className="flex-1">Forget the passphrase and Strict data cannot be recovered.</Txt>
               </Row>
             </>
           ) : null}
           {error ? <Txt tone="danger">{error}</Txt> : null}
-          <Button label="Continue" busy={busy} disabled={busy || (mode === 'E2EE' && !pass)} onPress={() => void continuePrivacy()} style={{ alignSelf: 'stretch' }} />
+          <Button label="Continue" busy={busy} disabled={busy || (mode === 'E2EE' && !pass)} onPress={() => void continuePrivacy()} className="self-stretch" />
         </>
       ) : null}
 
@@ -246,21 +246,21 @@ export default function Setup() {
           <Illustration name="services" />
           <Txt variant="title">Connect services</Txt>
           <Txt tone="muted">Sign in to the services you use. History syncs on its own after that.</Txt>
-          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+          <View className="flex-row flex-wrap gap-2">
             {[...registry.keys()].map((id) => {
               const brand = BRAND[id];
               const name = PROVIDERS[id]?.name ?? id;
               const on = granted.includes(id);
               const mono = brand?.mono ?? name.charAt(0);
               return (
-                <Card key={id} style={{ width: '48%' }} accessibilityLabel={name} onPress={() => (on || busyId ? undefined : void connect(id))}>
-                  <Row style={{ gap: 10 }}>
-                    <View style={{ width: 36, height: 36, borderRadius: 10, alignItems: 'center', justifyContent: 'center', backgroundColor: brand?.color ?? t.surface2 }}>
-                      <Txt tone={brand ? 'white' : 'text'} weight={800} style={{ fontSize: mono.length > 1 ? 13 : 16 }}>{mono}</Txt>
+                <Card key={id} className="w-[48%] p-3" accessibilityLabel={name} onPress={() => (on || busyId ? undefined : void connect(id))}>
+                  <Row className="flex-nowrap gap-2.5">
+                    <View className="h-9 w-9 items-center justify-center rounded-tile" style={{ backgroundColor: brand?.color ?? t.surface2 }}>
+                      <Txt tone={brand ? 'white' : 'text'} weight={800} className={mono.length > 1 ? 'text-[13px]' : 'text-[16px]'}>{mono}</Txt>
                     </View>
-                    <View style={{ flex: 1, gap: 2 }}>
-                      <Txt variant="headline" numberOfLines={1}>{name}</Txt>
-                      <Row style={{ gap: 4 }}>
+                    <View className="min-w-0 flex-1 gap-0.5">
+                      <Txt variant="headline" numberOfLines={1} className="text-[15px]">{name}</Txt>
+                      <Row className="gap-1">
                         {on ? <Icon name="circle-check" size={14} color={t.good} /> : null}
                         <Txt variant="sub" weight={700} tone={on ? 'good' : 'link'}>{on ? 'Connected' : 'Connect'}</Txt>
                       </Row>
@@ -272,7 +272,7 @@ export default function Setup() {
           </View>
           {error ? <Txt tone="danger">{error}</Txt> : null}
           <Txt variant="sub" tone="muted">More services in You › Streaming services.</Txt>
-          <Button label="Continue" onPress={next} style={{ alignSelf: 'stretch' }} />
+          <Button label="Continue" onPress={next} className="self-stretch" />
         </>
       ) : null}
 
@@ -291,7 +291,7 @@ export default function Setup() {
           </Card>
           {imported ? <Txt variant="sub">{imported}</Txt> : null}
           {importErr ? <Txt variant="sub" tone="danger">{importErr}</Txt> : null}
-          <Button label="Finish" onPress={() => setStep(4)} style={{ alignSelf: 'stretch' }} />
+          <Button label="Finish" onPress={() => setStep(4)} className="self-stretch" />
         </>
       ) : null}
     </Screen>

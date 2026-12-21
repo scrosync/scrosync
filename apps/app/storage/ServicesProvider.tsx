@@ -28,16 +28,15 @@ export function ServicesProvider({ children }: { children: ReactNode }) {
 
   const load = useCallback(async () => {
     const s = await createServices(() => setSignedIn(false));
+    // Offline-first: a previous sign-in keeps the local library usable even when the server is unreachable.
+    // Resolve it before publishing services so route guards do not redirect deep links while auth loads.
+    setSignedIn((await s.store.getMeta('account')) != null);
     setServices(s);
     return s;
   }, []);
 
   useEffect(() => {
-    void (async () => {
-      const s = await load();
-      // Offline-first: a previous sign-in keeps the local library usable even when the server is unreachable.
-      setSignedIn((await s.store.getMeta('account')) != null);
-    })();
+    void load();
   }, [load]);
 
   const sync = useCallback(async () => {

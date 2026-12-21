@@ -3,8 +3,8 @@ import { Pressable, ScrollView, View } from 'react-native';
 import { router } from 'expo-router';
 import { z } from 'zod';
 import { showKeyOf } from '@stream-sync/core';
-import { Avatar, Badge, Card, Divider, Empty, Field, Icon, Poster, Row, Screen, Section, Segmented, Txt, useTheme } from '@/components/ui';
-import { libraryEntries } from '@/components/media';
+import { Avatar, Badge, Button, Card, Divider, Empty, Field, Icon, Poster, Screen, Section, Segmented, Txt, useTheme, useToast } from '@/components/ui';
+import { idsOf, libraryEntries } from '@/lib/media';
 import { searchPeople, searchTitles, trending as fetchTrending } from '@/storage/metadata';
 import { today, useLibrary, useLive, useServices } from '@/storage/ServicesProvider';
 
@@ -75,6 +75,7 @@ function parseRecent(raw: string | null | undefined): string[] {
 export default function Search() {
   const s = useServices();
   const t = useTheme();
+  const toast = useToast();
   const data = useLibrary();
   const [q, setQ] = useState('');
   const [kind, setKind] = useState(0);
@@ -111,6 +112,7 @@ export default function Search() {
 
   const run = async (term = q) => {
     const text = term.trim();
+    if (!text) return;
     setError(null);
     const [titles, found] = await Promise.allSettled([searchTitles(text, 'multi'), searchPeople(text)]);
     if (titles.status === 'fulfilled') {
@@ -141,10 +143,10 @@ export default function Search() {
         }}
         accessibilityRole="button"
         accessibilityLabel={p.name}
-        style={({ pressed }) => [{ flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 16, paddingVertical: 10 }, pressed && { opacity: 0.7 }]}
+        className="flex-row items-center gap-3 px-4 py-2.5 active:opacity-70"
       >
-        {p.profile_path ? <Poster size={48} path={p.profile_path} /> : <Avatar name={p.name} />}
-        <View style={{ flex: 1, gap: 2 }}>
+        <Avatar name={p.name} path={p.profile_path} size={44} />
+        <View className="flex-1 gap-0.5">
           <Txt variant="headline" numberOfLines={1}>{p.name}</Txt>
           {sub ? <Txt variant="sub" tone="muted" numberOfLines={1}>{sub}</Txt> : null}
         </View>
@@ -205,70 +207,61 @@ export default function Search() {
                   void s.store.setMeta('recentSearches', '[]');
                 }}
               />
-              <Card padded={false}>
-                {recent.map((item, i) => (
-                  <View key={item}>
-                    {i > 0 ? <Divider inset={48} /> : null}
-                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 16, paddingVertical: 10 }}>
-                      <Icon name="history" size={20} color={t.muted} />
-                      <Pressable
-                        onPress={() => {
-                          setQ(item);
-                          void run(item);
-                        }}
-                        accessibilityRole="button"
-                        style={{ flex: 1 }}
-                      >
-                        <Txt numberOfLines={1}>{item}</Txt>
-                      </Pressable>
-                      <Pressable
-                        onPress={() => {
-                          void s.store.setMeta('recentSearches', JSON.stringify(recent.filter((x) => x !== item)));
-                        }}
-                        accessibilityRole="button"
-                        accessibilityLabel={`Remove ${item}`}
-                        hitSlop={8}
-                      >
-                        <Icon name="x" size={18} color={t.muted} />
-                      </Pressable>
-                    </View>
+              <View>
+                {recent.map((item) => (
+                  <View key={item} className="flex-row items-center gap-3 px-1 py-2.5">
+                    <Icon name="history" size={20} color={t.muted} />
+                    <Pressable
+                      onPress={() => {
+                        setQ(item);
+                        void run(item);
+                      }}
+                      accessibilityRole="button"
+                      className="flex-1 active:opacity-70"
+                    >
+                      <Txt numberOfLines={1} className="text-[16px]">{item}</Txt>
+                    </Pressable>
+                    <Pressable
+                      onPress={() => {
+                        void s.store.setMeta('recentSearches', JSON.stringify(recent.filter((x) => x !== item)));
+                      }}
+                      accessibilityRole="button"
+                      accessibilityLabel={`Remove ${item}`}
+                      hitSlop={8}
+                    >
+                      <Icon name="x" size={18} color={t.muted} />
+                    </Pressable>
                   </View>
                 ))}
-              </Card>
+              </View>
             </>
           ) : null}
+          <Section title="Your watchlist" action={entries.length > 0 ? 'All' : undefined} onAction={entries.length > 0 ? () => router.push('/library') : undefined} />
           {entries.length > 0 ? (
-            <>
-              <Section title="Your watchlist" />
-              <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginHorizontal: -20 }} contentContainerStyle={{ paddingHorizontal: 20, gap: 12 }}>
-                {entries.map((e) => (
-                  <Pressable key={e.key} onPress={() => router.push({ pathname: '/item/[key]', params: { key: e.key } })} accessibilityRole="button" accessibilityLabel={e.title} style={{ gap: 6 }}>
-                    <Poster size={96} path={e.posterPath} />
-                    <Txt variant="sub" numberOfLines={1} style={{ width: 96 }}>
-                      {e.title}
-                    </Txt>
-                  </Pressable>
-                ))}
-              </ScrollView>
-            </>
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} className="-mx-5" contentContainerClassName="gap-3 px-5">
+              {entries.map((e) => (
+                <Pressable key={e.key} onPress={() => router.push({ pathname: '/item/[key]', params: { key: e.key } })} accessibilityRole="button" accessibilityLabel={e.title} className="w-[84px] gap-1.5 active:opacity-80">
+                  <Poster size={84} path={e.posterPath} />
+                  <Txt variant="sub" weight={600} numberOfLines={1}>{e.title}</Txt>
+                </Pressable>
+              ))}
+            </ScrollView>
           ) : (
-            <Empty icon="search">Search by title. Shows and movies you add to your watchlist appear here.</Empty>
+            <Txt variant="sub" tone="muted">Shows and movies you add to your watchlist appear here.</Txt>
           )}
           {trending.length > 0 ? (
             <>
-              <Row style={{ justifyContent: 'space-between', marginTop: 8 }}>
+              <View className="mt-2 flex-row items-baseline justify-between">
                 <Txt variant="section" accessibilityRole="header">Trending this week</Txt>
                 <Txt variant="sub" tone="muted">via TMDB</Txt>
-              </Row>
-              <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginHorizontal: -20 }} contentContainerStyle={{ paddingHorizontal: 20, gap: 12 }}>
+              </View>
+              <ScrollView horizontal showsHorizontalScrollIndicator={false} className="-mx-5" contentContainerClassName="gap-3 px-5">
                 {trending.map((r) => {
                   const key = keyOf(r);
                   return (
-                    <Pressable key={key} onPress={() => router.push({ pathname: '/item/[key]', params: { key } })} accessibilityRole="button" accessibilityLabel={r.title ?? r.name ?? key} style={{ gap: 6 }}>
-                      <Poster size={96} path={r.poster_path} />
-                      <Txt variant="sub" numberOfLines={1} style={{ width: 96 }}>
-                        {r.title ?? r.name}
-                      </Txt>
+                    <Pressable key={key} onPress={() => router.push({ pathname: '/item/[key]', params: { key } })} accessibilityRole="button" accessibilityLabel={r.title ?? r.name ?? key} className="w-[84px] gap-1.5 active:opacity-80">
+                      <Poster size={84} path={r.poster_path} />
+                      <Txt variant="sub" weight={600} numberOfLines={1}>{r.title ?? r.name}</Txt>
                     </Pressable>
                   );
                 })}
@@ -290,23 +283,41 @@ export default function Search() {
           {shown.map((r, i) => {
             const key = keyOf(r);
             const inLibrary = data?.states.some((x) => (showKeyOf(x.canonicalKey) ?? x.canonicalKey) === key) ?? false;
+            const title = r.title ?? r.name ?? key;
             return (
               <View key={key}>
                 {i > 0 ? <Divider inset={76} /> : null}
-                <Pressable
-                  onPress={() => router.push({ pathname: '/item/[key]', params: { key } })}
-                  accessibilityRole="button"
-                  style={({ pressed }) => [{ flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 16, paddingVertical: 10 }, pressed && { opacity: 0.7 }]}
-                >
-                  <Poster size={48} path={r.poster_path} />
-                  <View style={{ flex: 1, gap: 2 }}>
-                    <Txt variant="headline" numberOfLines={1}>{r.title ?? r.name}</Txt>
-                    <Txt variant="sub" tone="muted">
-                      {r.media_type === 'movie' ? 'Movie' : 'Show'} · {(r.release_date ?? r.first_air_date ?? '').slice(0, 4)}
-                    </Txt>
-                  </View>
-                  {inLibrary ? <Badge label="In library" /> : null}
-                </Pressable>
+                <View className="flex-row items-center gap-3 px-4 py-2.5">
+                  <Pressable
+                    onPress={() => router.push({ pathname: '/item/[key]', params: { key } })}
+                    accessibilityRole="button"
+                    className="flex-1 flex-row items-center gap-3 active:opacity-70"
+                  >
+                    <Poster size={48} path={r.poster_path} />
+                    <View className="flex-1 gap-0.5">
+                      <Txt variant="headline" numberOfLines={1}>{title}</Txt>
+                      <Txt variant="sub" tone="muted">
+                        {r.media_type === 'movie' ? 'Movie' : 'Show'} · {(r.release_date ?? r.first_air_date ?? '').slice(0, 4)}
+                      </Txt>
+                    </View>
+                  </Pressable>
+                  {inLibrary ? (
+                    <Badge label="In library" />
+                  ) : (
+                    <Button
+                      size="sm"
+                      kind="secondary"
+                      icon="plus"
+                      accessibilityLabel={`Add ${title} to watchlist`}
+                      onPress={() => {
+                        const ids = idsOf(key, undefined);
+                        if (!ids) return;
+                        void s.library.setStatus(ids, 'plan_to_watch');
+                        toast({ message: `${title} added to watchlist` });
+                      }}
+                    />
+                  )}
+                </View>
               </View>
             );
           })}

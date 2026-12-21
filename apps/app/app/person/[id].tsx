@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Pressable, View } from 'react-native';
+import { Pressable, useWindowDimensions, View } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
 import { z } from 'zod';
 import { showKeyOf } from '@stream-sync/core';
@@ -41,6 +41,7 @@ export default function Person() {
   const { id, from = 'Search' } = useLocalSearchParams<{ id: string; from?: string }>();
   const data = useLibrary();
   const keysVersion = useLive((x) => x.store.getMeta('metadataKeysVersion'));
+  const { width } = useWindowDimensions();
   const [person, setPerson] = useState<PersonDetail | null>(null);
   const [failed, setFailed] = useState(false);
   const [kind, setKind] = useState(0);
@@ -75,14 +76,17 @@ export default function Person() {
   const jobs = credits.filter((c) => c.role && c.role.toLowerCase() !== 'cast' && JOB_ROLES.has(c.role.toLowerCase()));
   const dept = credits.length === 0 ? null : jobs.length * 2 > credits.length ? jobs[0]!.role : 'Acting';
   const sub = [dept, `${credits.length} titles`, `${libraryCount} in your library`].filter(Boolean).join(' · ');
+  const contentWidth = Math.min(width, 900) - 40;
+  const columns = contentWidth >= 760 ? 5 : contentWidth >= 540 ? 4 : 3;
+  const cell = Math.min(170, Math.floor((contentWidth - 12 * (columns - 1)) / columns));
 
   return (
     <Screen back={from}>
-      <Row style={{ gap: 16, alignItems: 'center' }}>
-        {person.profile_path ? <Poster size={96} path={person.profile_path} /> : <Avatar name={person.name} size={96} />}
-        <View style={{ flex: 1, gap: 4 }}>
-          <Txt variant="title" numberOfLines={2} accessibilityRole="header">{person.name}</Txt>
-          <Txt variant="sub" tone="muted">{sub}</Txt>
+      <Row className="flex-nowrap gap-4">
+        <Avatar name={person.name} path={person.profile_path} size={96} />
+        <View className="flex-1 gap-1">
+          <Txt variant="title" weight={800} numberOfLines={2} accessibilityRole="header">{person.name}</Txt>
+          <Txt variant="sub" tone="muted" className="text-[14px]">{sub}</Txt>
         </View>
       </Row>
 
@@ -96,7 +100,7 @@ export default function Person() {
             ))}
           </Chips>
           {shown.length > 0 ? (
-            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 12 }}>
+            <View className="flex-row flex-wrap gap-3">
               {shown.map((c) => {
                 const key = creditKey(c);
                 const inLib = inLibrary(key);
@@ -107,12 +111,13 @@ export default function Person() {
                     onPress={() => router.push({ pathname: '/item/[key]', params: { key } })}
                     accessibilityRole="button"
                     accessibilityLabel={c.title}
-                    style={{ width: 106, gap: 4 }}
+                    style={{ width: cell }}
+                    className="gap-1 active:opacity-80"
                   >
                     <View>
-                      <Poster size={106} path={c.poster_path} />
+                      <Poster size={cell} path={c.poster_path} />
                       {inLib ? (
-                        <View style={{ position: 'absolute', top: 6, left: 6 }}>
+                        <View className="absolute left-1.5 top-1.5">
                           <Badge label="In library" />
                         </View>
                       ) : null}

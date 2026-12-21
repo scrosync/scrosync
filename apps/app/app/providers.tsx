@@ -6,7 +6,7 @@ import { PROVIDERS, registry } from '@stream-sync/adapters';
 import { transport } from '@/bridge/transport';
 import type { TransportStatus } from '@/bridge/protocol';
 import { Badge, Button, Card, Chip, ListRow, Row, Screen, Txt } from '@/components/ui';
-import { confirm } from '@/components/media';
+import { confirm } from '@/lib/media';
 import { timeZone, useLive, useServices } from '@/storage/ServicesProvider';
 import { connectProvider, disconnectProvider, syncProvider, type SvodReport } from '@/svod/sync';
 
@@ -62,7 +62,7 @@ export default function Providers() {
 
   return (
     <Screen back="You" title="Streaming services" onRefresh={() => void refresh()}>
-      <Txt tone="muted">
+      <Txt tone="muted" className="text-[14px]">
         Syncs run only while StreamSync is open and in front, one service at a time, read-only, at most every 6–12 hours.
         {Platform.OS === 'web' ? ' On the web they run in your own signed-in browser tabs through the StreamSync extension.' : ' Sign-ins stay inside the app’s browser; StreamSync never sees your password.'}
       </Txt>
@@ -77,7 +77,7 @@ export default function Providers() {
           <ListRow icon="sparkles" title={`${review} title(s) need a match review`} right="chevron" onPress={() => router.push('/review')} />
         </Card>
       ) : null}
-      {error ? <Txt variant="sub" tone="muted">{error}</Txt> : null}
+      {error ? <Txt variant="sub" tone="danger">{error}</Txt> : null}
       {report ? (
         <Card>
           <Txt>
@@ -98,35 +98,43 @@ export default function Providers() {
           : 'Never synced';
         return (
           <Card key={id}>
-            <Row style={{ justifyContent: 'space-between', alignItems: 'flex-start' }}>
-              <View style={{ flex: 1, gap: 6 }}>
-                <Txt variant="headline">{config.name}</Txt>
+            <Row className="flex-nowrap items-start justify-between gap-3">
+              <View className="min-w-0 flex-1 gap-1.5">
+                <Txt variant="headline" className="text-[18px]" weight={800} numberOfLines={1}>{config.name}</Txt>
                 <Badge label={badge.label} tone={badge.tone} />
               </View>
-              <Row style={{ gap: 8 }}>
-                <Button size="sm" kind="secondary" label={Platform.OS === 'web' ? (granted ? 'Access granted' : 'Grant access') : 'Sign in'} disabled={busy != null} onPress={() => void act(id, () => connectProvider(s, id))} />
-                {paused ? (
-                  <Button size="sm" kind="outline" label="Resume" disabled={busy != null} onPress={() => void act(id, () => resume(id))} />
-                ) : (
-                  <Button size="sm" kind="primary" label={busy === id ? 'Syncing…' : 'Sync now'} disabled={busy != null || !granted} onPress={() => void act(id, async () => setReport(await syncProvider(s, id, timeZone)))} />
-                )}
-              </Row>
+              {st?.status === 'NEEDS_REAUTH' ? (
+                <Button size="sm" kind="primary" label="Sign in again" disabled={busy != null} onPress={() => void act(id, () => connectProvider(s, id))} />
+              ) : paused ? (
+                <Button size="sm" kind="primary" label="Resume" disabled={busy != null} onPress={() => void act(id, () => resume(id))} />
+              ) : granted ? (
+                <Button size="sm" kind="primary" label={busy === id ? 'Syncing…' : 'Sync now'} disabled={busy != null} onPress={() => void act(id, async () => setReport(await syncProvider(s, id, timeZone)))} />
+              ) : (
+                <Button size="sm" kind="secondary" label={Platform.OS === 'web' ? 'Grant access' : 'Sign in'} disabled={busy != null} onPress={() => void act(id, () => connectProvider(s, id))} />
+              )}
             </Row>
             <Txt variant="sub" tone="muted">{details}</Txt>
             {st?.status === 'NEEDS_REAUTH' ? <Txt variant="sub">Sign in again, then resume.</Txt> : null}
             {st?.status === 'SCHEMA_DRIFT_PAUSED' ? <Txt variant="sub">{config.name} changed its data format. Syncing is paused; export a redacted report from Diagnostics, then resume.</Txt> : null}
-            <Row style={{ justifyContent: 'flex-end' }}>
-              {!config.verified ? <Chip label="Unverified" onPress={() => setError(`${config.name}: built from a synthetic fixture; no real capture has confirmed it yet.`)} /> : null}
-              <Button
-                size="sm"
-                kind="danger"
-                label="Disconnect"
-                disabled={busy != null}
-                onPress={async () => {
-                  const msg = Platform.OS === 'web' ? `Remove the extension's access to ${config.name}?` : 'This signs the app’s browser out of every connected streaming service.';
-                  if (await confirm('Disconnect', msg)) void act(id, () => disconnectProvider(s, id));
-                }}
-              />
+            <Row className="flex-nowrap justify-between gap-2">
+              <View>
+                {!config.verified ? <Chip label="Unverified" onPress={() => setError(`${config.name}: built from a synthetic fixture; no real capture has confirmed it yet.`)} /> : null}
+              </View>
+              <Row className="flex-nowrap gap-2">
+                {paused && st?.status !== 'NEEDS_REAUTH' ? (
+                  <Button size="sm" kind="outline" label="Resume" disabled={busy != null} onPress={() => void act(id, () => resume(id))} />
+                ) : null}
+                <Button
+                  size="sm"
+                  kind="ghost"
+                  label="Disconnect"
+                  disabled={busy != null}
+                  onPress={async () => {
+                    const msg = Platform.OS === 'web' ? `Remove the extension's access to ${config.name}?` : 'This signs the app’s browser out of every connected streaming service.';
+                    if (await confirm('Disconnect', msg)) void act(id, () => disconnectProvider(s, id));
+                  }}
+                />
+              </Row>
             </Row>
           </Card>
         );

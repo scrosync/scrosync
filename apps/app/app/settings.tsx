@@ -1,11 +1,11 @@
 import { useEffect, useState } from 'react';
 import { router } from 'expo-router';
 import { ApiError, type Account } from '@stream-sync/core';
-import { Button, Card, Field, Icon, Loading, Row, Screen, Section, Txt, useTheme } from '@/components/ui';
-import { confirm } from '@/components/media';
-import { setPassphrase, setPrivacyMode } from '@/components/privacy';
+import { Button, Card, Field, Icon, Loading, Row, Screen, Section, Segmented, Txt, useTheme } from '@/components/ui';
+import { confirm } from '@/lib/media';
+import { setPassphrase, setPrivacyMode } from '@/lib/privacy';
 import { localApiKeys, saveApiKey } from '@/storage/metadataKeys';
-import { useServices } from '@/storage/ServicesProvider';
+import { useLive, useServices } from '@/storage/ServicesProvider';
 
 export default function Settings() {
   const s = useServices();
@@ -19,6 +19,8 @@ export default function Settings() {
   const [omdb, setOmdb] = useState('');
   const [hasTmdb, setHasTmdb] = useState(false);
   const [hasOmdb, setHasOmdb] = useState(false);
+  const themePref = useLive((x) => x.store.getMeta('themePreference'));
+  const themeIndex = themePref === 'light' ? 1 : themePref === 'dark' ? 2 : 0;
   const loadKeys = () =>
     void localApiKeys().then((k) => {
       setHasTmdb(!!k.tmdbToken);
@@ -74,11 +76,11 @@ export default function Settings() {
         <>
           <Section title="Privacy" />
           <Card>
-            <Row style={{ justifyContent: 'space-between' }}>
+            <Row className="flex-nowrap justify-between">
               <Txt>Privacy mode</Txt>
               <Txt variant="sub" tone="muted">{account.privacyMode === 'E2EE' ? 'Strict E2EE' : 'Hybrid'}</Txt>
             </Row>
-            <Txt>{account.privacyMode === 'E2EE' ? 'Strict E2EE: the server stores only ciphertext.' : 'Hybrid: ids and statuses in plaintext, notes encrypted.'}</Txt>
+            <Txt variant="sub" tone="muted">{account.privacyMode === 'E2EE' ? 'Strict E2EE: the server stores only ciphertext.' : 'Hybrid: ids and statuses in plaintext, notes encrypted.'}</Txt>
             <Button
               size="sm"
               kind="outline"
@@ -102,7 +104,7 @@ export default function Settings() {
             {!unlocked ? (
               <>
                 <Field icon="key-round" label="Passphrase" value={pass} onChangeText={setPass} secureTextEntry autoCapitalize="none" onSubmitEditing={() => void unlock()} />
-                <Button label={busy ? 'Deriving key…' : account.e2eeSalt ? 'Unlock' : 'Set passphrase'} onPress={() => void unlock()} disabled={busy || !pass} />
+                <Button label={busy ? 'Deriving key…' : account.e2eeSalt ? 'Unlock' : 'Set passphrase'} onPress={() => void unlock()} disabled={busy || !pass} className="self-stretch" />
               </>
             ) : (
               <Row>
@@ -185,6 +187,16 @@ export default function Settings() {
         </Txt>
       </Card>
 
+      <Section title="Appearance" />
+      <Card>
+        <Txt variant="sub" tone="muted">Follow the system theme, or keep the app light or dark.</Txt>
+        <Segmented
+          items={['System', 'Light', 'Dark']}
+          value={themeIndex}
+          onChange={(i) => void s.store.setMeta('themePreference', i === 0 ? null : i === 1 ? 'light' : 'dark')}
+        />
+      </Card>
+
       <Section title="Account" />
       <Card>
         <Txt>{account?.email}</Txt>
@@ -192,6 +204,7 @@ export default function Settings() {
         <Button
           kind="danger"
           label="Sign out"
+          className="self-stretch"
           onPress={async () => {
             const pending = await s.store.outboxSize();
             if (pending > 0 && !(await confirm('Sign out?', `${pending} change(s) have not synced yet and will be lost.`))) return;
