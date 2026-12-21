@@ -24,7 +24,7 @@ final class TmdbStub {
             "/tv/1399?append_to_response=season/0,season/1,season/2", """
                     {"season/0":{"episodes":[{"season_number":0,"episode_number":1,"air_date":"2010-12-05","name":"Special","runtime":15}]},
                      "season/1":{"episodes":[
-                        {"season_number":1,"episode_number":1,"air_date":"2011-04-17","name":"Winter Is Coming","runtime":62},
+                        {"season_number":1,"episode_number":1,"air_date":"2011-04-17","name":"Winter Is Coming","runtime":62,"still_path":"/s1e1.jpg","overview":"Ned is asked to serve."},
                         {"season_number":1,"episode_number":2,"air_date":"2011-04-24","name":"The Kingsroad","runtime":56},
                         {"season_number":1,"episode_number":3,"air_date":"2011-05-01","name":"Lord Snow","runtime":58}]},
                      "season/2":{"episodes":[
@@ -69,6 +69,33 @@ final class TmdbStub {
                   "crew":[{"id":603,"media_type":"movie","title":"The Matrix","release_date":"1999-03-30","job":"Director"},
                           {"id":999,"media_type":"movie","title":"Soundcheck","release_date":"2001-01-01","job":"Sound"},
                           {"id":550,"media_type":"movie","title":"Fight Club","release_date":"1999-10-15","job":"Director"}]}}""");
+        // Show 1401 is Korean: English episode names are TMDB placeholders, the Korean call has the real ones.
+        ROUTES.put("/tv/1401?append_to_response=external_ids", """
+                {"id":1401,"name":"My Show","original_language":"ko","poster_path":"/ko.jpg","first_air_date":"2023-08-04","genres":[],
+                 "seasons":[{"season_number":1}],"external_ids":{}}""");
+        ROUTES.put("/tv/1401?append_to_response=season/1", """
+                {"season/1":{"episodes":[{"season_number":1,"episode_number":1,"air_date":"2023-08-04","name":"Episode 1"},
+                                         {"season_number":1,"episode_number":2,"air_date":"2023-08-05","name":"Episode 2"}]}}""");
+        ROUTES.put("/tv/1401?append_to_response=season/1&language=ko", """
+                {"season/1":{"episodes":[{"season_number":1,"episode_number":1,"name":"첫 만남","overview":"두 사람이 만난다."},
+                                         {"season_number":1,"episode_number":2,"name":"Episode 2"}]}}""");
+        // Title page and episode sheet details.
+        ROUTES.put("/tv/1399?append_to_response=aggregate_credits,videos,content_ratings,external_ids", """
+                {"overview":"Nine noble families fight.","tagline":"Winter is coming.","backdrop_path":"/back.jpg","status":"Ended",
+                 "original_name":"Game of Thrones","vote_average":8.456,"vote_count":25000,"number_of_seasons":8,"number_of_episodes":73,
+                 "networks":[{"name":"HBO"}],"created_by":[{"id":9813,"name":"David Benioff"}],
+                 "aggregate_credits":{"cast":[{"id":22970,"name":"Peter Dinklage","profile_path":"/pd.jpg","total_episode_count":67,"roles":[{"character":"Tyrion Lannister"}]}]},
+                 "videos":{"results":[{"site":"YouTube","type":"Teaser","key":"tease"},{"site":"YouTube","type":"Trailer","key":"fan","official":false},
+                                      {"site":"YouTube","type":"Trailer","key":"real","official":true}]},
+                 "content_ratings":{"results":[{"iso_3166_1":"US","rating":"TV-MA"}]},"external_ids":{"imdb_id":"tt0944947"}}""");
+        // OMDb shares this stub: "/?i=<imdb id>&apikey=<key>".
+        ROUTES.put("/?i=tt0944947&apikey=test-key", """
+                {"Response":"True","imdbRating":"9.2","imdbVotes":"2,400,000","Awards":"Won 59 Primetime Emmys.","BoxOffice":"N/A",
+                 "Ratings":[{"Source":"Internet Movie Database","Value":"9.2/10"},{"Source":"Rotten Tomatoes","Value":"89%"}]}""");
+        ROUTES.put("/tv/1399/season/1/episode/1", """
+                {"overview":"Ned is asked to serve.","still_path":"/s1e1.jpg","air_date":"2011-04-17","runtime":62,"vote_average":7.9,"vote_count":300,
+                 "crew":[{"id":44797,"name":"Tim Van Patten","job":"Director"},{"id":1,"name":"Grip","job":"Key Grip"}],
+                 "guest_stars":[{"id":3,"name":"Guest","character":"Wight","profile_path":"/g.jpg"}]}""");
         ROUTES.put("/trending/all/week", """
                 {"results":[{"id":603,"media_type":"movie","title":"The Matrix"},
                             {"id":1399,"media_type":"tv","name":"Game of Thrones"},

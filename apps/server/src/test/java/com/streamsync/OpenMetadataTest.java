@@ -77,7 +77,7 @@ class OpenMetadataTest {
         UpstreamStub.route("GET /tvmaze/shows/82", """
                 {"id":82,"name":"Game of Thrones","runtime":60,"premiered":"2011-04-17","genres":["Drama"],
                  "image":{"medium":"https://static.tvmaze.com/poster.jpg"},
-                 "_embedded":{"episodes":[{"season":1,"number":1,"name":"Winter is Coming","airdate":"2011-04-17","runtime":60},
+                 "_embedded":{"episodes":[{"season":1,"number":1,"name":"Winter is Coming","airdate":"2011-04-17","runtime":60,"image":{"medium":"https://static.tvmaze.com/e1.jpg"},"summary":"<p>Ned &amp; Jon.</p>"},
                                           {"season":1,"number":null,"name":"Inside the Episode","airdate":""}],
                               "nextepisode":null}}""");
     }
@@ -135,7 +135,7 @@ class OpenMetadataTest {
         assertThat(m.posterPath()).isEqualTo("https://static.tvmaze.com/poster.jpg");
         assertThat(m.runtimeMins()).isEqualTo(60);
         assertThat(m.genres()).containsExactly("Drama");
-        assertThat(m.episodes()).containsExactly(new Episode(1, 1, "2011-04-17", "Winter is Coming", 60)); // special skipped
+        assertThat(m.episodes()).containsExactly(new Episode(1, 1, "2011-04-17", "Winter is Coming", 60, "https://static.tvmaze.com/e1.jpg", "Ned & Jon.")); // special skipped
         assertThat(m.nextEpisode()).isNull();
     }
 

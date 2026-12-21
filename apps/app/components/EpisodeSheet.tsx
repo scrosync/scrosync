@@ -1,6 +1,7 @@
-import { Linking, View } from 'react-native';
+import { Linking, View, useWindowDimensions } from 'react-native';
 import { router } from 'expo-router';
-import { Button, Chip, Poster, Row, Sheet, Txt, useToast } from '@/components/ui';
+import { Button, Chip, Poster, Row, Sheet, Still, Txt, useToast } from '@/components/ui';
+import { EpisodeDetailsSchema, PeopleRow, useRemote } from '@/components/details';
 import { idsOf, stremioUrl, titleOf } from '@/components/media';
 import { today, useLibrary, useServices } from '@/storage/ServicesProvider';
 
@@ -18,6 +19,9 @@ export function EpisodeSheet({ showKey, season, episode, onClose, fromDetail }: 
   const state = data?.states.find((x) => x.canonicalKey === epKey);
   const ids = idsOf(showKey, meta);
   const aired = ep?.airDate != null && ep.airDate <= today();
+  const d = useRemote(meta ? `/api/v1/metadata/tv/${meta.tmdbId}/season/${season}/episode/${episode}` : null, EpisodeDetailsSchema);
+  const { width } = useWindowDimensions();
+  const still = d?.still_path ?? ep?.stillPath;
 
   if (!data) return null;
 
@@ -25,6 +29,7 @@ export function EpisodeSheet({ showKey, season, episode, onClose, fromDetail }: 
     ep?.name,
     ep?.airDate ? (aired ? ep.airDate : `Airs ${ep.airDate}`) : null,
     aired && (ep?.runtime ?? meta?.runtimeMins) ? `${ep?.runtime ?? meta?.runtimeMins} min` : null,
+    d?.rating ? `TMDB ${d.rating}` : null,
   ]
     .filter(Boolean)
     .join(' · ');
@@ -53,6 +58,7 @@ export function EpisodeSheet({ showKey, season, episode, onClose, fromDetail }: 
 
   return (
     <Sheet visible onClose={onClose}>
+      {still ? <Still path={still} width={Math.min(width, 560) - 40} /> : null}
       <Row style={{ alignItems: 'flex-start', gap: 12 }}>
         <Poster path={meta?.posterPath} size={56} />
         <View style={{ flex: 1, gap: 2 }}>
@@ -61,6 +67,7 @@ export function EpisodeSheet({ showKey, season, episode, onClose, fromDetail }: 
           {sub ? <Txt variant="sub" tone="muted" numberOfLines={2}>{sub}</Txt> : null}
         </View>
       </Row>
+      {d?.overview ?? ep?.overview ? <Txt tone="muted">{d?.overview ?? ep?.overview}</Txt> : null}
 
       <Button
         kind={done ? 'secondary' : 'primary'}
@@ -107,6 +114,13 @@ export function EpisodeSheet({ showKey, season, episode, onClose, fromDetail }: 
           />
         ))}
       </Row>
+
+      {d && d.crew.length + d.guest_stars.length > 0 ? (
+        <>
+          <Txt variant="label" tone="muted">Cast & crew</Txt>
+          <PeopleRow people={[...d.crew, ...d.guest_stars]} from={fromDetail ? titleOf(showKey, undefined, data.meta) : 'Home'} onOpen={onClose} />
+        </>
+      ) : null}
 
       <Row style={{ gap: 8 }}>
         {ids?.imdbId ? (

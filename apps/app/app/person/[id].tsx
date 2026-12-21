@@ -37,7 +37,7 @@ const creditKey = (c: Credit) => `${c.media_type === 'movie' ? 'movie' : 'show'}
 const roleText = (c: Credit) => (c.role ? (JOB_ROLES.has(c.role.toLowerCase()) ? c.role : `as ${c.role}`) : null);
 
 export default function Person() {
-  const { id } = useLocalSearchParams<{ id: string }>();
+  const { id, from = 'Search' } = useLocalSearchParams<{ id: string; from?: string }>();
   const s = useServices();
   const data = useLibrary();
   const [person, setPerson] = useState<PersonDetail | null>(null);
@@ -61,7 +61,7 @@ export default function Person() {
     };
   }, [id]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  if (failed) return <Screen back="Search"><Empty icon="user" title="Person not found">We could not load this person.</Empty></Screen>;
+  if (failed) return <Screen back={from}><Empty icon="user" title="Person not found">We could not load this person.</Empty></Screen>;
   if (!person || !data) return <Loading />;
 
   const credits = person.credits ?? [];
@@ -74,7 +74,7 @@ export default function Person() {
   const sub = [dept, `${credits.length} titles`, `${libraryCount} in your library`].filter(Boolean).join(' · ');
 
   return (
-    <Screen back="Search">
+    <Screen back={from}>
       <Row style={{ gap: 16, alignItems: 'center' }}>
         {person.profile_path ? <Poster size={96} path={person.profile_path} /> : <Avatar name={person.name} size={96} />}
         <View style={{ flex: 1, gap: 4 }}>

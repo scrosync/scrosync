@@ -149,6 +149,8 @@ export const EpisodeMetaSchema = z.object({
   airDate: z.string().nullish(),
   name: z.string().nullish(),
   runtime: z.number().nullish(),
+  stillPath: z.string().nullish(),
+  overview: z.string().nullish(),
 });
 export type EpisodeMeta = z.infer<typeof EpisodeMetaSchema>;
 

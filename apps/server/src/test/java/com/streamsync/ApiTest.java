@@ -44,6 +44,8 @@ abstract class ApiTest {
     static void tmdb(DynamicPropertyRegistry registry) {
         registry.add("streamsync.tmdb.base-url", TmdbStub::baseUrl);
         registry.add("streamsync.tmdb.token", () -> "test-token");
+        registry.add("streamsync.omdb.base-url", TmdbStub::baseUrl);
+        registry.add("streamsync.omdb.key", () -> "test-key");
         registry.add("streamsync.master-key", () -> "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=");
         registry.add("streamsync.stremio.api-url", () -> UpstreamStub.baseUrl() + "/stremio-api");
         registry.add("streamsync.stremio.link-url", () -> UpstreamStub.baseUrl() + "/stremio-link");

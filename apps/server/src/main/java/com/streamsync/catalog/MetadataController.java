@@ -25,6 +25,16 @@ class MetadataController {
         return metadata.get(tmdbId, type).orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "METADATA_NOT_FOUND"));
     }
 
+    @GetMapping("/{type:movie|tv}/{tmdbId}/details")
+    JsonNode details(@PathVariable String type, @PathVariable int tmdbId) {
+        return metadata.details(tmdbId, type).orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "METADATA_NOT_FOUND"));
+    }
+
+    @GetMapping("/tv/{tmdbId}/season/{season}/episode/{episode}")
+    JsonNode episode(@PathVariable int tmdbId, @PathVariable int season, @PathVariable int episode) {
+        return metadata.episode(tmdbId, season, episode).orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "EPISODE_NOT_FOUND"));
+    }
+
     /** IMDb id -> TMDB id, for imports (IMDb CSV) that only carry tt ids. */
     @GetMapping("/find/{imdbId:tt\\d+}")
     java.util.Map<String, Integer> find(@PathVariable String imdbId, @RequestParam(defaultValue = "movie") String type) {

@@ -307,7 +307,15 @@ public class OpenMetadata {
     }
 
     private static Episode episode(JsonNode ep) {
-        return new Episode(integer(ep, "season"), integer(ep, "number"), text(ep, "airdate"), text(ep, "name"), integer(ep, "runtime"));
+        return new Episode(integer(ep, "season"), integer(ep, "number"), text(ep, "airdate"), text(ep, "name"), integer(ep, "runtime"),
+                text(ep.path("image"), "medium"), plain(text(ep, "summary")));
+    }
+
+    /** TVmaze summaries are HTML paragraphs. */
+    private static String plain(String html) {
+        if (html == null) return null;
+        String s = html.replaceAll("<[^>]+>", "").replace("&amp;", "&").replace("&quot;", "\"").replace("&#39;", "'").strip();
+        return s.isEmpty() ? null : s;
     }
 
     /** First non-deprecated string value of a claim. */

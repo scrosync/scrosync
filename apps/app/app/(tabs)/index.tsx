@@ -215,7 +215,7 @@ export default function Home() {
                 <Txt variant="sub" tone="link" weight={700}>{dayLabel(e.date)}</Txt>
                 <Txt variant="headline" numberOfLines={1}>{e.title}</Txt>
                 <Txt variant="sub" tone="muted" numberOfLines={1}>
-                  {e.kind === 'episode' ? `S${e.season} · E${e.episode}` : 'Movie release'}
+                  {e.kind === 'episode' ? `S${e.season} · E${e.episode}${e.episodeName ? ` · ${e.episodeName}` : ''}` : 'Movie release'}
                 </Txt>
               </View>
             </Card>

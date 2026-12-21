@@ -37,7 +37,8 @@ public class MetadataService {
     private static final Set<String> CREW_JOBS = Set.of("Director", "Writer", "Screenplay", "Creator", "Producer");
     private static final Duration TRENDING_TTL = Duration.ofHours(1);
 
-    public record Episode(int season, int episode, String airDate, String name, Integer runtime) {}
+    /** stillPath is a TMDB path, or an absolute URL from the keyless fallback. */
+    public record Episode(int season, int episode, String airDate, String name, Integer runtime, String stillPath, String overview) {}
 
     /** mediaType is TMDB's: movie or tv. episodes is empty for movies. */
     public record Metadata(int tmdbId, String mediaType, String imdbId, Integer tvdbId, String title, String posterPath,
@@ -54,16 +55,18 @@ public class MetadataService {
     private final JdbcClient db;
     private final TmdbClient tmdb;
     private final OpenMetadata open;
+    private final OmdbClient omdb;
     private final JsonMapper json;
     /** Trending cache holder: value plus fetch time, guarded so one TMDB call is in flight at most. */
     private final Object trendingLock = new Object();
     private JsonNode trendingCache;
     private long trendingFetchedAt;
 
-    MetadataService(JdbcClient db, TmdbClient tmdb, OpenMetadata open, JsonMapper json) {
+    MetadataService(JdbcClient db, TmdbClient tmdb, OpenMetadata open, OmdbClient omdb, JsonMapper json) {
         this.db = db;
         this.tmdb = tmdb;
         this.open = open;
+        this.omdb = omdb;
         this.json = json;
     }
 
@@ -264,6 +267,7 @@ public class MetadataService {
 
     private Metadata fetchShow(int id) {
         var show = tmdb.get("/tv/" + id, Map.of("append_to_response", "external_ids"));
+        String original = text(show, "original_language");
         List<Integer> seasons = new ArrayList<>();
         show.path("seasons").forEach(s -> seasons.add(s.get("season_number").asInt()));
         List<Episode> episodes = new ArrayList<>();
@@ -272,9 +276,28 @@ public class MetadataService {
             var chunk = seasons.subList(i, Math.min(i + 20, seasons.size()));
             var appended = String.join(",", chunk.stream().map(n -> "season/" + n).toList());
             var r = tmdb.get("/tv/" + id, Map.of("append_to_response", appended));
+            JsonNode local = null; // same seasons in the show's own language, fetched only when an English name or overview is missing
             for (int n : chunk) {
-                r.path("season/" + n).path("episodes").forEach(e -> episodes.add(new Episode(
-                        e.get("season_number").asInt(), e.get("episode_number").asInt(), text(e, "air_date"), text(e, "name"), integer(e, "runtime"))));
+                var list = r.path("season/" + n).path("episodes");
+                for (int k = 0; k < list.size(); k++) {
+                    var e = list.get(k);
+                    String name = text(e, "name"), overview = text(e, "overview");
+                    if ((placeholder(name, e) || overview == null) && original != null && !original.equals("en")) {
+                        if (local == null) {
+                            var query = new java.util.LinkedHashMap<String, String>();
+                            query.put("append_to_response", appended);
+                            query.put("language", original);
+                            local = tmdb.get("/tv/" + id, query);
+                        }
+                        var own = local.path("season/" + n).path("episodes").path(k);
+                        if (own.path("episode_number").asInt(-1) == e.get("episode_number").asInt()) {
+                            if (placeholder(name, e) && !placeholder(text(own, "name"), own)) name = text(own, "name");
+                            if (overview == null) overview = text(own, "overview");
+                        }
+                    }
+                    episodes.add(new Episode(e.get("season_number").asInt(), e.get("episode_number").asInt(), text(e, "air_date"), name,
+                            integer(e, "runtime"), text(e, "still_path"), overview));
+                }
             }
         }
         var next = show.path("next_episode_to_air");
@@ -282,8 +305,121 @@ public class MetadataService {
         var runTimes = show.path("episode_run_time");
         return new Metadata(id, "tv", text(ids, "imdb_id"), integer(ids, "tvdb_id"), text(show, "name"), text(show, "poster_path"),
                 runTimes.isEmpty() ? null : runTimes.get(0).asInt(), text(show, "first_air_date"), genres(show), episodes,
-                next.isObject() ? new Episode(next.get("season_number").asInt(), next.get("episode_number").asInt(), text(next, "air_date"), text(next, "name"), integer(next, "runtime")) : null,
+                next.isObject() ? episodes.stream().filter(e -> e.season() == next.get("season_number").asInt() && e.episode() == next.get("episode_number").asInt()).findFirst()
+                        .orElse(new Episode(next.get("season_number").asInt(), next.get("episode_number").asInt(), text(next, "air_date"), text(next, "name"), integer(next, "runtime"), text(next, "still_path"), text(next, "overview"))) : null,
                 OffsetDateTime.now());
+    }
+
+    /** TMDB's stand-in when an episode has no name in the requested language: "Episode 3". */
+    private static boolean placeholder(String name, JsonNode e) {
+        return name == null || name.equals("Episode " + e.path("episode_number").asInt());
+    }
+
+    /** Title page extras, fetched when the page opens. Not cached: the library payload stays small. */
+    public Optional<JsonNode> details(int id, String mediaType) {
+        if (!tmdb.enabled()) throw new ApiException(HttpStatus.SERVICE_UNAVAILABLE, "TMDB_NOT_CONFIGURED");
+        boolean tv = mediaType.equals("tv");
+        try {
+            var m = tmdb.get("/" + mediaType + "/" + id, Map.of("append_to_response", tv ? "aggregate_credits,videos,content_ratings,external_ids" : "credits,videos,release_dates"));
+            var out = json.createObjectNode().put("overview", text(m, "overview")).put("tagline", text(m, "tagline"))
+                    .put("backdrop_path", text(m, "backdrop_path")).put("homepage", text(m, "homepage")).put("status", text(m, "status"))
+                    .put("original_title", tv ? text(m, "original_name") : text(m, "original_title")).put("original_language", text(m, "original_language"))
+                    .put("certification", certification(m, tv)).put("trailer", trailer(m));
+            if (m.path("vote_count").asInt(0) > 0) out.put("rating", Math.round(m.path("vote_average").asDouble() * 10) / 10.0).put("vote_count", m.path("vote_count").asInt());
+            if (tv) out.put("seasons", integer(m, "number_of_seasons")).put("episodes", integer(m, "number_of_episodes")).put("last_air_date", text(m, "last_air_date"));
+            else out.put("budget", m.path("budget").asLong(0) > 0 ? m.path("budget").asLong() : null).put("revenue", m.path("revenue").asLong(0) > 0 ? m.path("revenue").asLong() : null);
+            var companies = out.putArray("companies");
+            m.path(tv ? "networks" : "production_companies").forEach(c -> { if (companies.size() < 3) companies.add(text(c, "name")); });
+            var people = out.putArray("crew");
+            if (tv) m.path("created_by").forEach(c -> people.add(person(c, "Creator")));
+            else m.path("credits").path("crew").forEach(c -> {
+                String job = text(c, "job");
+                if (("Director".equals(job) || "Screenplay".equals(job) || "Writer".equals(job)) && people.size() < 6) people.add(person(c, job));
+            });
+            var cast = out.putArray("cast");
+            m.path(tv ? "aggregate_credits" : "credits").path("cast").forEach(c -> {
+                if (cast.size() >= 20) return;
+                var role = tv ? c.path("roles").path(0) : c;
+                cast.add(person(c, text(role, "character")).put("episodes", integer(c, "total_episode_count")));
+            });
+            String imdbId = tv ? text(m.path("external_ids"), "imdb_id") : text(m, "imdb_id");
+            out.put("imdb_id", imdbId);
+            var ratings = out.putArray("ratings");
+            omdb.byImdbId(imdbId).ifPresent(o -> {
+                if (omdbText(o, "imdbRating") != null) ratings.addObject().put("source", "IMDb").put("value", o.get("imdbRating").asString() + "/10").put("votes", omdbText(o, "imdbVotes"));
+                o.path("Ratings").forEach(r -> {
+                    String source = text(r, "Source");
+                    if (!"Internet Movie Database".equals(source)) ratings.addObject().put("source", source).put("value", text(r, "Value"));
+                });
+                out.put("awards", omdbText(o, "Awards"));
+                if (!tv && out.path("revenue").isNull()) out.put("box_office", omdbText(o, "BoxOffice"));
+            });
+            return Optional.of(out);
+        } catch (HttpClientErrorException.NotFound e) {
+            return Optional.empty();
+        } catch (RestClientException e) {
+            log.warn("Details fetch failed for {}/{}: {}", mediaType, id, e.getMessage());
+            throw new ApiException(HttpStatus.SERVICE_UNAVAILABLE, "METADATA_UNAVAILABLE");
+        }
+    }
+
+    /** Episode sheet extras: overview, rating, director and writers, guest stars. */
+    public Optional<JsonNode> episode(int id, int season, int episode) {
+        if (!tmdb.enabled()) throw new ApiException(HttpStatus.SERVICE_UNAVAILABLE, "TMDB_NOT_CONFIGURED");
+        try {
+            var e = tmdb.get("/tv/" + id + "/season/" + season + "/episode/" + episode, Map.of());
+            var out = json.createObjectNode().put("overview", text(e, "overview")).put("still_path", text(e, "still_path"))
+                    .put("air_date", text(e, "air_date")).put("runtime", integer(e, "runtime"));
+            if (e.path("vote_count").asInt(0) > 0) out.put("rating", Math.round(e.path("vote_average").asDouble() * 10) / 10.0).put("vote_count", e.path("vote_count").asInt());
+            var crew = out.putArray("crew");
+            e.path("crew").forEach(c -> {
+                String job = text(c, "job");
+                if (job != null && EPISODE_JOBS.contains(job) && crew.size() < 6) crew.add(person(c, job));
+            });
+            var guests = out.putArray("guest_stars");
+            e.path("guest_stars").forEach(c -> { if (guests.size() < 20) guests.add(person(c, text(c, "character"))); });
+            return Optional.of(out);
+        } catch (HttpClientErrorException.NotFound e) {
+            return Optional.empty();
+        } catch (RestClientException e) {
+            log.warn("Episode fetch failed for {} S{}E{}: {}", id, season, episode, e.getMessage());
+            throw new ApiException(HttpStatus.SERVICE_UNAVAILABLE, "METADATA_UNAVAILABLE");
+        }
+    }
+
+    private static final Set<String> EPISODE_JOBS = Set.of("Director", "Writer", "Teleplay", "Story", "Screenplay");
+
+    private ObjectNode person(JsonNode c, String role) {
+        return json.createObjectNode().put("id", c.path("id").asInt()).put("name", text(c, "name")).put("role", role).put("profile_path", text(c, "profile_path"));
+    }
+
+    /** OMDb writes "N/A" for unknown fields. */
+    private static String omdbText(JsonNode o, String field) {
+        String s = text(o, field);
+        return s == null || s.equals("N/A") ? null : s;
+    }
+
+    /** Age rating for India, else the US one. */
+    private static String certification(JsonNode m, boolean tv) {
+        for (String region : List.of("IN", "US")) {
+            for (var r : m.path(tv ? "content_ratings" : "release_dates").path("results")) {
+                if (!region.equals(text(r, "iso_3166_1"))) continue;
+                if (tv) return text(r, "rating");
+                for (var d : r.path("release_dates")) if (text(d, "certification") != null) return text(d, "certification");
+            }
+        }
+        return null;
+    }
+
+    /** YouTube key of the official trailer, else any trailer. */
+    private static String trailer(JsonNode m) {
+        String any = null;
+        for (var v : m.path("videos").path("results")) {
+            if (!"YouTube".equals(text(v, "site")) || !"Trailer".equals(text(v, "type"))) continue;
+            if (v.path("official").asBoolean(false)) return text(v, "key");
+            if (any == null) any = text(v, "key");
+        }
+        return any;
     }
 
     private static List<String> genres(JsonNode node) {

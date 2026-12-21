@@ -2,8 +2,9 @@ import { useEffect, useState } from 'react';
 import { Linking, Pressable, View } from 'react-native';
 import { Stack, useLocalSearchParams } from 'expo-router';
 import { parseCanonicalKey, showProgress, type EpisodeMeta } from '@stream-sync/core';
-import { Button, Card, Chip, Chips, Divider, Field, Icon, type IconName, Loading, PosterHero, Progress, Row, Screen, Section, Txt, useTheme, useToast } from '@/components/ui';
+import { Button, Card, Chip, Chips, Divider, Field, Icon, type IconName, Loading, PosterHero, Progress, Row, Screen, Section, Still, Txt, useTheme, useToast } from '@/components/ui';
 import { EpisodeSheet } from '@/components/EpisodeSheet';
+import { Facts, PeopleRow, TitleDetailsSchema, money, useRemote } from '@/components/details';
 import { STATUS_LABEL, idsOf, stremioUrl, titleOf } from '@/components/media';
 import { today, useLibrary, useServices } from '@/storage/ServicesProvider';
 
@@ -15,15 +16,19 @@ export default function Item() {
   const [notes, setNotes] = useState<string | null>(null);
   const [seasonSel, setSeasonSel] = useState<number | null>(null);
   const [sheet, setSheet] = useState<{ season: number; episode: number } | null>(null);
+  const [more, setMore] = useState(false);
   const toast = useToast();
   const parsed = parseCanonicalKey(key);
 
-  // Titles opened from search have no cached metadata yet.
+  // Refresh on open: titles from search have no metadata yet, others pick up new episodes and names. The server answers from its cache.
   useEffect(() => {
-    if (parsed?.scheme === 'tmdb' && parsed.season == null && data && !data.meta.has(key)) {
+    if (parsed?.scheme === 'tmdb' && parsed.season == null && data) {
       void s.engine.refreshMetadata(key, parsed.kind === 'movie' ? 'movie' : 'tv', Number(parsed.id));
     }
   }, [key, data == null]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const m = data?.meta.get(key);
+  const details = useRemote(m ? `/api/v1/metadata/${m.mediaType}/${m.tmdbId}/details` : null, TitleDetailsSchema);
 
   if (!data) return <Loading />;
   if (!parsed) return <Txt>Unknown item {key}</Txt>;
@@ -134,6 +139,16 @@ export default function Item() {
         ))}
       </Row>
 
+      {details?.tagline ? <Txt tone="muted" style={{ fontStyle: 'italic' }}>{details.tagline}</Txt> : null}
+      {details?.overview ? (
+        <Pressable onPress={() => setMore(!more)} accessibilityRole="button" accessibilityHint={more ? 'Shows less' : 'Shows the full overview'}>
+          <Txt numberOfLines={more ? undefined : 4}>{details.overview}</Txt>
+        </Pressable>
+      ) : null}
+      {details?.trailer ? (
+        <Button kind="secondary" icon="play" label="Watch trailer" style={{ alignSelf: 'stretch' }} onPress={() => void Linking.openURL(`https://www.youtube.com/watch?v=${details.trailer}`)} />
+      ) : null}
+
       {progress ? (
         <View style={{ gap: 6 }}>
           <Txt variant="sub" tone="muted">
@@ -180,11 +195,17 @@ export default function Item() {
                         accessibilityLabel={`${title} S${e.season} E${e.episode}`}
                         style={{ flexDirection: 'row', alignItems: 'center', gap: 12, flex: 1 }}
                       >
-                        <View style={{ flex: 1, gap: 2 }}>
-                          <Txt variant="headline">
-                            {e.episode} · {e.name ?? 'Episode'}
-                          </Txt>
-                          {sub ? <Txt variant="sub" tone="muted">{sub}</Txt> : null}
+                        <View style={{ flex: 1, gap: 8 }}>
+                          <Row style={{ gap: 12, flexWrap: 'nowrap' }}>
+                            <Still path={e.stillPath} />
+                            <View style={{ flex: 1, gap: 2 }}>
+                              <Txt variant="headline" numberOfLines={2}>
+                                {e.episode} · {e.name ?? 'Episode'}
+                              </Txt>
+                              {sub ? <Txt variant="sub" tone="muted">{sub}</Txt> : null}
+                            </View>
+                          </Row>
+                          {e.overview ? <Txt variant="sub" tone="muted" numberOfLines={3}>{e.overview}</Txt> : null}
                         </View>
                       </Pressable>
                       <Pressable
@@ -202,6 +223,36 @@ export default function Item() {
                 );
               })}
           </Card>
+        </>
+      ) : null}
+
+      {details && details.crew.length + details.cast.length > 0 ? (
+        <>
+          <Section title="Cast & crew" />
+          <PeopleRow people={[...details.crew, ...details.cast]} from={title} />
+        </>
+      ) : null}
+
+      {details ? (
+        <>
+          <Section title="Details" />
+          <Facts
+            rows={[
+              ['TMDB rating', details.rating ? `${details.rating}/10 · ${(details.vote_count ?? 0).toLocaleString()} votes` : null],
+              ...details.ratings.map((r): [string, string] => [r.source, r.votes ? `${r.value} · ${r.votes} votes` : r.value]),
+              ['Awards', details.awards],
+              ['Rated', details.certification],
+              ['Status', details.status],
+              ['Episodes', isShow && details.episodes ? `${details.episodes} in ${details.seasons ?? 1} season${(details.seasons ?? 1) > 1 ? 's' : ''}` : null],
+              [isShow ? 'Network' : 'Studio', details.companies.filter(Boolean).join(', ')],
+              [isShow ? 'First aired' : 'Released', meta?.releaseDate],
+              ['Last aired', isShow ? details.last_air_date : null],
+              ['Runtime', meta?.runtimeMins ? `${meta.runtimeMins} min` : null],
+              ['Original title', details.original_title && details.original_title !== title ? details.original_title : null],
+              ['Budget', money(details.budget)],
+              ['Box office', money(details.revenue) ?? details.box_office],
+            ]}
+          />
         </>
       ) : null}
 

@@ -267,7 +267,7 @@ export function Field({ label, icon, hideLabel, right, style, ...props }: TextIn
 // ---------------------------------------------------------------- media
 
 /** TMDB paths are relative; the server's keyless fallback (TVmaze) stores absolute URLs. */
-export function posterUri(path: string | null | undefined, size: 'w185' | 'w500' | 'w780' = 'w185') {
+export function posterUri(path: string | null | undefined, size: 'w185' | 'w300' | 'w500' | 'w780' = 'w185') {
   if (!path) return null;
   return path.startsWith('https://') ? path : `https://image.tmdb.org/t/p/${size}${path}`;
 }
@@ -280,6 +280,19 @@ export function Poster({ path, size = 64, radius }: { path?: string | null; size
   return (
     <View style={[style, styles.center]}>
       <Icon name="film" size={Math.min(28, size / 2.5)} color={t.muted} />
+    </View>
+  );
+}
+
+/** 16:9 episode still, with the same fallback as Poster. */
+export function Still({ path, width = 112 }: { path?: string | null; width?: number }) {
+  const t = useTheme();
+  const uri = posterUri(path, 'w300');
+  const style = { width, height: (width * 9) / 16, borderRadius: RADIUS.thumb, backgroundColor: t.surface2, overflow: 'hidden' as const };
+  if (uri) return <Image source={{ uri }} style={style} contentFit="cover" accessibilityIgnoresInvertColors />;
+  return (
+    <View style={[style, styles.center]}>
+      <Icon name="tv" size={20} color={t.muted} />
     </View>
   );
 }
@@ -351,8 +364,10 @@ export function Badge({ label, tone = 'accent' }: { label: string; tone?: BadgeT
   );
 }
 
-export function Avatar({ name, size = 40 }: { name: string; size?: number }) {
+export function Avatar({ name, size = 40, path }: { name: string; size?: number; path?: string | null }) {
   const t = useTheme();
+  const uri = posterUri(path, 'w185');
+  if (uri) return <Image source={{ uri }} style={{ width: size, height: size, borderRadius: size / 2, backgroundColor: t.surface2 }} contentFit="cover" accessibilityIgnoresInvertColors />;
   const initials = name.includes('@') ? name[0]!.toUpperCase() : name.split(/\s+/).slice(0, 2).map((w) => w[0]?.toUpperCase() ?? '').join('');
   return (
     <View style={[styles.center, { width: size, height: size, borderRadius: size / 2, backgroundColor: t.accent }]} accessibilityElementsHidden>
@@ -455,9 +470,11 @@ export function Sheet({ visible, onClose, children }: { visible: boolean; onClos
     <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
       <View style={styles.sheetFill}>
         <Pressable onPress={onClose} accessibilityLabel="Close" style={[StyleSheet.absoluteFill, { backgroundColor: '#00000080' }]} />
-        <View style={[styles.sheetPanel, { backgroundColor: t.surface, paddingBottom: insets.bottom + 20 }]}>
+        <View style={[styles.sheetPanel, { backgroundColor: t.surface, paddingBottom: insets.bottom + 20, maxHeight: '92%' }]}>
           <View style={[styles.sheetGrabber, { backgroundColor: t.border }]} />
-          {children}
+          <ScrollView bounces={false} showsVerticalScrollIndicator={false} contentContainerStyle={{ gap: 12 }}>
+            {children}
+          </ScrollView>
         </View>
       </View>
     </Modal>
