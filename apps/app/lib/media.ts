@@ -55,7 +55,9 @@ export function libraryEntries(data: LibraryData, today: string): Entry[] {
   const byKey = new Map<string, MediaState>();
   const episodes = new Map<string, MediaState[]>();
   for (const s of data.states) {
-    const show = showKeyOf(s.canonicalKey);
+    const p = parseCanonicalKey(s.canonicalKey);
+    // `showKeyOf` returns the same key for a show and its episodes, so only fold keys that carry an episode.
+    const show = p?.kind === 'show' && p.season != null ? showKeyOf(s.canonicalKey) : null;
     if (show) episodes.set(show, [...(episodes.get(show) ?? []), s]);
     else byKey.set(s.canonicalKey, s);
   }

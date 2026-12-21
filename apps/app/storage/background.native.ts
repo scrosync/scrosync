@@ -1,4 +1,5 @@
 import * as BackgroundTask from 'expo-background-task';
+import * as Device from 'expo-device';
 import * as TaskManager from 'expo-task-manager';
 import { createServices } from './services';
 
@@ -20,5 +21,7 @@ TaskManager.defineTask(SYNC_TASK, async () => {
 });
 
 export async function registerBackgroundSync(): Promise<void> {
+  // iOS simulators do not support background tasks and log a warning on every launch.
+  if (!Device.isDevice) return;
   await BackgroundTask.registerTaskAsync(SYNC_TASK, { minimumInterval: 30 });
 }
