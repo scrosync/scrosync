@@ -75,7 +75,8 @@ function wiki(params: Record<string, string>): Promise<Json> {
 }
 
 const wikiLang = (language?: string | null) => (language ? language.split('-')[0]!.toLowerCase() : 'en');
-const languages = (lang: string) => (lang === 'en' ? 'en' : `${lang}|en`);
+// Wikidata stores many labels/descriptions under the language-agnostic `mul` code.
+const languages = (lang: string) => (lang === 'en' ? 'en|mul' : `${lang}|en|mul`);
 
 const claimText = (entity: Json, prop: string): string | null => {
   for (const s of entity?.claims?.[prop] ?? []) {
@@ -119,7 +120,7 @@ function claimMinutes(entity: Json): number | null {
 const numberString = (s: string | null): number | null => (s && /^\d{1,9}$/.test(s) ? Number(s) : null);
 
 function field(entity: Json, group: string, lang: string): string | null {
-  return firstNonNull(text(entity?.[group]?.[lang], 'value'), text(entity?.[group]?.en, 'value'));
+  return firstNonNull(text(entity?.[group]?.[lang], 'value'), firstNonNull(text(entity?.[group]?.en, 'value'), text(entity?.[group]?.mul, 'value')));
 }
 
 function plain(html: string | null): string | null {
@@ -157,11 +158,11 @@ async function openSearch(query: string, type: 'multi' | 'movie' | 'tv'): Promis
   const hits = (await wiki({ action: 'wbsearchentities', search: query, language: lang, uselang: lang, type: 'item', limit: '20' })).search ?? [];
   const ids = hits.map((h: Json) => String(h.id ?? '')).filter((id: string) => /^Q\d+$/.test(id));
   if (ids.length === 0) return { results: [] };
-  const entities = (await wiki({ action: 'wbgetentities', ids: ids.join('|'), props: 'labels|claims', languages: lang })).entities ?? {};
+  const entities = (await wiki({ action: 'wbgetentities', ids: ids.join('|'), props: 'labels|claims', languages: languages(lang) })).entities ?? {};
   const results: Json[] = [];
   for (const id of ids) {
     const e = entities[id];
-    const label = firstNonNull(text(e?.labels?.[lang], 'value'), text(e?.labels?.en, 'value'));
+    const label = field(e, 'labels', lang);
     for (const t of type === 'multi' ? ['movie', 'tv'] : [type]) {
       const tmdbId = numberString(claimText(e, t === 'movie' ? TMDB_MOVIE : TMDB_TV));
       if (tmdbId == null || !label) continue;
@@ -238,7 +239,7 @@ async function widgetEntity(prop: string, value: string): Promise<Json | null> {
   const hits = (await wiki({ action: 'query', list: 'search', srsearch: `haswbstatement:${prop}=${value}`, srlimit: '1' })).query?.search ?? [];
   const q = String(hits[0]?.title ?? '');
   if (!/^Q\d+$/.test(q)) return null;
-  return (await wiki({ action: 'wbgetentities', ids: q, props: 'labels|claims', languages: 'en' })).entities?.[q] ?? null;
+  return (await wiki({ action: 'wbgetentities', ids: q, props: 'labels|claims', languages: languages('en') })).entities?.[q] ?? null;
 }
 
 async function tvmazeShow(imdb: string | null, tvdb: number | null): Promise<Json | null> {
@@ -270,7 +271,7 @@ async function openMetadata(tmdbId: number, mediaType: 'movie' | 'tv'): Promise<
   const e = await widgetEntity(tv ? TMDB_TV : TMDB_MOVIE, String(tmdbId));
   if (!e) return null;
   const imdbId = claimText(e, IMDB);
-  const title = text(e.labels?.en, 'value');
+  const title = field(e, 'labels', 'en');
   const refreshedAt = new Date().toISOString();
   if (!tv) {
     return MetadataSchema.parse({
