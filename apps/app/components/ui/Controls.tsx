@@ -27,9 +27,9 @@ const BUTTON_TONE = {
 } as const;
 
 /** `plain` is the pre-overhaul name for `outline`. No label = round icon button. */
-export function Button({ label, onPress, kind = 'primary', size, icon, disabled, busy, className, style, accessibilityLabel }: {
+export function Button({ label, onPress, kind = 'primary', size, icon, disabled, busy, className, style, accessibilityLabel, testID }: {
   label?: string; onPress: () => void; kind?: ButtonKind; size?: 'md' | 'sm'; icon?: IconName; disabled?: boolean; busy?: boolean;
-  className?: string; style?: StyleProp<ViewStyle>; accessibilityLabel?: string;
+  className?: string; style?: StyleProp<ViewStyle>; accessibilityLabel?: string; testID?: string;
 }) {
   const t = useTheme();
   const fg = { primary: t.onAccent, danger: t.onDanger, secondary: t.text, ghost: t.link, outline: t.link }[kind];
@@ -45,6 +45,7 @@ export function Button({ label, onPress, kind = 'primary', size, icon, disabled,
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={accessibilityLabel ?? label}
+      testID={testID}
       accessibilityState={{ disabled: disabled || busy, busy }}
       onPress={onPress}
       disabled={disabled || busy}
@@ -92,6 +93,7 @@ export function Segmented({ items, value, onChange }: { items: string[]; value: 
         return (
           <Pressable
             key={it}
+            testID={`segment-${it}`}
             onPress={() => onChange(i)}
             accessibilityRole="tab"
             accessibilityState={{ selected: on }}

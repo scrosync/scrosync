@@ -1,0 +1,53 @@
+appId: dev.streamsync.app
+name: First run onboarding
+tags:
+  - onboarding
+---
+# Registers a fresh account through the UI, walks the guided setup and lands on empty Home.
+- launchApp:
+    clearState: true
+- assertVisible: "Create account"
+- tapOn:
+    id: "login-advanced"
+- tapOn:
+    id: "login-server-url"
+- eraseText
+- inputText: ${E2E_SERVER_URL}
+- tapOn: "StreamSync"
+- tapOn:
+    id: "login-email"
+- inputText: ${E2E_EMAIL}
+- tapOn:
+    id: "login-password"
+- inputText: ${E2E_PASSWORD}
+- tapOn: "StreamSync"
+- tapOn:
+    id: "login-submit"
+- waitForAnimationToEnd
+- runFlow:
+    when:
+      visible: "Not Now"
+    commands:
+      - tapOn: "Not Now"
+- extendedWaitUntil:
+    visible: "Privacy"
+    timeout: 20000
+- tapOn: "Continue"
+- extendedWaitUntil:
+    visible: "Connect services"
+    timeout: 20000
+- tapOn: "Skip this step"
+- assertVisible: "Import history"
+- tapOn: "Finish"
+- extendedWaitUntil:
+    visible: "Setting things up"
+    timeout: 15000
+- scrollUntilVisible:
+    element:
+      text: "Go to Home"
+    direction: DOWN
+- tapOn: "Go to Home"
+- extendedWaitUntil:
+    visible: "Nothing to watch yet"
+    timeout: 20000
+- assertVisible: "Home"

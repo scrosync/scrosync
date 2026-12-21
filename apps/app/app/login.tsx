@@ -41,8 +41,9 @@ export default function Login() {
       <Txt variant="largeTitle">StreamSync</Txt>
       <Txt tone="muted">Everything you watch, in one place.</Txt>
       <Segmented items={['Create account', 'Sign in']} value={mode} onChange={setMode} />
-      <Field label="Email" icon="mail" value={email} onChangeText={setEmail} autoCapitalize="none" autoComplete="email" keyboardType="email-address" textContentType="username" />
+      <Field testID="login-email" label="Email" icon="mail" value={email} onChangeText={setEmail} autoCapitalize="none" autoComplete="email" keyboardType="email-address" textContentType="username" />
       <Field
+        testID="login-password"
         label={mode === 0 ? 'Password (12+ characters)' : 'Password'}
         icon="lock-keyhole"
         value={password}
@@ -53,8 +54,10 @@ export default function Login() {
         onSubmitEditing={() => void submit(mode === 0)}
       />
       <Pressable
+        testID="login-advanced"
         onPress={() => setAdvanced(!advanced)}
         accessibilityRole="button"
+        accessibilityLabel="Advanced"
         accessibilityState={{ expanded: advanced }}
         className="flex-row items-center gap-2 py-1 active:opacity-70"
       >
@@ -64,9 +67,10 @@ export default function Login() {
         <View className="flex-1" />
         <Txt variant="sub" tone="muted">{isDefaultServer ? 'Server: default' : server}</Txt>
       </Pressable>
-      {advanced ? <Field label="Server URL" icon="server" value={server} onChangeText={setServer} autoCapitalize="none" autoCorrect={false} keyboardType="url" /> : null}
+      {advanced ? <Field testID="login-server-url" label="Server URL" icon="server" value={server} onChangeText={setServer} autoCapitalize="none" autoCorrect={false} keyboardType="url" /> : null}
       {error ? <Txt tone="danger">{error}</Txt> : null}
       <Button
+        testID="login-submit"
         label={mode === 0 ? 'Create account' : 'Sign in'}
         onPress={() => void submit(mode === 0)}
         disabled={busy || !email || (mode === 0 ? password.length < 12 : !password)}

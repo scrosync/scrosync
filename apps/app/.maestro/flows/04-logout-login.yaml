@@ -1,0 +1,44 @@
+appId: dev.streamsync.app
+name: Sign out and sign back in
+tags:
+  - smoke
+---
+- launchApp
+- extendedWaitUntil:
+    visible: "Home"
+    timeout: 25000
+- tapOn: "You"
+- tapOn: ".*Settings.*"
+- scrollUntilVisible:
+    element:
+      text: "Sign out"
+    direction: DOWN
+- tapOn: "Sign out"
+- runFlow:
+    when:
+      visible: "Sign out?"
+    commands:
+      - tapOn: "Continue"
+- extendedWaitUntil:
+    visible: "Create account"
+    timeout: 15000
+- tapOn: "Sign in"
+- tapOn:
+    id: "login-email"
+- inputText: ${E2E_EMAIL}
+- tapOn:
+    id: "login-password"
+- inputText: ${E2E_PASSWORD}
+- tapOn: "StreamSync"
+- tapOn:
+    id: "login-submit"
+- waitForAnimationToEnd
+- runFlow:
+    when:
+      visible: "Not Now"
+    commands:
+      - tapOn: "Not Now"
+- extendedWaitUntil:
+    visible: "Resume"
+    timeout: 25000
+- assertVisible: "Up next"

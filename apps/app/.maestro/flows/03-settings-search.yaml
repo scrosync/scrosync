@@ -1,0 +1,43 @@
+appId: dev.streamsync.app
+name: You, Stats, Settings appearance and Search
+tags:
+  - smoke
+---
+- launchApp
+- extendedWaitUntil:
+    visible: "Home"
+    timeout: 25000
+- tapOn: "You"
+- assertVisible: "Your stats"
+- assertVisible: "Streaming services"
+- tapOn: "See all"
+- assertVisible: "Stats"
+- assertVisible: "Activity"
+- assertVisible: "Top genres"
+- scrollUntilVisible:
+    element:
+      text: "By source"
+    direction: DOWN
+- tapOn: "Back to You"
+- assertVisible: "Your stats"
+- tapOn: ".*Settings.*"
+- assertVisible: "Settings"
+- scrollUntilVisible:
+    element:
+      text: "Appearance"
+    direction: DOWN
+- tapOn:
+    id: "segment-Light"
+- tapOn:
+    id: "segment-Dark"
+- tapOn:
+    id: "segment-System"
+- scrollUntilVisible:
+    element:
+      text: "Account"
+    direction: DOWN
+- assertVisible: "Sign out"
+- tapOn: "Back to You"
+- tapOn: "Search"
+- assertVisible: "Shows, movies, people"
+- assertVisible: "Your watchlist"

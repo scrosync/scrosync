@@ -72,7 +72,7 @@ export default function Library() {
           {grid ? (
             <View className="flex-row flex-wrap gap-3">
               {entries.map((e) => (
-                <Pressable key={e.key} onPress={() => open(e)} accessibilityRole="button" style={{ width: cell }} className="gap-1.5 active:opacity-80">
+                <Pressable key={e.key} testID={`library-item-${e.key}`} onPress={() => open(e)} accessibilityRole="button" accessibilityLabel={e.title} style={{ width: cell }} className="gap-1.5 active:opacity-80">
                   <Poster size={cell} path={e.posterPath} />
                   <Txt variant="sub" weight={700} numberOfLines={1}>{e.title}</Txt>
                   {e.progressPct != null ? <Progress pct={e.progressPct} /> : null}
@@ -84,7 +84,7 @@ export default function Library() {
               {entries.map((e, i) => (
                 <View key={e.key}>
                   {i > 0 ? <Divider inset={76} /> : null}
-                  <Pressable onPress={() => open(e)} accessibilityRole="button" className="flex-row items-center gap-3 px-4 py-2.5 active:opacity-80">
+                  <Pressable testID={`library-item-${e.key}`} onPress={() => open(e)} accessibilityRole="button" accessibilityLabel={e.title} className="flex-row items-center gap-3 px-4 py-2.5 active:opacity-80">
                     <Poster size={44} path={e.posterPath} />
                     <View className="flex-1 gap-1">
                       <Txt variant="headline" numberOfLines={1}>{e.title}</Txt>

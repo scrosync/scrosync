@@ -169,6 +169,7 @@ export default function Search() {
   return (
     <Screen title="Search">
       <Field
+        testID="search-input"
         label="Search shows, movies and people"
         hideLabel
         icon="search"

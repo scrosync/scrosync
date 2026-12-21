@@ -6,7 +6,10 @@
   "scripts": {
     "build": "turbo run build",
     "test": "turbo run test",
-    "sanitize-har": "node scripts/sanitize-har.ts"
+    "sanitize-har": "node scripts/sanitize-har.ts",
+    "e2e:mobile": "pnpm --filter @stream-sync/app e2e:mobile",
+    "e2e:ios": "pnpm --filter @stream-sync/app e2e:ios",
+    "e2e:android": "pnpm --filter @stream-sync/app e2e:android"
   },
   "devDependencies": {
     "turbo": "^2.11.13"

@@ -1,0 +1,47 @@
+appId: dev.streamsync.app
+name: Seeded Home, Library and list detail
+tags:
+  - smoke
+---
+# Signed in from onboarding; the runner seeded this account over the API before this flow.
+- launchApp
+- extendedWaitUntil:
+    visible: "Resume"
+    timeout: 25000
+- assertVisible: "Up next"
+- tapOn: "Library"
+- waitForAnimationToEnd
+- assertVisible: "Shows"
+- assertVisible: "Movies"
+- assertVisible: "Lists"
+- assertVisible:
+    id: "library-item-show:tmdb:1399"
+- assertVisible:
+    id: "library-item-show:tmdb:95396"
+- tapOn:
+    id: "segment-Movies"
+- extendedWaitUntil:
+    visible:
+      id: "library-item-movie:tmdb:603"
+    timeout: 10000
+- tapOn:
+    id: "library-item-movie:tmdb:603"
+- extendedWaitUntil:
+    visible: "Your rating"
+    timeout: 15000
+- assertVisible: "Add to list"
+- tapOn: "Add to list"
+- assertVisible: "Tap a list to add or remove this title."
+- assertVisible: ".*Weekend.*"
+- tapOn: "Done"
+- assertVisible: "Your rating"
+- tapOn: "Back"
+- waitForAnimationToEnd
+- tapOn:
+    id: "segment-Lists"
+- assertVisible: "Weekend, .*"
+- tapOn: "Weekend, .*"
+- assertVisible: "3 titles · Manual list"
+- tapOn: "Back to Library"
+- tapOn: "Home"
+- assertVisible: "Resume"
