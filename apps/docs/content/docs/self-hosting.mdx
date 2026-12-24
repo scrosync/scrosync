@@ -201,7 +201,8 @@ SCROSYNC_JWT_KEY_B64=       # openssl genpkey -algorithm RSA -pkeyopt rsa_keygen
 - A platform that puts the server to sleep also stops the 15-minute sync with media servers and trackers.
 
 `docker-compose.hosted.yml` is for running the paid service. It has no web container, sets `SCROSYNC_HOSTED=true` and
-needs the payment variables from `.env.example`.
+needs the payment variables from `.env.example`. Create `.env` with `./scripts/init-env.sh`, so that it gets fresh
+secrets.
 
 ## Prebuilt images
 

@@ -4,7 +4,7 @@
 # The platform ingress (Cloud Run, Render, Fly, Railway, Koyeb) handles TLS.
 # Build and serve apps/app/dist (Expo web) separately on a CDN/static host, or put it behind the same proxy.
 #
-#   cp .env.example .env
+#   ./scripts/init-env.sh                                       (writes .env with fresh secrets; then fill in the payment variables)
 #   docker compose -f docker-compose.hosted.yml up -d --build
 #
 # API listens on PORT (default 8080). Health probe: GET /healthz.
