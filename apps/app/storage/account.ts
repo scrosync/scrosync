@@ -48,7 +48,8 @@ export async function signInTo(s: Services, c: Credentials): Promise<void> {
     const unsent = await unsentChanges(s);
     if (unsent > 0 && !(await confirm('Switch account?', `This device holds ${unsent} change(s) of ${earlier} that have not synced yet. They will be lost.`))) {
       await s.api.signOut();
-      throw new Error(`Nothing was deleted. Sign in as ${earlier} to sync those changes first.`);
+      const server = await s.store.getMeta('accountServer');
+      throw new Error(`Nothing was deleted. Sign in as ${earlier}${server ? ` on ${server}` : ''} to sync those changes first.`);
     }
     await emptyDevice(s);
   } else if (owns && ![null, account.id].includes(await s.store.getMeta('accountId'))) {

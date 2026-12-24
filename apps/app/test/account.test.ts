@@ -69,7 +69,7 @@ it('asks before it drops changes another account has not sent', async () => {
 
   device.answer = false;
   const b = await openSession(signedOut);
-  await expect(signInTo(b, B)).rejects.toThrow(`Sign in as ${A.email}`);
+  await expect(signInTo(b, B)).rejects.toThrow(`Sign in as ${A.email} on http://localhost:8080 to sync`);
   expect(device.asked).toHaveLength(1);
   expect(device.asked[0]).toContain(`${unsent} change`);
   expect(device.keychain.has('refreshToken')).toBe(false); // B's session is gone again
