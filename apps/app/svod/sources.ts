@@ -7,8 +7,6 @@ import { findTitle, refreshMetadata, searchTitleResults } from '@/storage/metada
 import { TMDB_TOKEN } from '@/storage/metadataKeys';
 import { secrets } from '@/storage/secrets';
 
-export { TMDB_TOKEN };
-
 const Results = z.object({
   results: z.array(
     z.object({

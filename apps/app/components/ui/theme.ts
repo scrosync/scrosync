@@ -104,8 +104,3 @@ export function useTheme(): Theme {
     onDanger: c(18, base.onDanger),
   };
 }
-
-/** '#RRGGBB' at opacity a (0-1) as '#RRGGBBAA'. */
-export function alpha(hex: string, a: number): string {
-  return hex.slice(0, 7) + Math.round(Math.max(0, Math.min(1, a)) * 255).toString(16).padStart(2, '0');
-}
