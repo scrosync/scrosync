@@ -76,11 +76,15 @@ export class SyncEngine {
     return { pushed, pulled, rev, privacyMode };
   }
 
-  /** The server's clock decides, unless it went back since the last sync: then it is the wrong one and would move true dates. */
+  /**
+   * The server's clock decides, unless it went back since the last sync and this device does not agree with it: then it
+   * may be the wrong one and would move true dates. When both agree, the earlier server time was wrong.
+   */
   private async correctClock(): Promise<void> {
     if (this.api.clockSkewMs == null) return;
     const serverNow = Date.now() + this.api.clockSkewMs;
-    if (serverNow < Number((await this.store.getMeta('serverTime')) ?? 0) - 60_000) return;
+    const wentBack = serverNow < Number((await this.store.getMeta('serverTime')) ?? 0) - 60_000;
+    if (wentBack && Math.abs(this.api.clockSkewMs) > 60_000) return;
     this.store.setClockSkew(this.api.clockSkewMs);
     await this.store.clampUnsent();
     await this.store.setMeta('serverTime', String(serverNow));

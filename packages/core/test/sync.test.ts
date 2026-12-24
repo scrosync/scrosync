@@ -304,6 +304,16 @@ describe('a wrong device clock', () => {
     expect(phone.store.now()).toBe(new Date(NOW + 48 * HOUR).toISOString());
   });
 
+  it('of a server that ran ahead and was set right does not stay on this device', async () => {
+    const phone = await server.device('phone');
+    at(NOW);
+    server.now = () => NOW + 720 * HOUR;
+    await phone.engine.sync();
+    server.now = () => NOW;
+    await phone.engine.sync();
+    expect(phone.store.now()).toBe(new Date(NOW).toISOString());
+  });
+
   it('that is set right while the app is open is believed again', async () => {
     const phone = await server.device('phone');
     at(NOW + YEARS);
