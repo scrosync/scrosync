@@ -21,7 +21,7 @@ export function createSyncQueue(run: () => Promise<string | null>, pending: () =
     do {
       again = false;
       const error = await run();
-      failures = error ? failures + 1 : 0;
+      failures = error === null ? 0 : failures + 1;
       // Trying again cannot bring a plan back; the user can.
       stopped = error === 'BILLING_REQUIRED';
     } while (again && !closed);

@@ -49,7 +49,7 @@ it('sends a local change after 3 seconds of quiet, and nothing when there is non
 });
 
 it('waits longer after every failure, up to 15 minutes, and starts small again after a success', async () => {
-  result = 'SERVER_DOWN';
+  result = ''; // the error page of a proxy carries no code
   write();
   await vi.advanceTimersByTimeAsync(60 * MIN);
   expect(starts.slice(0, 6)).toEqual([3, 13, 33, 73, 153, 313]);
