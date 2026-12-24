@@ -289,6 +289,30 @@ class BillingTest extends ApiTest {
     }
 
     @Test
+    void anOldSubscriptionNeverOverwritesTheOneStillPaid() throws Exception {
+        var user = new Buyer();
+        DodoTime now = DodoTime.now();
+        user.dodo("subscription.active", user.subscription("old", "pdt_monthly", now.plusMonths(1)), now);
+        user.dodo("subscription.active", user.subscription("new", "pdt_annual", now.plusMonths(12)), now.plusSeconds(1));
+        assertThat(user.status().get("plan").asString()).isEqualTo("annual");
+
+        // The old plan renews, is cancelled and an older event of it arrives late: the annual plan stays.
+        user.dodo("subscription.renewed", user.subscription("old", "pdt_monthly", now.plusMonths(2)), now.plusSeconds(2));
+        user.dodo("subscription.cancelled", user.subscription("old", "pdt_monthly", now.plusMonths(2)), now.plusSeconds(4));
+        user.dodo("subscription.updated", user.subscription("old", "pdt_monthly", now.plusMonths(24)), now.plusSeconds(3));
+        assertThat(user.status().get("state").asString()).isEqualTo("ACTIVE");
+        assertThat(user.status().get("plan").asString()).isEqualTo("annual");
+
+        // With both still charging, the end of one falls back to the other at once.
+        user.dodo("subscription.active", user.subscription("third", "pdt_monthly", now.plusMonths(1)), now.plusSeconds(5));
+        user.dodo("subscription.expired", user.subscription("new", "pdt_annual", now.plusMonths(12)), now.plusSeconds(6));
+        assertThat(user.status().get("state").asString()).isEqualTo("ACTIVE");
+        assertThat(user.status().get("plan").asString()).isEqualTo("monthly");
+        user.dodo("subscription.expired", user.subscription("third", "pdt_monthly", now.plusMonths(1)), now.plusSeconds(7));
+        assertThat(user.status().get("state").asString()).isEqualTo("EXPIRED");
+    }
+
+    @Test
     void aPortalPlanChangeFollowsTheProductNotTheOldMetadata() throws Exception {
         var user = new Buyer();
         DodoTime now = DodoTime.now();
@@ -301,6 +325,42 @@ class BillingTest extends ApiTest {
         user.dodo("subscription.renewed", user.subscription("s", "pdt_retired", now.plusMonths(24)), now.plusSeconds(2));
         assertThat(user.status().get("plan").asString()).isEqualTo("annual");
         assertThat(user.status().get("currentPeriodEnd").asString()).startsWith(now.plusMonths(24).toString().substring(0, 10));
+    }
+
+    @Test
+    void storeAndWebPlansDoNotTouchEachOther() throws Exception {
+        var user = new Buyer();
+        assertThat(user.confirm("apple", "monthly").get("status").asString()).isEqualTo("entitled");
+        DodoTime now = DodoTime.now();
+        user.dodo("subscription.active", user.subscription("web", "pdt_annual", now.plusMonths(12)), now);
+        user.iapkit("apple", "subscription.expired", Map.of("active", false, "willRenew", false, "expiresAt", now.value.toEpochMilli()));
+        var afterApple = user.status();
+        assertThat(afterApple.get("state").asString()).isEqualTo("ACTIVE");
+        assertThat(afterApple.get("provider").asString()).isEqualTo("DODO");
+
+        // Confirming a monthly store plan must not shorten the annual web plan or hide its portal.
+        assertThat(user.confirm("apple", "monthly").get("status").asString()).isEqualTo("entitled");
+        var both = user.status();
+        assertThat(both.get("plan").asString()).isEqualTo("annual");
+        assertThat(both.get("canManageBilling").asBoolean()).isTrue();
+
+        // The web plan ends first: the store plan still gives access, and the portal stays open for old invoices.
+        user.dodo("subscription.expired", user.subscription("web", "pdt_annual", now.plusMonths(12)), now.plusSeconds(3));
+        var storeOnly = user.status();
+        assertThat(storeOnly.get("state").asString()).isEqualTo("ACTIVE");
+        assertThat(storeOnly.get("provider").asString()).isEqualTo("APPLE");
+        assertThat(storeOnly.get("canManageBilling").asBoolean()).isTrue();
+    }
+
+    @Test
+    void restoringAPurchaseKeepsTheCancellation() throws Exception {
+        var user = new Buyer();
+        user.confirm("google", "monthly");
+        long end = Instant.now().plus(40, ChronoUnit.DAYS).toEpochMilli();
+        user.iapkit("google", "subscription.canceled", Map.of("active", true, "willRenew", false, "expiresAt", end));
+        assertThat(user.status().get("cancelAtPeriodEnd").asBoolean()).isTrue();
+        user.confirm("google", "monthly");
+        assertThat(user.status().get("cancelAtPeriodEnd").asBoolean()).isTrue();
     }
 
     @Test
@@ -331,6 +391,31 @@ class BillingTest extends ApiTest {
         assertThat(user.status().get("state").asString()).isEqualTo("TRIALING");
 
         user.buyLifetime("p4", now);
+        assertThat(user.status().get("state").asString()).isEqualTo("LIFETIME");
+    }
+
+    @Test
+    void aRefundEndsOnlyThePurchaseThatWasRefunded() throws Exception {
+        var user = new Buyer();
+        DodoTime now = DodoTime.now();
+        user.dodo("subscription.active", user.subscription("m", "pdt_monthly", now.plusMonths(1)), now);
+        user.buyLifetime("first", now.plusSeconds(1));
+        user.buyLifetime("second", now.plusSeconds(2));
+
+        // Refund and dispute payloads carry no ScroSync metadata.
+        user.dodo("refund.succeeded", Map.of("payment_id", user.key("second"), "is_partial", true, "metadata", Map.of()), now.plusSeconds(3));
+        user.dodo("refund.succeeded", Map.of("payment_id", user.key("second"), "is_partial", false, "metadata", Map.of()), now.plusSeconds(4));
+        assertThat(user.status().get("state").asString()).isEqualTo("LIFETIME");
+        user.dodo("dispute.accepted", Map.of("payment_id", user.key("first"), "dispute_status", "dispute_accepted"), now.plusSeconds(5));
+        assertThat(user.status().get("state").asString()).isEqualTo("ACTIVE");
+        assertThat(user.status().get("plan").asString()).isEqualTo("monthly");
+
+        // The refund can arrive before a payment event that Dodo had to retry.
+        user.dodo("refund.succeeded", Map.of("payment_id", user.key("late"), "is_partial", false, "metadata", Map.of()), now.plusSeconds(7));
+        user.buyLifetime("late", now.plusSeconds(6));
+        assertThat(user.status().get("state").asString()).isEqualTo("ACTIVE");
+        // A new purchase after the refunds counts again.
+        user.buyLifetime("again", now.plusSeconds(8));
         assertThat(user.status().get("state").asString()).isEqualTo("LIFETIME");
     }
 

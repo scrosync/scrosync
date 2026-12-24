@@ -12,12 +12,15 @@ import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.sql.ResultSet;
+import java.sql.SQLException;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -46,9 +49,14 @@ public class BillingService {
     @JsonInclude(JsonInclude.Include.NON_NULL)
     public record Confirmation(String status, String reason, Boolean alreadyGranted, Long retryAfterMs) {}
 
-    private record Row(UUID userId, String provider, String providerCustomerId, String providerSubscriptionId,
-                       String plan, String status, OffsetDateTime currentPeriodEnd, boolean cancelAtPeriodEnd,
-                       OffsetDateTime lastEventAt) {}
+    /** One purchase: a subscription, or a lifetime payment. A user can have several. */
+    record Purchase(UUID userId, String provider, String id, String customerId, String plan, String status,
+                    OffsetDateTime currentPeriodEnd, boolean cancelAtPeriodEnd, OffsetDateTime lastEventAt) {
+
+        boolean lifetime() {
+            return "lifetime".equals(plan);
+        }
+    }
 
     private record StoredEmail(String plain, byte[] encrypted) {}
 
@@ -56,9 +64,12 @@ public class BillingService {
 
     private record ProviderReply(int status, JsonNode body, long retryAfterMs) {}
 
-    private record Entitlements(boolean ok, List<String> productIds, OffsetDateTime matchingExpiry, Long retryAfterMs) {}
+    private record Entitlements(boolean ok, List<String> productIds, OffsetDateTime matchingExpiry, Boolean willRenew,
+                                Long retryAfterMs) {}
 
     private static final long DEFAULT_RETRY_MS = 30_000L;
+    /** Prefix in billing_events for payment ids whose money went back. */
+    private static final String REFUNDED = "refunded:";
     private static final HttpClient HTTP = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10)).build();
 
     private final JdbcClient db;
@@ -78,8 +89,9 @@ public class BillingService {
             return new Status(false, true, "SELF_HOSTED", null, null, null, null, false, false, false);
         }
         OffsetDateTime now = OffsetDateTime.now();
-        Row row = findRow(userId).orElse(null);
-        if (row == null) {
+        List<Purchase> purchases = purchases(userId);
+        Purchase best = best(purchases, now);
+        if (best == null) {
             OffsetDateTime created = db.sql("SELECT created_at FROM users WHERE id = :id")
                     .param("id", userId).query(OffsetDateTime.class).optional().orElse(null);
             OffsetDateTime trialEnd = created == null ? null : created.plusDays(settings.trialDays());
@@ -87,27 +99,48 @@ public class BillingService {
             return new Status(true, trialing, trialing ? "TRIALING" : "EXPIRED", null, null,
                     trialEnd, null, false, false, false);
         }
-        boolean lifetime = "lifetime".equals(row.plan());
-        boolean active = switch (row.status()) {
-            case "active" -> lifetime || row.currentPeriodEnd() == null || row.currentPeriodEnd().isAfter(now);
-            case "past_due" -> row.currentPeriodEnd() == null || row.currentPeriodEnd().isAfter(now);
-            default -> false;
-        };
+        boolean active = grantsAccess(best, now);
         String state;
         if (active) {
-            state = lifetime ? "LIFETIME" : row.status().toUpperCase(Locale.ROOT);
+            state = best.lifetime() ? "LIFETIME" : best.status().toUpperCase(Locale.ROOT);
         } else {
-            state = switch (row.status()) {
+            state = switch (best.status()) {
                 case "on_hold" -> "ON_HOLD";
                 case "paused" -> "PAUSED";
                 case "cancelled" -> "CANCELLED";
                 default -> "EXPIRED";
             };
         }
-        boolean canManage = "DODO".equals(row.provider())
-                && row.providerCustomerId() != null && !row.providerCustomerId().isBlank();
-        return new Status(true, active, state, row.plan(), row.provider(), null, row.currentPeriodEnd(),
-                row.cancelAtPeriodEnd(), canManage, lifetime && active);
+        return new Status(true, active, state, best.plan(), best.provider(), null, best.currentPeriodEnd(),
+                best.cancelAtPeriodEnd(), dodoCustomer(purchases, now) != null, best.lifetime() && active);
+    }
+
+    static boolean grantsAccess(Purchase p, OffsetDateTime now) {
+        return switch (p.status()) {
+            case "active" -> p.lifetime() || p.currentPeriodEnd() == null || p.currentPeriodEnd().isAfter(now);
+            case "past_due" -> p.currentPeriodEnd() == null || p.currentPeriodEnd().isAfter(now);
+            default -> false;
+        };
+    }
+
+    /** The purchase that decides access: lifetime, then the longest paid one, then one the user can still repair. */
+    static Purchase best(List<Purchase> purchases, OffsetDateTime now) {
+        return purchases.stream().min(Comparator
+                .comparingInt((Purchase p) -> grantsAccess(p, now) ? (p.lifetime() ? 0 : 1) : canRecover(p) ? 2 : 3)
+                .thenComparing(Purchase::currentPeriodEnd, Comparator.nullsFirst(Comparator.reverseOrder()))
+                .thenComparing(Purchase::lastEventAt, Comparator.reverseOrder())).orElse(null);
+    }
+
+    private static boolean canRecover(Purchase p) {
+        return p.status().equals("on_hold") || p.status().equals("paused");
+    }
+
+    /** The web customer whose portal helps most: a plan that can still charge comes before a finished one. */
+    private static String dodoCustomer(List<Purchase> purchases, OffsetDateTime now) {
+        return purchases.stream().filter(p -> p.provider().equals("DODO") && p.customerId() != null && !p.customerId().isBlank())
+                .min(Comparator.comparing((Purchase p) -> p.lifetime() || !(grantsAccess(p, now) || canRecover(p)))
+                        .thenComparing(Purchase::lastEventAt, Comparator.reverseOrder()))
+                .map(Purchase::customerId).orElse(null);
     }
 
     /** Server-side gate for hosted data endpoints and integration tokens. */
@@ -120,20 +153,23 @@ public class BillingService {
         if (plan == null || !(plan.equals("monthly") || plan.equals("annual") || plan.equals("lifetime"))) {
             throw new ApiException(HttpStatus.BAD_REQUEST, "INVALID_PLAN");
         }
-        Status current = status(userId);
-        if (current.lifetime()) throw new ApiException(HttpStatus.CONFLICT, "ALREADY_LIFETIME");
+        OffsetDateTime now = OffsetDateTime.now();
+        List<Purchase> purchases = purchases(userId);
+        if (purchases.stream().anyMatch(p -> p.lifetime() && grantsAccess(p, now))) {
+            throw new ApiException(HttpStatus.CONFLICT, "ALREADY_LIFETIME");
+        }
         String productId = settings.dodoProductId(plan);
         if (settings.dodoApiKey().isBlank() || productId.isBlank()) {
             throw new ApiException(HttpStatus.SERVICE_UNAVAILABLE, "BILLING_UNAVAILABLE");
         }
-        Row row = findRow(userId).orElse(null);
         String email = accountEmail(userId);
         if (email == null || email.isBlank()) throw new ApiException(HttpStatus.CONFLICT, "ACCOUNT_EMAIL_MISSING");
 
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("product_cart", List.of(Map.of("product_id", productId, "quantity", 1)));
-        if (row != null && row.providerCustomerId() != null && !row.providerCustomerId().isBlank()) {
-            body.put("customer", Map.of("customer_id", row.providerCustomerId()));
+        String customerId = dodoCustomer(purchases, now);
+        if (customerId != null) {
+            body.put("customer", Map.of("customer_id", customerId));
         } else {
             Map<String, Object> customer = new LinkedHashMap<>();
             customer.put("email", email);
@@ -156,12 +192,10 @@ public class BillingService {
 
     public Redirect portal(UUID userId) {
         requireHosted();
-        Row row = findRow(userId).orElse(null);
-        if (row == null || !"DODO".equals(row.provider()) || row.providerCustomerId() == null || row.providerCustomerId().isBlank()) {
-            throw new ApiException(HttpStatus.CONFLICT, "NO_BILLING_ACCOUNT");
-        }
+        String customerId = dodoCustomer(purchases(userId), OffsetDateTime.now());
+        if (customerId == null) throw new ApiException(HttpStatus.CONFLICT, "NO_BILLING_ACCOUNT");
         if (settings.dodoApiKey().isBlank()) throw new ApiException(HttpStatus.SERVICE_UNAVAILABLE, "BILLING_UNAVAILABLE");
-        String path = "/customers/" + URLEncoder.encode(row.providerCustomerId(), StandardCharsets.UTF_8)
+        String path = "/customers/" + URLEncoder.encode(customerId, StandardCharsets.UTF_8)
                 + "/customer-portal/session";
         Map<String, Object> body = new LinkedHashMap<>();
         if (!settings.appUrl().isBlank()) {
@@ -186,40 +220,45 @@ public class BillingService {
         JsonNode data = object(event, "data");
         if (data == null) return true;
 
-        String metadataUserId = text(object(data, "metadata"), "user_id");
+        UUID userId = uuid(text(object(data, "metadata"), "user_id"));
         String customerId = text(object(data, "customer"), "customer_id");
+        String paymentId = text(data, "payment_id");
         String plan = dodoPlan(data);
 
         if ("payment.succeeded".equals(type)) {
             // One-time lifetime purchase. Subscription payments are driven by subscription.* events.
-            UUID userId = uuid(metadataUserId);
-            if (userId != null && "lifetime".equals(plan) && !paysForSubscription(data)) {
-                upsert(userId, "DODO", customerId, null, "lifetime", "active", null, false, eventAt);
+            if (paymentId != null && userId != null && "lifetime".equals(plan) && !paysForSubscription(data)) {
+                boolean refunded = db.sql("SELECT count(*) FROM billing_events WHERE event_id = :id")
+                        .param("id", REFUNDED + paymentId).query(Integer.class).single() > 0;
+                upsert(userId, "DODO", customerId, paymentId, "lifetime", refunded ? "expired" : "active",
+                        refunded ? eventAt : null, false, eventAt);
             }
             return true;
         }
-        if ("refund.succeeded".equals(type) || "dispute.lost".equals(type)) {
-            UUID userId = uuid(metadataUserId);
-            if (userId != null && "lifetime".equals(normalPlan(text(object(data, "metadata"), "plan")))) {
-                upsert(userId, "DODO", customerId, null, "lifetime", "expired", eventAt, false, eventAt);
-            }
+        if ("refund.succeeded".equals(type) || "dispute.lost".equals(type) || "dispute.accepted".equals(type)) {
+            // Subscriptions end through their own events, so only a fully refunded lifetime payment matters here.
+            if (paymentId == null || bool(data, "is_partial")) return true;
+            // Remembered for a payment event that arrives after its refund.
+            recordEvent(REFUNDED + paymentId, type);
+            db.sql("""
+                            UPDATE billing_purchases SET status = 'expired', current_period_end = :at, last_event_at = :at, updated_at = now()
+                            WHERE provider = 'DODO' AND plan = 'lifetime'
+                              AND (purchase_id = :payment OR (purchase_id LIKE 'account:%' AND customer_id = :customer))
+                            """)
+                    .param("at", eventAt).param("payment", paymentId).param("customer", customerId).update();
             return true;
         }
         if (!type.startsWith("subscription.")) return true;
 
         String subscriptionId = text(data, "subscription_id");
-        UUID userId = uuid(metadataUserId);
-        if (userId == null && subscriptionId != null) {
-            userId = userForSubscription("DODO", subscriptionId).orElse(null);
+        if (subscriptionId == null) return true;
+        Purchase known = purchase("DODO", subscriptionId).orElse(null);
+        if (known != null) {
+            userId = known.userId();
+            // A product that left the configuration must not end a subscription that is still paid.
+            if (plan == null) plan = known.plan();
         }
-        if (userId == null) return true;
-        if (plan == null) {
-            Row existing = findRow(userId).orElse(null);
-            if (existing != null && ("monthly".equals(existing.plan()) || "annual".equals(existing.plan()))) {
-                plan = existing.plan();
-            }
-        }
-        if (!"monthly".equals(plan) && !"annual".equals(plan)) return true;
+        if (userId == null || (!"monthly".equals(plan) && !"annual".equals(plan))) return true;
 
         SubscriptionState state = resolveDodoSubscription(type, data, eventAt);
         if (state == null) return true;
@@ -393,14 +432,10 @@ public class BillingService {
                     ? purchaseToken
                     : firstNonBlank(originalTransactionId, firstNonBlank(transactionId, purchaseToken));
             String purchaseKey = sha256Hex(normalizedStore + "|" + identity + "|" + productId);
-            Row ownerRow = rowByProviderSubscription(provider, purchaseKey).orElse(null);
-            if (ownerRow != null && !ownerRow.userId().equals(userId)) {
+            Purchase owned = purchase(provider, purchaseKey).orElse(null);
+            boolean already = owned != null && "active".equals(owned.status());
+            if (!claim(userId, provider, purchaseKey, "lifetime", null, false, now)) {
                 return new Confirmation("ownership_conflict", null, true, null);
-            }
-            boolean already = ownerRow != null && "lifetime".equals(ownerRow.plan()) && "active".equals(ownerRow.status())
-                    && ownerRow.userId().equals(userId);
-            if (ownerRow == null || !ownerRow.userId().equals(userId)) {
-                upsert(userId, provider, null, purchaseKey, "lifetime", "active", null, false, now);
             }
             return new Confirmation("entitled", null, already, null);
         }
@@ -409,7 +444,7 @@ public class BillingService {
             return new Confirmation("verification_delayed", null, null, DEFAULT_RETRY_MS);
         }
         String envScope = settings.iapkitAcceptSandbox() ? "all" : "production";
-        Entitlements entitlements = fetchEntitlements(userId, envScope, productId);
+        Entitlements entitlements = fetchEntitlements(userId, envScope, normalizedStore, productId);
         if (!entitlements.ok()) {
             return new Confirmation("verification_delayed", null, null, reportRetry(entitlements.retryAfterMs()));
         }
@@ -421,25 +456,47 @@ public class BillingService {
         if (expiresAt == null || !expiresAt.isAfter(now)) {
             return new Confirmation("verification_delayed", null, null, DEFAULT_RETRY_MS);
         }
-        String subscriptionIdentity = firstNonBlank(originalTransactionId, transactionId);
-        String providerSubscriptionId = sha256Hex(normalizedStore + "|sub|"
-                + firstNonBlank(subscriptionIdentity, purchaseToken));
-        Row ownerRow = rowByProviderSubscription(provider, providerSubscriptionId).orElse(null);
-        if (ownerRow != null && !ownerRow.userId().equals(userId)) {
+        String purchaseKey = storeSubscriptionKey(provider, firstNonBlank(originalTransactionId, firstNonBlank(transactionId, purchaseToken)));
+        Purchase known = purchase(provider, purchaseKey).or(() -> storeSubscription(userId, provider)).orElse(null);
+        boolean already = known != null && known.userId().equals(userId) && "active".equals(known.status())
+                && known.currentPeriodEnd() != null && known.currentPeriodEnd().isAfter(now);
+        // Without an answer from the store, a cancellation we know about stands until a later period is paid.
+        boolean cancelled = entitlements.willRenew() != null ? !entitlements.willRenew()
+                : already && known.cancelAtPeriodEnd() && !expiresAt.isAfter(known.currentPeriodEnd());
+        if (!claim(userId, provider, purchaseKey, "monthly", expiresAt, cancelled, now)) {
             return new Confirmation("ownership_conflict", null, true, null);
         }
-        boolean already = ownerRow != null && ownerRow.userId().equals(userId) && "active".equals(ownerRow.status())
-                && ownerRow.currentPeriodEnd() != null && ownerRow.currentPeriodEnd().isAfter(now);
-        upsert(userId, provider, null, providerSubscriptionId, "monthly", "active", expiresAt, false, now);
+        if (provider.equals("GOOGLE")) {
+            // Google's order id is new after every renewal. The row of the earlier order is this same subscription.
+            db.sql("DELETE FROM billing_purchases WHERE user_id = :user AND provider = 'GOOGLE' AND plan = 'monthly' AND purchase_id <> :id")
+                    .param("user", userId).param("id", purchaseKey).update();
+        }
         return new Confirmation("entitled", null, already || "already_bound".equals(bindReason), null);
     }
 
-    private Entitlements fetchEntitlements(UUID userId, String environmentScope, String productId) {
+    /** Stores a verified store purchase. False when it already belongs to another account. */
+    private boolean claim(UUID userId, String provider, String purchaseKey, String plan, OffsetDateTime periodEnd,
+                          boolean cancelAtPeriodEnd, OffsetDateTime now) {
+        upsert(userId, provider, null, purchaseKey, plan, "active", periodEnd, cancelAtPeriodEnd, now);
+        return purchase(provider, purchaseKey).map(p -> p.userId().equals(userId)).orElse(false);
+    }
+
+    private static String storeSubscriptionKey(String provider, String transaction) {
+        return sha256Hex(provider.toLowerCase(Locale.ROOT) + "|sub|" + transaction);
+    }
+
+    /** The newest subscription this user has in one store. */
+    private Optional<Purchase> storeSubscription(UUID userId, String provider) {
+        return purchases(userId).stream().filter(p -> p.provider().equals(provider) && !p.lifetime())
+                .max(Comparator.comparing(Purchase::lastEventAt));
+    }
+
+    private Entitlements fetchEntitlements(UUID userId, String environmentScope, String store, String productId) {
         String path = "/v2/subscriptions/entitlements?userId=" + URLEncoder.encode(userId.toString(), StandardCharsets.UTF_8)
                 + "&environment=" + URLEncoder.encode(environmentScope, StandardCharsets.UTF_8);
         ProviderReply reply = callIapkit("GET", path, null);
         if (reply.status() == 429 || reply.status() == 503) {
-            return new Entitlements(false, List.of(), null, reportRetry(reply.retryAfterMs()));
+            return new Entitlements(false, List.of(), null, null, reportRetry(reply.retryAfterMs()));
         }
         if (reply.status() < 200 || reply.status() >= 300 || reply.body() == null) {
             throw new ApiException(HttpStatus.BAD_GATEWAY, "BILLING_PROVIDER_ERROR");
@@ -455,17 +512,22 @@ public class BillingService {
             for (JsonNode id : productIds) if (id.isString()) ids.add(id.asString());
         }
         OffsetDateTime expiry = null;
+        Boolean willRenew = null;
         JsonNode subscriptions = body.get("subscriptions");
         if (subscriptions != null && subscriptions.isArray()) {
             for (JsonNode sub : subscriptions) {
                 String id = text(sub, "productId");
-                if (!productId.equals(id)) continue;
+                // Both stores can use the same product id.
+                if (!productId.equals(id) || (sub.has("store") && !store.equals(text(sub, "store")))) continue;
                 OffsetDateTime candidate = fromEpochMillis(longValue(sub, "expiresAt"));
                 if (candidate == null) candidate = fromEpochMillis(longValue(sub, "expirationAt"));
-                if (candidate != null && (expiry == null || candidate.isAfter(expiry))) expiry = candidate;
+                if (candidate != null && (expiry == null || candidate.isAfter(expiry))) {
+                    expiry = candidate;
+                    willRenew = sub.has("willRenew") ? bool(sub, "willRenew") : null;
+                }
             }
         }
-        return new Entitlements(true, ids, expiry, null);
+        return new Entitlements(true, ids, expiry, willRenew, null);
     }
 
     /**
@@ -486,7 +548,8 @@ public class BillingService {
         if (userId == null) return true;
         String productId = text(event, "productId");
         String plan = settings.iapkitPlanForProduct(productId);
-        if (plan == null || !"monthly".equals(plan)) return true;
+        // shortcut: a refunded store lifetime purchase keeps access, handle it once OpenIAP has a one-time refund event.
+        if (!"monthly".equals(plan)) return true;
         String store = text(event, "store");
         String provider = "apple".equalsIgnoreCase(store) ? "APPLE" : "google".equalsIgnoreCase(store) ? "GOOGLE" : null;
         if (provider == null) return true;
@@ -497,18 +560,19 @@ public class BillingService {
         if (eventAt == null) eventAt = OffsetDateTime.now();
 
         JsonNode subscription = object(event, "subscription");
-        String providerSubscriptionId = sha256Hex(store.toLowerCase(Locale.ROOT) + "|sub|"
-                + firstNonBlank(text(event, "originalTransactionId"),
-                firstNonBlank(text(event, "transactionId"), text(event, "purchaseToken"))));
-        // The event stream carries no purchase token; use the existing row's id when we already have one.
-        Row existingForUser = findRow(userId).orElse(null);
-        if (existingForUser != null && existingForUser.providerSubscriptionId() != null
-                && existingForUser.provider().equals(provider)) {
-            providerSubscriptionId = existingForUser.providerSubscriptionId();
-        } else if (existingForUser == null
-                && (text(event, "originalTransactionId") == null || text(event, "originalTransactionId").isBlank())
-                && (text(event, "transactionId") == null || text(event, "transactionId").isBlank())) {
-            providerSubscriptionId = null;
+        String originalTransactionId = text(event, "originalTransactionId");
+        String purchaseKey;
+        if (provider.equals("APPLE") && originalTransactionId != null && !originalTransactionId.isBlank()) {
+            // Apple keeps this id for the life of a subscription, so it tells two subscriptions of one user apart.
+            purchaseKey = storeSubscriptionKey(provider, originalTransactionId);
+        } else {
+            // Other ids change at a renewal or are missing: the event is about the subscription we already know.
+            Purchase known = storeSubscription(userId, provider).orElse(null);
+            String transaction = firstNonBlank(originalTransactionId, text(event, "transactionId"));
+            if (known != null) purchaseKey = known.id();
+            else if (transaction != null && !transaction.isBlank()) purchaseKey = storeSubscriptionKey(provider, transaction);
+            // Never confirmed here and not identifiable: the app confirms the purchase itself.
+            else return true;
         }
 
         if (subscription != null) {
@@ -519,57 +583,41 @@ public class BillingService {
             boolean cancelAtPeriodEnd = active && (!willRenew || "subscription.canceled".equals(eventType));
             String status = active ? "active" : "expired";
             OffsetDateTime periodEnd = expiresAt != null ? expiresAt : (active ? null : eventAt);
-            upsert(userId, provider, null, providerSubscriptionId, plan, status, periodEnd, cancelAtPeriodEnd, eventAt);
+            upsert(userId, provider, null, purchaseKey, plan, status, periodEnd, cancelAtPeriodEnd, eventAt);
             return true;
         }
 
-        // Sparse lifecycle / entitlement events: expired/revoked/refunded are terminal here; grants re-read IAPKit.
+        // Without a snapshot only an end is certain. A grant without one waits for the app to confirm the purchase.
         if (eventType.equals("entitlement.revoked") || eventType.equals("subscription.expired")
                 || eventType.equals("subscription.revoked") || eventType.equals("subscription.refunded")
                 || eventType.equals("subscription.paused") || eventType.equals("subscription.entered_billing_retry")) {
-            upsert(userId, provider, null, providerSubscriptionId, plan, "expired", eventAt, false, eventAt);
-            return true;
+            upsert(userId, provider, null, purchaseKey, plan, "expired", eventAt, false, eventAt);
         }
-        String envScope = settings.iapkitAcceptSandbox() ? "all" : "production";
-        Entitlements entitlements = fetchEntitlements(userId, envScope, productId);
-        if (!entitlements.ok()) throw new ApiException(HttpStatus.SERVICE_UNAVAILABLE, "BILLING_PROVIDER_UNAVAILABLE");
-        if (!entitlements.productIds().contains(productId)) {
-            if (eventType.equals("entitlement.granted") || eventType.startsWith("subscription.")) {
-                upsert(userId, provider, null, providerSubscriptionId, plan, "expired", eventAt, false, eventAt);
-            }
-            return true;
-        }
-        OffsetDateTime expiresAt = entitlements.matchingExpiry();
-        boolean cancelAtPeriodEnd = eventType.equals("subscription.canceled");
-        upsert(userId, provider, null, providerSubscriptionId, plan, "active", expiresAt, cancelAtPeriodEnd, eventAt);
         return true;
     }
 
     // ------------------------------------------------------------------ persistence
 
-    private void upsert(UUID userId, String provider, String customerId, String subscriptionId, String plan,
+    /** Applies one event to one purchase. Older events and other accounts change nothing. */
+    private void upsert(UUID userId, String provider, String customerId, String purchaseId, String plan,
                         String status, OffsetDateTime periodEnd, boolean cancelAtPeriodEnd, OffsetDateTime eventAt) {
         db.sql("""
-                        INSERT INTO billing_accounts (user_id, provider, provider_customer_id, provider_subscription_id,
-                            plan, status, current_period_end, cancel_at_period_end, last_event_at, updated_at)
-                        VALUES (:user, :provider, :customer, :subscription, :plan, :status, :periodEnd, :cancel, :eventAt, now())
-                        ON CONFLICT (user_id) DO UPDATE SET
-                            provider = EXCLUDED.provider,
-                            provider_customer_id = COALESCE(EXCLUDED.provider_customer_id, billing_accounts.provider_customer_id),
-                            provider_subscription_id = COALESCE(EXCLUDED.provider_subscription_id, billing_accounts.provider_subscription_id),
+                        INSERT INTO billing_purchases (user_id, provider, customer_id, purchase_id, plan, status,
+                            current_period_end, cancel_at_period_end, last_event_at)
+                        VALUES (:user, :provider, :customer, :purchase, :plan, :status, :periodEnd, :cancel, :eventAt)
+                        ON CONFLICT (provider, purchase_id) DO UPDATE SET
+                            customer_id = COALESCE(EXCLUDED.customer_id, billing_purchases.customer_id),
                             plan = EXCLUDED.plan,
                             status = EXCLUDED.status,
                             current_period_end = EXCLUDED.current_period_end,
                             cancel_at_period_end = EXCLUDED.cancel_at_period_end,
                             last_event_at = EXCLUDED.last_event_at,
                             updated_at = now()
-                        WHERE (billing_accounts.last_event_at IS NULL OR EXCLUDED.last_event_at >= billing_accounts.last_event_at
-                               OR (EXCLUDED.plan = 'lifetime' AND EXCLUDED.status = 'active'))
-                          AND NOT (billing_accounts.plan = 'lifetime'
-                                   AND billing_accounts.status = 'active' AND EXCLUDED.plan <> 'lifetime')
+                        WHERE billing_purchases.user_id = EXCLUDED.user_id
+                          AND EXCLUDED.last_event_at >= billing_purchases.last_event_at
                         """)
                 .param("user", userId).param("provider", provider).param("customer", customerId)
-                .param("subscription", subscriptionId).param("plan", plan).param("status", status)
+                .param("purchase", purchaseId).param("plan", plan).param("status", status)
                 .param("periodEnd", periodEnd).param("cancel", cancelAtPeriodEnd).param("eventAt", eventAt)
                 .update();
     }
@@ -580,42 +628,21 @@ public class BillingService {
                 .param("id", eventId).param("type", type).update() == 1;
     }
 
-    private Optional<Row> findRow(UUID userId) {
-        return db.sql("""
-                        SELECT user_id, provider, provider_customer_id, provider_subscription_id, plan, status,
-                               current_period_end, cancel_at_period_end, last_event_at
-                        FROM billing_accounts WHERE user_id = :user
-                        """)
-                .param("user", userId)
-                .query((rs, row) -> new Row(
-                        rs.getObject("user_id", UUID.class), rs.getString("provider"),
-                        rs.getString("provider_customer_id"), rs.getString("provider_subscription_id"),
-                        rs.getString("plan"), rs.getString("status"),
-                        rs.getObject("current_period_end", OffsetDateTime.class),
-                        rs.getBoolean("cancel_at_period_end"),
-                        rs.getObject("last_event_at", OffsetDateTime.class))).optional();
+    private List<Purchase> purchases(UUID userId) {
+        return db.sql("SELECT * FROM billing_purchases WHERE user_id = :user").param("user", userId)
+                .query(BillingService::purchase).list();
     }
 
-    private Optional<Row> rowByProviderSubscription(String provider, String subscriptionId) {
-        return db.sql("""
-                        SELECT user_id, provider, provider_customer_id, provider_subscription_id, plan, status,
-                               current_period_end, cancel_at_period_end, last_event_at
-                        FROM billing_accounts WHERE provider = :provider AND provider_subscription_id = :subscription
-                        """)
-                .param("provider", provider).param("subscription", subscriptionId)
-                .query((rs, row) -> new Row(
-                        rs.getObject("user_id", UUID.class), rs.getString("provider"),
-                        rs.getString("provider_customer_id"), rs.getString("provider_subscription_id"),
-                        rs.getString("plan"), rs.getString("status"),
-                        rs.getObject("current_period_end", OffsetDateTime.class),
-                        rs.getBoolean("cancel_at_period_end"),
-                        rs.getObject("last_event_at", OffsetDateTime.class))).optional();
+    private Optional<Purchase> purchase(String provider, String id) {
+        return db.sql("SELECT * FROM billing_purchases WHERE provider = :provider AND purchase_id = :id")
+                .param("provider", provider).param("id", id).query(BillingService::purchase).optional();
     }
 
-    private Optional<UUID> userForSubscription(String provider, String subscriptionId) {
-        return db.sql("SELECT user_id FROM billing_accounts WHERE provider = :provider AND provider_subscription_id = :sub")
-                .param("provider", provider).param("sub", subscriptionId)
-                .query(UUID.class).optional();
+    private static Purchase purchase(ResultSet rs, int row) throws SQLException {
+        return new Purchase(rs.getObject("user_id", UUID.class), rs.getString("provider"), rs.getString("purchase_id"),
+                rs.getString("customer_id"), rs.getString("plan"), rs.getString("status"),
+                rs.getObject("current_period_end", OffsetDateTime.class), rs.getBoolean("cancel_at_period_end"),
+                rs.getObject("last_event_at", OffsetDateTime.class));
     }
 
     private String accountEmail(UUID userId) {
