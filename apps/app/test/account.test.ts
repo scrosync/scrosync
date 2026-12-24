@@ -110,7 +110,7 @@ it('also asks when the server refused a change', async () => {
 
 it('another server is kept only once a sign-in there succeeds', async () => {
   await signedInAsA();
-  server.intercept = (url) => (url.startsWith('https://typo.test') ? new Response('<html>', { status: 404 }) : undefined);
+  server.intercept = (url) => (url.startsWith('https://typo.test/') ? new Response('<html>', { status: 404 }) : undefined);
   const typo = await openSession(signedOut, 'https://typo.test');
   expect(typo.serverUrl).toBe('https://typo.test');
   expect((await createServices()).serverUrl).toBe('http://localhost:8080'); // a start while the sign-in still hangs

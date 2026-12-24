@@ -26,8 +26,8 @@ beforeEach(async () => {
   server.intercept = (url) => {
     const reply = (body: object | number | undefined) =>
       typeof body === 'number' ? new Response('{}', { status: body }) : body ? new Response(JSON.stringify(body)) : new Response('{}', { status: 404 });
-    if (url.startsWith('https://api.themoviedb.org/3')) return reply(tmdb(new URL(url).pathname.slice(2)));
-    if (url.startsWith('https://www.wikidata.org')) return reply(wikidata);
+    if (url.startsWith('https://api.themoviedb.org/3/')) return reply(tmdb(new URL(url).pathname.slice(2)));
+    if (url.startsWith('https://www.wikidata.org/')) return reply(wikidata);
     return undefined;
   };
 });

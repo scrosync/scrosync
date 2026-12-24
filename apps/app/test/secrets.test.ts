@@ -10,7 +10,7 @@ let server: ReturnType<typeof fakeServer>;
 let s: Services;
 beforeEach(async () => {
   server = fakeServer();
-  server.intercept = (url) => (url.includes('themoviedb.org') ? new Response('{}') : undefined);
+  server.intercept = (url) => (url.startsWith('https://api.themoviedb.org/') ? new Response('{}') : undefined);
   await (await createServices()).store.clear();
   device.keychain.clear();
   s = await openSession(() => undefined);
