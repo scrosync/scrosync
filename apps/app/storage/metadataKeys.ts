@@ -21,7 +21,8 @@ export async function localApiKeys(): Promise<ApiKeys> {
   return { tmdbToken: await secrets.get(TMDB_TOKEN) };
 }
 
-async function writeLocal(keys: ApiKeys): Promise<void> {
+async function writeLocal(s: Services, keys: ApiKeys): Promise<void> {
+  s.assertLive();
   await secrets.set(TMDB_TOKEN, keys.tmdbToken || null);
 }
 
@@ -62,7 +63,7 @@ export async function syncMetadataKeys(s: Services): Promise<void> {
     if (remote.updatedAt != null) {
       // Tombstone from another device: clear the local key instead of uploading it again.
       if (remoteNewer && local.tmdbToken) {
-        await writeLocal({ tmdbToken: null });
+        await writeLocal(s, { tmdbToken: null });
         await bump(s);
       }
       if (remoteNewer) await s.store.setMeta(SYNCED_AT, remote.updatedAt);
@@ -74,7 +75,7 @@ export async function syncMetadataKeys(s: Services): Promise<void> {
   if (remote.updatedAt != null && !remoteNewer) return;
   try {
     const parsed = PayloadSchema.parse(JSON.parse(open(enc, remote.sealed)));
-    await writeLocal({ tmdbToken: parsed.tmdbToken ?? null });
+    await writeLocal(s, { tmdbToken: parsed.tmdbToken ?? null });
     await s.store.setMeta(SYNCED_AT, remote.updatedAt ?? new Date().toISOString());
     await bump(s);
   } catch {
@@ -95,7 +96,7 @@ async function checkTmdbToken(token: string): Promise<void> {
 export async function saveTmdbToken(s: Services, value: string | null): Promise<void> {
   const clean = value?.replace(/\s+/g, '') || null;
   if (clean) await checkTmdbToken(clean);
-  await secrets.set(TMDB_TOKEN, clean);
+  await writeLocal(s, { tmdbToken: clean });
   await s.store.setMeta(DIRTY, '1');
   await bump(s);
   if (s.keys()) await syncMetadataKeys(s).catch(() => undefined);

@@ -191,4 +191,6 @@ Adding a token later matches the titles that had none.
 - **OMDb:** not used by ScroSync. OMDb data is CC BY-NC 4.0 and its terms are personal, non-commercial use only,
   which is incompatible with the paid hosted product.
 - **User data:** sign-out and account deletion clear local metadata, image caches, API keys, E2EE secrets and synced
-  rows on the device; account deletion also removes the server account and cascaded data.
+  rows on the device, and on phones the streaming logins; account deletion also removes the server account and cascaded
+  data. When a session ends by itself the library stays for the same user. Signing in with another account clears it, and
+  asks first when some changes have not synced yet.

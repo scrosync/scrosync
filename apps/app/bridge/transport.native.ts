@@ -62,7 +62,9 @@ export const transport: Transport = {
   },
   async disconnect() {
     // Invariant 3: the cookie manager is touched only here, to sign the WebViews out; cookies are never read.
-    // WebViews share one cookie store, so this signs out of every connected service.
+    // WebViews share one cookie store, so this signs out of every connected service. Runs stop first: an open page
+    // could write its cookies back.
+    for (const job of [...jobs]) host.settle(job.id, { error: new TransportError('signed out of the streaming services', 'backgrounded') });
     if (Platform.OS === 'ios') {
       await CookieManager.clearAll({ iosCookieStore: 'webKit' });
     } else {

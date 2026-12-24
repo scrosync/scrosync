@@ -24,10 +24,8 @@ export default function Login() {
     setBusy(true);
     setError(null);
     try {
-      const target = server.trim() !== s.serverUrl ? await s.setServerUrl(server.trim()) : s;
-      await target.api.signIn(email.trim(), password, register, register && invite.trim() ? invite.trim() : undefined);
-      if (register) setCreated(true);
-      await s.markSignedIn(email.trim());
+      setCreated(register);
+      await s.signIn(server.trim(), { email: email.trim(), password, register, inviteCode: register && invite.trim() ? invite.trim() : undefined });
     } catch (e) {
       setError(errorText(e));
     } finally {

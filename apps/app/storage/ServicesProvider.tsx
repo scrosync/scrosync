@@ -2,18 +2,16 @@ import { createContext, useCallback, useContext, useEffect, useRef, useState, ty
 import { AppState } from 'react-native';
 import { localDateBucket, type Metadata, type MediaState, type WatchEvent, type CustomList, type ListItem } from '@scrosync/core';
 import { errorCode, errorText } from '@/lib/errors';
-import { clearImageCache, maintainLocalCache } from './compliance';
-import { clearApiKeys, syncMetadataKeys } from './metadataKeys';
-import { createServices, ensureMetadata, type Services } from './services';
-import { secrets } from './secrets';
-import { clearSyncedSecrets, syncSecrets } from './secretsSync';
+import { openServices, openSession, signInTo, signOutOf, type Credentials } from './account';
+import { maintainLocalCache } from './compliance';
+import { syncMetadataKeys } from './metadataKeys';
+import { ensureMetadata, type Services } from './services';
+import { syncSecrets } from './secretsSync';
 import { registerBackgroundSync } from './background';
 
 interface AppServices extends Services {
   signedIn: boolean;
-  /** Points the app at another server; returns the rebuilt services to sign in with. Only while signed out. */
-  setServerUrl: (url: string) => Promise<Services>;
-  markSignedIn: (email: string) => Promise<void>;
+  signIn: (server: string, credentials: Credentials) => Promise<void>;
   signOut: () => Promise<void>;
   sync: () => Promise<void>;
   syncing: boolean;
@@ -31,14 +29,13 @@ export function ServicesProvider({ children }: { children: ReactNode }) {
   const busy = useRef(false);
 
   const load = useCallback(async () => {
-    const s = await createServices(() => setSignedIn(false));
+    const s = await openServices(() => setSignedIn(false));
     await maintainLocalCache(s).catch(() => undefined);
     // Offline-first: a previous sign-in keeps the local library usable even when the server is unreachable.
     // Resolve it before publishing services so route guards do not redirect deep links while auth loads.
     const signedIn = (await s.store.getMeta('account')) != null;
     setSignedIn(signedIn);
     setServices(s);
-    return s;
   }, []);
 
   useEffect(() => {
@@ -92,22 +89,22 @@ export function ServicesProvider({ children }: { children: ReactNode }) {
     syncing,
     lastError,
     sync,
-    setServerUrl: async (url) => {
-      await secrets.set('serverUrl', url.replace(/\/+$/, ''));
-      return load();
-    },
-    markSignedIn: async (email) => {
-      await services.store.setMeta('account', email);
+    signIn: async (server, credentials) => {
+      const s = await openSession(() => setSignedIn(false), server === services.serverUrl ? undefined : server);
+      setLastError(null);
+      setServices(s); // also when signing in fails: the earlier services no longer work
+      await signInTo(s, credentials);
       setSignedIn(true);
     },
     signOut: async () => {
-      await services.api.signOut().catch(() => undefined); // offline sign-out still clears this device
-      await clearApiKeys().catch(() => undefined);
-      await clearSyncedSecrets(services).catch(() => undefined);
-      await services.setMasterKey(null);
-      await services.store.clear();
-      await clearImageCache();
-      setSignedIn(false);
+      const s = await openSession(() => setSignedIn(false));
+      try {
+        await signOutOf(s);
+        setSignedIn(false);
+      } finally {
+        setLastError(null);
+        setServices(s);
+      }
     },
   };
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;

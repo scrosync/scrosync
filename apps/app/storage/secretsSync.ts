@@ -48,6 +48,7 @@ async function remember(s: Services, name: string): Promise<void> {
 }
 
 async function writeLocal(s: Services, name: string, value: string | null): Promise<void> {
+  s.assertLive();
   await secrets.set(localKey(name), value);
   await remember(s, name);
   await bump(s);

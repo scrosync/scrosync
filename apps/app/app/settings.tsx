@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { router } from 'expo-router';
-import { Linking } from 'react-native';
+import { Linking, Platform } from 'react-native';
 import { Image } from 'expo-image';
 import { rematch } from '@scrosync/resolver';
 import type { Account } from '@scrosync/core';
@@ -10,6 +10,7 @@ import { errorText } from '@/lib/errors';
 import { confirm } from '@/lib/media';
 import { SOURCE_URL, SPONSORS_URL } from '@/lib/links';
 import { setPassphrase, setPrivacyMode } from '@/lib/privacy';
+import { unsentChanges } from '@/storage/account';
 import { localApiKeys, saveTmdbToken } from '@/storage/metadataKeys';
 import { timeZone, useLive, useServices } from '@/storage/ServicesProvider';
 import { makeResolver } from '@/svod/sources';
@@ -247,13 +248,20 @@ export default function Settings() {
           kind="danger"
           label="Sign out"
           className="self-stretch"
-          onPress={async () => {
-            const pending = await s.store.outboxSize();
-            if (pending > 0 && !(await confirm('Sign out?', `${pending} change(s) have not synced yet and will be lost.`))) return;
-            await s.signOut();
-            router.replace('/login');
-          }}
+          onPress={() =>
+            void run(async () => {
+              const pending = await unsentChanges(s);
+              if (pending > 0 && !(await confirm('Sign out?', `${pending} change(s) have not synced yet and will be lost.`))) return;
+              await s.signOut();
+              router.replace('/login');
+            })
+          }
         />
+        <Txt variant="sub" tone="muted">
+          {Platform.OS === 'web'
+            ? 'Signing out removes your library from this browser.'
+            : 'Signing out removes your library from this device and signs the app’s browser out of your streaming services.'}
+        </Txt>
         <Field icon="key-round" label="Password (to delete account)" value={deletePass} onChangeText={setDeletePass} secureTextEntry autoCapitalize="none" />
         <Button
           kind="danger"
