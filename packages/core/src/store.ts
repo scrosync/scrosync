@@ -188,6 +188,12 @@ export class LocalStore {
     return diverged;
   }
 
+  /** Sets one local-only side of a note in place: nothing is merged or queued. */
+  async patchNote(key: string, field: 'notes' | 'encryptedNotes', value: string | null): Promise<void> {
+    await this.db.run(`UPDATE canonical_media_state SET data = json_set(data, '$.${field}', ?) WHERE key = ?`, [value, key]);
+    this.emit();
+  }
+
   async outbox(limit = 1000): Promise<OutboxEntry[]> {
     return this.db.all<OutboxEntry>('SELECT seq, entity, key FROM sync_outbox ORDER BY seq LIMIT ?', [limit]);
   }

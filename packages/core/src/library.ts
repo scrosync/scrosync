@@ -99,7 +99,9 @@ export class Library {
   async update(key: string, patch: Partial<Pick<MediaState, 'userRating' | 'notes' | 'hiddenFromProgress' | 'deleted'>>): Promise<void> {
     // Rating or noting an unwatched title creates its row without a manual override, so older imported plays still land.
     const cur = (await this.store.get('canonical_media_state', key)) ?? ({ canonicalKey: key, status: null, playCount: 0, hiddenFromProgress: false, deleted: false } as MediaState);
-    await this.store.write('canonical_media_state', [{ ...cur, ...patch, updatedAt: nowIso() }]);
+    // A cleared note is '', because a missing one means "not readable here" to the merge.
+    const notes = patch.notes === null ? { notes: '' } : {};
+    await this.store.write('canonical_media_state', [{ ...cur, ...patch, ...notes, updatedAt: nowIso() }]);
   }
 
   async saveList(list: Partial<CustomList> & { name: string }): Promise<string> {

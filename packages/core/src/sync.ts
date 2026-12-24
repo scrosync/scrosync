@@ -124,7 +124,10 @@ export class SyncEngine {
     if (mode === 'HYBRID') {
       if (entity !== 'canonical_media_state') return { ...row, syncRev: undefined };
       const { notes, title: _title, ...rest } = row as MediaState;
-      return { ...rest, syncRev: undefined, encryptedNotes: keys && notes ? seal(keys, notes) : notes === '' ? null : rest.encryptedNotes };
+      const encryptedNotes = keys && notes ? seal(keys, notes) : notes === '' ? null : rest.encryptedNotes;
+      // Remembered so a later pull can tell a note cleared elsewhere from one that was never sent.
+      if (encryptedNotes !== rest.encryptedNotes) await this.store.patchNote(rest.canonicalKey, 'encryptedNotes', encryptedNotes ?? null);
+      return { ...rest, syncRev: undefined, encryptedNotes };
     }
     const k = keys!;
     const sealed = seal(k, JSON.stringify(row));
@@ -168,6 +171,18 @@ export class SyncEngine {
     if (json == null) return null;
     const parsed = z.object({ list: CustomListSchema, items: z.array(ListItemSchema) }).parse(JSON.parse(json));
     return { list: { ...parsed.list, syncRev: l.syncRev }, items: parsed.items };
+  }
+
+  /** Call once a passphrase is set here: opens notes that arrived while locked and queues those written without it. */
+  async unlockNotes(): Promise<void> {
+    const keys = this.opts.keys();
+    // Strict E2EE carries notes inside each sealed row and never syncs while locked.
+    if (!keys || (await this.store.getMeta('privacyMode')) === 'E2EE') return;
+    for (const s of await this.store.states()) {
+      const sent = s.encryptedNotes ? tryOpen(keys, s.encryptedNotes) : null;
+      if (s.notes != null && s.notes !== (sent ?? '')) await this.store.write('canonical_media_state', [s]);
+      else if (s.notes == null && sent != null) await this.store.patchNote(s.canonicalKey, 'notes', sent);
+    }
   }
 
   /**

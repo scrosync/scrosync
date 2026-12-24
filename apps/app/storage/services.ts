@@ -77,6 +77,7 @@ export async function createServices(onSignedOut?: () => void): Promise<Services
     async setMasterKey(master) {
       keys = master ? keysFromMaster(master) : null;
       await secrets.set(MASTER_KEY, master ? toBase64(master) : null);
+      await engine.unlockNotes();
     },
   };
 }
