@@ -260,6 +260,46 @@ class ConnectorsTest extends ApiTest {
     }
 
     @Test
+    void mediaServersGetTheRealWatchTimeSoReconnectingAddsNoPlay() throws Exception {
+        for (String type : List.of("JELLYFIN", "EMBY")) {
+            String access = accessToken();
+            boolean jellyfin = type.equals("JELLYFIN");
+            String base = "/dates-" + type, items = base + (jellyfin ? "/Items" : "/Users/u1/Items");
+            String played = base + (jellyfin ? "/UserPlayedItems/m1" : "/Users/u1/PlayedItems/m1");
+            push(access, Map.of("deviceId", "d",
+                    "watchEvents", List.of(Map.of("clientEventId", "e1", "canonicalKey", "movie:tmdb:603", "watchedAt", "2026-10-01T20:00:30Z",
+                            "status", "completed", "mediaType", "movie", "updatedAt", "2026-10-01T20:00:30Z")),
+                    "mediaStates", List.of(Map.of("canonicalKey", "movie:tmdb:603", "status", "completed", "playCount", 1,
+                            "lastWatchedAt", "2026-10-01T20:00:30Z", "updatedAt", "2026-10-01T20:00:30Z"))));
+            // Like the real servers: the item is played at the given time, or now when none was sent. The odd id is not importable.
+            UpstreamStub.ROUTES.put("GET " + items, (q, b) -> {
+                var sent = UpstreamStub.sent("POST", played);
+                String at = sent.isEmpty() ? null : sent.getLast().query().replaceAll(".*DatePlayed=(\\d{4})(\\d\\d)(\\d\\d)(\\d\\d)(\\d\\d)(\\d\\d).*", "$1-$2-$3T$4:$5:$6Z");
+                if (at != null && at.length() != 20) at = Instant.now().toString();
+                return """
+                        {"Items":[
+                          {"Id":"bad","Type":"Movie","Name":"Odd","ProviderIds":{"Imdb":"https://www.imdb.com/title/tt0000001/"},"UserData":{"Played":true,"LastPlayedDate":"not a date"}},
+                          {"Id":"m1","Type":"Movie","Name":"The Matrix","ProviderIds":{"Tmdb":"603"},"UserData":{%s}}],"TotalRecordCount":2}"""
+                        .formatted(at == null ? "\"Played\":false" : "\"Played\":true,\"LastPlayedDate\":\"" + at + "\"");
+            });
+            UpstreamStub.route("POST " + played, "{}");
+            UpstreamStub.route("POST " + base + (jellyfin ? "/UserItems/m1/UserData" : "/Users/u1/Items/m1/UserData"), "{}");
+            var server = Map.of("type", type, "baseUrl", UpstreamStub.baseUrl() + base, "token", "key", "externalUserId", "u1", "syncDirection", "TWO_WAY");
+            for (int round = 0; round < 2; round++) {
+                String id = call("POST", "/api/v1/integrations/servers", access, server).body().get("id").asString();
+                var report = call("POST", "/api/v1/integrations/servers/" + id + "/sync", access, null);
+                assertThat(report.status()).as(String.valueOf(report.body())).isEqualTo(200);
+                assertThat(report.body().get("skipped").asInt()).isEqualTo(1);
+                call("POST", "/api/v1/integrations/servers/" + id + "/sync", access, null);
+                assertThat(call("DELETE", "/api/v1/integrations/servers/" + id, access, null).status()).isEqualTo(204);
+            }
+            assertThat(UpstreamStub.sent("POST", played)).hasSize(1);
+            assertThat(UpstreamStub.sent("POST", played).getFirst().query()).contains("DatePlayed=20261001200030");
+            assertThat(state(access, "movie:tmdb:603").get("playCount").asInt()).isEqualTo(1);
+        }
+    }
+
+    @Test
     void oneSeriesWithoutCinemetaDetailsStopsNothingAndUnchangedItemsAreNotWritten() throws Exception {
         String access = accessToken();
         seedMetadata(access);

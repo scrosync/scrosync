@@ -5,6 +5,7 @@ import com.scrosync.integrations.ConnectionService.ProgressState;
 import com.scrosync.integrations.ConnectionService.Push;
 import com.scrosync.integrations.ConnectionService.SyncReport;
 import com.scrosync.integrations.KeyResolver.Ids;
+import com.scrosync.sync.CanonicalKeys;
 import com.scrosync.sync.ScrobbleService;
 import com.scrosync.sync.ScrobbleService.Action;
 import com.scrosync.sync.ScrobbleService.Scrobble;
@@ -86,7 +87,8 @@ class PlexConnector {
             if (type.equals("movie")) {
                 for (var m : all(http, sectionKey, 1)) {
                     var g = guids(m);
-                    var key = resolver.resolve(user, new Ids("movie", g.tmdb, g.imdb, g.tvdb, null, null, false, null));
+                    var key = resolver.resolve(user, new Ids("movie", g.tmdb, g.imdb, g.tvdb, null, null, false, null))
+                            .filter(k -> CanonicalKeys.parse(k) != null);
                     if (key.isEmpty()) skipped++;
                     else track(m, key.get(), ctx, false);
                 }
@@ -96,7 +98,8 @@ class PlexConnector {
                 for (var e : all(http, sectionKey, 4)) {
                     var g = shows.get(e.path("grandparentRatingKey").asString());
                     var key = g == null ? java.util.Optional.<String>empty()
-                            : resolver.resolve(user, new Ids("episode", g.tmdb, g.imdb, g.tvdb, Webhooks.integer(e.path("parentIndex")), Webhooks.integer(e.path("index")), false, null));
+                            : resolver.resolve(user, new Ids("episode", g.tmdb, g.imdb, g.tvdb, Webhooks.integer(e.path("parentIndex")), Webhooks.integer(e.path("index")), false, null))
+                                    .filter(k -> CanonicalKeys.parse(k) != null);
                     if (key.isEmpty()) skipped++;
                     else track(e, key.get(), ctx, true);
                 }
@@ -114,14 +117,14 @@ class PlexConnector {
                 scrobbles.suppressEcho(user, "plex", done.canonicalKey());
                 http.get().uri(b -> b.path("/:/scrobble").queryParam("identifier", "com.plexapp.plugins.library").queryParam("key", ratingKey).build())
                         .retrieve().toBodilessEntity();
-                connections.recordPush(c.id(), done.canonicalKey(), "WATCHED");
+                connections.recordPush(c.id(), done.canonicalKey(), "WATCHED", done.lastWatchedAt());
                 exported++;
             }
             for (var e : ctx.toUnscrobble().entrySet()) {
                 scrobbles.suppressEcho(user, "plex", e.getKey());
                 http.get().uri(b -> b.path("/:/unscrobble").queryParam("identifier", "com.plexapp.plugins.library").queryParam("key", e.getValue()).build())
                         .retrieve().toBodilessEntity();
-                connections.recordPush(c.id(), e.getKey(), "UNWATCHED");
+                connections.recordPush(c.id(), e.getKey(), "UNWATCHED", null);
                 exported++;
             }
             // Episode resume points: Plex clients persist position with /:/progress (time in milliseconds).
@@ -139,7 +142,7 @@ class PlexConnector {
                                 .queryParam("time", time)
                                 .queryParam("state", "stopped").build())
                         .retrieve().toBodilessEntity();
-                connections.recordPush(c.id(), mine.canonicalKey(), "PROGRESS");
+                connections.recordPush(c.id(), mine.canonicalKey(), "PROGRESS", mine.lastWatchedAt());
                 exported++;
             }
         }
@@ -197,7 +200,7 @@ class PlexConnector {
         String imdb = null;
         for (var g : item.path("Guid")) {
             String id = g.path("id").asString();
-            if (id.startsWith("imdb://")) imdb = id.substring(7);
+            if (id.startsWith("imdb://")) imdb = MediaServerConnector.imdb(id.substring(7));
             else if (id.startsWith("tmdb://")) tmdb = Webhooks.integer(tools.jackson.databind.node.StringNode.valueOf(id.substring(7)));
             else if (id.startsWith("tvdb://")) tvdb = Webhooks.integer(tools.jackson.databind.node.StringNode.valueOf(id.substring(7)));
         }

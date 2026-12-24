@@ -653,7 +653,7 @@ class TrackerBridge {
         };
     }
 
-    private static OffsetDateTime parseTime(String value) {
+    static OffsetDateTime parseTime(String value) {
         if (value == null || value.isBlank()) return null;
         try {
             return OffsetDateTime.parse(value);

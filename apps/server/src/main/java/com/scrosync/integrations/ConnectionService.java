@@ -2,6 +2,7 @@ package com.scrosync.integrations;
 
 import com.scrosync.ApiException;
 import com.scrosync.crypto.UserDataKeyService;
+import java.sql.Types;
 import java.time.OffsetDateTime;
 import java.util.HashMap;
 import java.util.List;
@@ -32,8 +33,11 @@ public class ConnectionService {
 
     public record SyncReport(int imported, int exported, int skipped, String status) {}
 
-    /** Last change ScroSync pushed to this media server, used to ignore the server's echo on the next pull. */
-    public record Push(String action, OffsetDateTime pushedAt) {}
+    /**
+     * Last change ScroSync pushed to this media server, used to ignore the server's echo on the next pull. watchedAt is
+     * the time of the play or resume point itself.
+     */
+    public record Push(String action, OffsetDateTime pushedAt, OffsetDateTime watchedAt) {}
 
     public record ProgressState(String canonicalKey, double progressPct, OffsetDateTime lastWatchedAt) {}
 
@@ -161,22 +165,24 @@ public class ConnectionService {
     }
 
     /** Remember the last pushed action per item so a later pull recognizes the server's copy as an echo. */
-    public void recordPush(UUID connectionId, String canonicalKey, String action) {
+    public void recordPush(UUID connectionId, String canonicalKey, String action, OffsetDateTime watchedAt) {
         db.sql("""
-                INSERT INTO media_server_pushes (connection_id, canonical_key, action, pushed_at)
-                VALUES (:connection, :key, :action, now())
+                INSERT INTO media_server_pushes (connection_id, canonical_key, action, pushed_at, watched_at)
+                VALUES (:connection, :key, :action, now(), :watchedAt)
                 ON CONFLICT (connection_id, canonical_key) DO UPDATE
-                    SET action = EXCLUDED.action, pushed_at = now()
-                """).param("connection", connectionId).param("key", canonicalKey).param("action", action).update();
+                    SET action = EXCLUDED.action, pushed_at = now(), watched_at = EXCLUDED.watched_at
+                """).param("connection", connectionId).param("key", canonicalKey).param("action", action)
+                .param("watchedAt", watchedAt, Types.TIMESTAMP_WITH_TIMEZONE).update();
     }
 
     /** All recent pushes for one connection, keyed by canonical key. */
     public Map<String, Push> pushes(UUID connectionId) {
         var out = new HashMap<String, Push>();
-        db.sql("SELECT canonical_key, action, pushed_at FROM media_server_pushes WHERE connection_id = :connection")
+        db.sql("SELECT canonical_key, action, pushed_at, watched_at FROM media_server_pushes WHERE connection_id = :connection")
                 .param("connection", connectionId)
                 .query((rs, row) -> out.put(rs.getString("canonical_key"),
-                        new Push(rs.getString("action"), rs.getObject("pushed_at", OffsetDateTime.class)))).list();
+                        new Push(rs.getString("action"), rs.getObject("pushed_at", OffsetDateTime.class),
+                                rs.getObject("watched_at", OffsetDateTime.class)))).list();
         return out;
     }
 
