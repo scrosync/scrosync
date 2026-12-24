@@ -10,7 +10,7 @@ both clients:
 | Client | Where the adapter runs | How results come back |
 | --- | --- | --- |
 | iOS / Android | One hidden 1×1 px WebView (`apps/app/bridge/SvodHost.native.tsx`), foreground only, one provider at a time, 45 s watchdog | `window.ReactNativeWebView.postMessage`, 50-item chunks keyed by invocation id |
-| Web | A real provider tab, via the companion MV3 extension (`apps/extension`) for Chrome, Firefox and Safari, `world: 'MAIN'` | Nonced `window.postMessage` → isolated relay → background worker → app port (Chrome external port; Firefox/Safari content-script bridge) |
+| Web | A real provider tab the extension opens in the background, via the companion MV3 extension (`apps/extension`) for Chrome, Firefox and Safari, `world: 'MAIN'` | Nonced `window.postMessage` → isolated relay → background worker → app port (Chrome external port; Firefox/Safari content-script bridge) |
 
 Every request goes through the read-only guard (allowlisted paths only, no login/account/billing/DRM, no mutations, no
 header overrides), the request budget (2 requests incremental, 5 pages per backfill session, 3–7 s apart) and the
@@ -91,8 +91,8 @@ SCROSYNC_ORIGINS=https://scrosync.example.com bun run --filter @scrosync/extensi
 publishing, build the web app with `EXPO_PUBLIC_EXTENSION_ID` and `EXPO_PUBLIC_EXTENSION_URL` (the store page), so people
 without the extension get an install button.
 
-The extension reuses an open provider tab only when it is not playing anything; otherwise it opens a muted background
-tab and closes it when the run ends. Lint the Firefox build with `npx web-ext lint --source-dir apps/extension/dist-firefox`.
+The extension reads in a muted background tab of its own and closes it when the run ends. It never uses a tab you have
+open. Lint the Firefox build with `npx web-ext lint --source-dir apps/extension/dist-firefox`.
 
 ## Title matching
 
@@ -130,5 +130,5 @@ This is never automated, and it uses your own account:
 - `packages/resolver`: scoring, tiers, episode matching, ingest, Trakt/Letterboxd/IMDb/JSON importers; `SCROSYNC_E2E_URL=http://localhost:8080`
   (`./gradlew bootTestRun`) adds the cross-device test: sync on one device → `SKIP_COOLDOWN` + pull on the other →
   Stremio Continue Watching / Watchlist catalogs.
-- `apps/extension`: background worker against a fake `chrome` (tab reuse, muted tab cleanup, nonce relay, watchdog,
+- `apps/extension`: background worker against a fake `chrome` (own muted tab and its cleanup, nonce relay, watchdog,
   restart sweep, app content-script bridge origin checks); `web-ext lint` for the Firefox manifest.

@@ -71,44 +71,49 @@ const ok = { ok: true, result: { release: { status: 'COOLDOWN' } } };
 describe('MV3 service worker', () => {
   afterEach(() => vi.useRealTimers());
 
-  it('reuses a silent signed-in tab, injects relay (isolated) + bundle and invocation (MAIN), never closes it', async () => {
+  it('leaves an open provider tab alone: injects relay (isolated) + bundle and invocation (MAIN) into a muted tab of its own', async () => {
     const f = fakeChrome({ tabs: [{ id: 7, url: 'https://www.netflix.com/browse', status: 'complete' }], page: async () => ok });
     const w = createWorker(f.chrome, { uuid: () => 'n1' });
     const { p, sent } = f.port();
     await w.run(p as never, runMsg as never);
-    expect(f.log).toEqual(['exec 7 ISOLATED relay.js', 'exec 7 MAIN adapters.iife.js', 'exec 7 MAIN func']);
+    expect(f.log).toEqual([
+      'create https://www.netflix.com/settings/viewed active=false',
+      'update 100 muted=true',
+      'exec 100 ISOLATED relay.js',
+      'exec 100 MAIN adapters.iife.js',
+      'exec 100 MAIN func',
+      'remove 100',
+    ]);
     expect(sent).toEqual([{ type: 'done', invocationId: 'n1', result: ok.result }]);
     expect(f.tabs.has(7)).toBe(true);
     expect(f.session.size).toBe(0);
   });
 
-  it('never borrows an audible tab: opens a muted inactive one and closes it even when the page fails', async () => {
-    const f = fakeChrome({ tabs: [{ id: 7, url: 'https://www.netflix.com/watch/1', status: 'complete', audible: true }], page: async () => ({ ok: false, message: 'boom', security: true }) });
+  it('closes its tab even when the page fails', async () => {
+    const f = fakeChrome({ page: async () => ({ ok: false, message: 'boom', security: true }) });
     const w = createWorker(f.chrome, { uuid: () => 'n2' });
     const { p, sent } = f.port();
     await w.run(p as never, runMsg as never);
-    expect(f.log[0]).toBe('create https://www.netflix.com/settings/viewed active=false');
-    expect(f.log[1]).toBe('update 100 muted=true');
     expect(f.log.at(-1)).toBe('remove 100');
     expect(sent).toEqual([{ type: 'error', invocationId: 'n2', message: 'boom', security: true }]);
-    expect(f.tabs.has(7)).toBe(true);
   });
 
   it('keeps in-flight state in storage.session and relays chunks only from the recorded tab', async () => {
     let release!: () => void;
-    const f = fakeChrome({ tabs: [{ id: 7, url: 'https://www.netflix.com/browse', status: 'complete' }], page: () => new Promise((r) => (release = () => r(ok))) });
+    const f = fakeChrome({ page: () => new Promise((r) => (release = () => r(ok))) });
     const w = createWorker(f.chrome, { uuid: () => 'n3' });
     const { p, sent } = f.port();
     const running = w.run(p as never, runMsg as never);
-    await vi.waitFor(() => expect(f.session.get('inv:n3')).toMatchObject({ tabId: 7, created: false, provider: 'netflix' }));
+    await vi.waitFor(() => expect(f.session.get('inv:n3')).toMatchObject({ tabId: 100, provider: 'netflix' }));
+    await vi.waitFor(() => expect(release).toBeDefined());
     const relay = (tabId: number, nonce: string) => new Promise((r) => f.ev.onMessage.fire({ __scrosync: true, nonce, items: [{ i: tabId }] }, { id: 'ext', tab: { id: tabId } }, r));
     expect(await relay(9, 'n3')).toBe(false);
-    expect(await relay(7, 'other')).toBe(false);
-    expect(await relay(7, 'n3')).toBe(true);
+    expect(await relay(100, 'other')).toBe(false);
+    expect(await relay(100, 'n3')).toBe(true);
     release();
     await running;
     expect(sent.map((m) => m.type)).toEqual(['chunk', 'done']);
-    expect(sent[0]).toEqual({ invocationId: 'n3', type: 'chunk', items: [{ i: 7 }] });
+    expect(sent[0]).toEqual({ invocationId: 'n3', type: 'chunk', items: [{ i: 100 }] });
   });
 
   it('refuses to run without host permission and touches no tab', async () => {
@@ -131,10 +136,9 @@ describe('MV3 service worker', () => {
     expect(f.session.size).toBe(0);
   });
 
-  it('after a worker restart, sweeps orphaned invocations and closes only tabs it created', async () => {
+  it('after a worker restart, sweeps orphaned invocations and closes only their tabs', async () => {
     const f = fakeChrome({ tabs: [{ id: 5, url: 'https://www.netflix.com/', status: 'complete' }, { id: 6, url: 'https://www.netflix.com/', status: 'complete' }] });
-    f.session.set('inv:a', { tabId: 5, created: true, provider: 'netflix', startedAt: 0 });
-    f.session.set('inv:b', { tabId: 6, created: false, provider: 'netflix', startedAt: 0 });
+    f.session.set('inv:a', { tabId: 5, provider: 'netflix', startedAt: 0 });
     await createWorker(f.chrome).sweep();
     expect(f.log).toEqual(['remove 5']);
     expect(f.session.size).toBe(0);
@@ -171,7 +175,7 @@ describe('MV3 service worker', () => {
   });
 
   it('runs a provider from an app content-script port after checking its origin', async () => {
-    const f = fakeChrome({ tabs: [{ id: 7, url: 'https://www.netflix.com/browse', status: 'complete' }], page: async () => ok });
+    const f = fakeChrome({ page: async () => ok });
     createWorker(f.chrome, { uuid: () => 'n5' });
     const onMessage = event();
     const port = { name: 'app-run', sender: { id: 'ext', url: 'http://localhost:8081/' }, postMessage: vi.fn(), disconnect: vi.fn(), onMessage, onDisconnect: event() };
