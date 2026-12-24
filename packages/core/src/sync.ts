@@ -164,6 +164,10 @@ export class SyncEngine {
         if (!opened) continue;
         batch.custom_lists!.push(opened.list);
         batch.list_items!.push(...opened.items);
+        if (mode === 'HYBRID') continue;
+        // The list came with all its items: one it lacks was added here and lost to another device's push, so it goes out again.
+        const sent = new Set(opened.items.map((i) => i.canonicalKey));
+        await this.store.write('list_items', (await this.store.itemsOf(l.id)).filter((i) => !sent.has(i.canonicalKey) && !problem('list_items', i)));
       }
       await this.store.applyRemote(batch, page.toRev);
       pulled += ENTITIES.reduce((n, e) => n + (batch[e]?.length ?? 0), 0);

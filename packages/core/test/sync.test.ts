@@ -287,3 +287,23 @@ describe('a wrong device clock', () => {
     expect(phone.store.now()).toBe(new Date(NOW + HOUR).toISOString());
   });
 });
+
+describe('Strict E2EE lists', () => {
+  it('keep the items that two devices added at the same time', async () => {
+    const server = new FakeServer();
+    server.mode = 'E2EE';
+    const [phone, web, tab] = [await server.device('phone', KEYS), await server.device('web', KEYS), await server.device('tab', KEYS)];
+    const devices = [phone, web, tab];
+    const id = await phone.lib.saveList({ name: 'Weekend' });
+    for (const d of devices) await d.engine.sync();
+    await phone.lib.addToList(id, 'movie:tmdb:1');
+    await web.lib.addToList(id, 'movie:tmdb:2');
+    await tab.lib.saveList({ id, name: 'Holidays' });
+    for (let round = 0; round < 5; round++) for (const d of devices) await d.engine.sync();
+    for (const d of devices) {
+      expect((await d.store.itemsOf(id)).map((i) => i.canonicalKey).sort()).toEqual(['movie:tmdb:1', 'movie:tmdb:2']);
+      expect((await d.store.get('custom_lists', id))?.name).toBe('Holidays');
+      expect(await d.store.outboxSize()).toBe(0);
+    }
+  });
+});
