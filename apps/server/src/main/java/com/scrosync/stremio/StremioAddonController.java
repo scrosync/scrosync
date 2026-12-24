@@ -225,7 +225,7 @@ class StremioAddonController {
 
     private static Integer fallbackId(String id) {
         var m = java.util.regex.Pattern.compile("^scrosync:tmdb:(\\d+)$").matcher(id);
-        return m.matches() ? Integer.valueOf(m.group(1)) : null;
+        return m.matches() ? CanonicalKeys.number(m.group(1)) : null;
     }
 
     private static Map<String, String> args(String extra) {

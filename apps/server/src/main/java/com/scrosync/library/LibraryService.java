@@ -138,7 +138,7 @@ public class LibraryService {
                 FROM watch_events e
                 LEFT JOIN media_metadata_cache m
                     ON m.user_id = e.user_id AND split_part(e.canonical_key, ':', 2) = 'tmdb'
-                   AND m.tmdb_id = CASE WHEN split_part(e.canonical_key, ':', 2) = 'tmdb' THEN split_part(e.canonical_key, ':', 3)::int END
+                   AND m.tmdb_id::text = split_part(e.canonical_key, ':', 3)
                    AND m.media_type = CASE WHEN e.canonical_key LIKE 'movie:%' THEN 'movie' ELSE 'tv' END
                 WHERE e.user_id = :user AND NOT e.deleted AND e.status = 'completed'
                   AND (CAST(:year AS int) IS NULL OR extract(year FROM e.watched_at) = :year)

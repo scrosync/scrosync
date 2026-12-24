@@ -120,6 +120,23 @@ class ScrobbleAndWebhookTest extends ApiTest {
         assertThat(s.get("playCount").asInt()).isZero();
     }
 
+    @Test
+    void idsThatDoNotFitAreRefusedNotStored() throws Exception {
+        String access = accessToken();
+        String token = integrationToken(access, "SCROBBLE_API");
+        for (String key : List.of("show:tmdb:5:s99999999999:e1", "movie:tmdb:99999999999", "movie:tmdb:abc")) {
+            var r = call("POST", "/api/v1/scrobble/stop", token, Map.of("canonicalKey", key, "progress", 100));
+            assertThat(r.status()).as(key).isEqualTo(400);
+            assertThat(r.body().get("error").asString()).isEqualTo("INVALID_CANONICAL_KEY");
+        }
+        String jellyfin = "/api/v1/integrations/webhook/jellyfin/" + integrationToken(access, "WEBHOOK_JELLYFIN");
+        for (String tmdb : List.of("99999999999", "-3", "NaN")) {
+            assertThat(call("POST", jellyfin, null, Map.of("NotificationType", "PlaybackStop", "ItemType", "Movie", "Provider_tmdb", tmdb, "PlayedToCompletion", true))
+                    .body().get("status").asString()).as(tmdb).isEqualTo("UNRESOLVED");
+        }
+        assertThat(pullAll(access).get("watchEvents").size()).isZero();
+    }
+
     private tools.jackson.databind.JsonNode scrobble(String action, String bearer, Map<String, ?> body) throws Exception {
         var r = call("POST", "/api/v1/scrobble/" + action, bearer, body);
         assertThat(r.status()).as(String.valueOf(r.body())).isEqualTo(200);
