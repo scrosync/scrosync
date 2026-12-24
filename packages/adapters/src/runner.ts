@@ -36,8 +36,6 @@ export interface Tier1Adapter extends AdapterBase {
   tier: 1;
   /** Starts at ctx.checkpoint.backfillCursor in backfill mode. The runner stops at the checkpoint and at the budget. */
   history(ctx: AdapterContext): AsyncIterable<HistoryPage>;
-  /** Optional My List / Watchlist read, made only if the budget still allows after history. */
-  watchlist?(ctx: AdapterContext): Promise<SvodItem[]>;
 }
 
 export interface Tier2Adapter extends AdapterBase {
@@ -113,7 +111,7 @@ export async function runAdapter(adapter: Adapter, opts: RunOptions): Promise<Ru
       const valid = SvodItemSchema.parse(item);
       if (valid.profileHash !== opts.profileHash || valid.provider !== adapter.provider) throw new SecurityViolationError('item from another profile or provider');
       buffer.push(valid);
-      if (valid.status !== 'watchlist' && (!newest || valid.watchedAt > newest)) newest = valid.watchedAt;
+      if (!newest || valid.watchedAt > newest) newest = valid.watchedAt;
     }
   };
 
@@ -131,10 +129,6 @@ export async function runAdapter(adapter: Adapter, opts: RunOptions): Promise<Ru
         await flush();
         if (opts.mode === 'backfill') cursor = { backfillCursor: next, backfillDone: next == null };
         if (fresh.length < page.length) break;
-      }
-      if (adapter.watchlist) {
-        accept(await adapter.watchlist(ctx));
-        await flush();
       }
     } else {
       const diff = diffRails(opts.prevSnapshot ?? null, await adapter.rail(ctx), { provider: adapter.provider, profileHash: opts.profileHash, now, excludeKinds: config.excludeKinds ?? [] });

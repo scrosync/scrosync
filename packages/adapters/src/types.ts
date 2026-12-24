@@ -51,7 +51,6 @@ export interface RailSnapshot {
 export const CheckpointSchema = z.object({
   profileHash: z.string().nullish(),
   lastWatchedAt: z.string().nullish(),
-  lastItemId: z.string().nullish(),
   /** Backfill resumes here next session (adapter-defined, e.g. a page number); null once history is exhausted. */
   backfillCursor: z.string().nullish(),
   backfillDone: z.boolean().default(false),

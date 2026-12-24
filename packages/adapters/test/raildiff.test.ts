@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { diffRails, railEventId } from '../src/raildiff';
+import { svodEventId } from '@scrosync/core/ids';
+import { diffRails } from '../src/raildiff';
 import { runAdapter, type Tier2Adapter } from '../src/runner';
-import type { RailItem, RailSnapshot } from '../src/types';
+import type { RailItem, RailSnapshot, SvodItem } from '../src/types';
 import { base } from './helpers';
 
 const day = (d: number) => new Date(`2026-12-0${d}T20:00:00Z`);
@@ -60,7 +61,8 @@ describe('Tier 2 rail diff', () => {
     // e1 completes once on day 2 (88 %, high); moving on to e2 on day 3 must not complete it again (no phantom rewatch).
     expect(done.map((i) => `${i.providerItemId}@${i.watchedAt.slice(0, 10)}:${i.confidence}`)).toEqual(['e1@2026-12-02:high', 'm1@2026-12-03:inferred']);
     const again = diffRails(d1.snapshot, [ep('e1', 1, 1, 88), movie('m1', 72)], { ...opts(2), now: new Date('2026-12-02T23:00:00Z') });
-    expect(railEventId(again.items[0]!, 'UTC')).toBe(railEventId(d2.items[0]!, 'UTC'));
+    const id = (i: SvodItem) => svodEventId(i.provider, i.providerItemId, i.profileHash, i.watchedAt, 'UTC');
+    expect(id(again.items[0]!)).toBe(id(d2.items[0]!));
   });
 
   it('runs through runAdapter with the provider config exclusions and returns the new snapshot', async () => {

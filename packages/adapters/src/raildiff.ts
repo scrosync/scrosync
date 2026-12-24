@@ -1,4 +1,3 @@
-import { svodEventId } from '@scrosync/core/ids';
 import type { RailItem, RailSnapshot, SvodItem } from './types';
 
 export const PRESENT_COMPLETE_PCT = 85;
@@ -75,6 +74,3 @@ export function diffRails(prev: RailSnapshot | null, railNow: RailItem[], opts: 
   }
   return { items, snapshot: { takenAt: watchedAt, items: current } };
 }
-
-/** Deterministic id for a rail-derived item: one per item per local day, like Netflix history rows. */
-export const railEventId = (i: SvodItem, timeZone: string) => svodEventId(i.provider, i.providerItemId, i.profileHash, i.watchedAt, timeZone);
