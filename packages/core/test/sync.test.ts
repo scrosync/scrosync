@@ -1,9 +1,10 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { keysFromMaster, seal, sealSecret } from '../src/e2ee';
 import { FakeServer } from './fakeServer';
 
 const KEYS = keysFromMaster(new Uint8Array(32).fill(1));
 const MOVIE = 'movie:tmdb:603';
+const LIST = '00000000-0000-4000-8000-000000000001';
 type Device = Awaited<ReturnType<FakeServer['device']>>;
 const state = (d: Device, key = MOVIE) => d.store.get('canonical_media_state', key);
 
@@ -109,7 +110,6 @@ describe('passphrase check', () => {
 describe('rows the server cannot store', () => {
   const legacy = (d: Device, name: string) =>
     d.store.db.run('INSERT INTO custom_lists (key, data) VALUES (?, ?)', [LIST, JSON.stringify({ id: LIST, name, isSmart: false, exposeInStremio: false, deleted: false, updatedAt: '2026-12-01T00:00:00.000Z' })]);
-  const LIST = '00000000-0000-4000-8000-000000000001';
 
   it('are set aside and shown while everything else syncs, and go out once fixed', async () => {
     const server = new FakeServer();
@@ -203,5 +203,87 @@ describe('a server restored from a backup', () => {
     server.pulls = 0;
     expect(await phone.engine.sync()).toMatchObject({ pushed: 0, pulled: 0, rev: server.rev });
     expect(server.pulls).toBe(1);
+  });
+});
+
+describe('a wrong device clock', () => {
+  const NOW = Date.parse('2026-12-01T12:00:00Z');
+  const YEARS = 4 * 365 * 86_400_000;
+  const HOUR = 3_600_000;
+  const at = (ms: number) => void vi.setSystemTime(ms);
+  let server: FakeServer;
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    server = new FakeServer();
+    server.now = () => NOW;
+  });
+  afterEach(() => void vi.useRealTimers());
+
+  it('does not win over later edits, whether it runs ahead or behind', async () => {
+    const [phone, web] = [await server.device('phone'), await server.device('web')];
+    at(NOW + YEARS);
+    await phone.engine.sync();
+    await phone.lib.update(MOVIE, { userRating: 3 });
+    await phone.lib.markUnwatched('movie:tmdb:604');
+    await phone.engine.sync();
+    server.now = () => NOW + HOUR;
+    at(NOW - YEARS);
+    await web.engine.sync();
+    await web.lib.update(MOVIE, { userRating: 9 });
+    await web.lib.markWatched({ mediaType: 'movie', tmdbId: 604 });
+    await web.engine.sync();
+    at(NOW + YEARS);
+    await phone.engine.sync();
+    for (const d of [phone, web]) {
+      expect((await state(d))?.userRating).toBe(9);
+      expect(await state(d, 'movie:tmdb:604')).toMatchObject({ status: 'completed', lastWatchedAt: expect.stringMatching(/^2026-12-01T13:/) });
+    }
+  });
+
+  it('is corrected for what was added offline, before that is sent', async () => {
+    const [phone, web] = [await server.device('phone'), await server.device('web')];
+    at(NOW + YEARS);
+    await phone.lib.markWatched({ mediaType: 'movie', tmdbId: 603 });
+    await phone.lib.update(MOVIE, { userRating: 3 });
+    await phone.engine.sync();
+    for (const row of [...server.states.values(), ...server.events.values()]) expect(JSON.stringify(row)).not.toContain('2030');
+    server.now = () => NOW + HOUR;
+    at(NOW + HOUR);
+    await web.lib.update(MOVIE, { userRating: 9 });
+    await web.engine.sync();
+    expect((await state(web))?.userRating).toBe(9);
+  });
+
+  it('that already left rows in the future does not make them final', async () => {
+    const [phone, web] = [await server.device('phone'), await server.device('web')];
+    const future = new Date(NOW + YEARS).toISOString();
+    at(NOW);
+    await phone.store.write('canonical_media_state', [{ canonicalKey: MOVIE, status: null, playCount: 0, hiddenFromProgress: false, deleted: false, userRating: 2, manualOverrideAt: future, updatedAt: future }]);
+    await phone.store.write('custom_lists', [{ id: LIST, name: 'Old', isSmart: false, exposeInStremio: false, deleted: false, updatedAt: future }]);
+    server.now = null; // no server time: nothing is corrected before it is sent
+    await phone.engine.sync();
+    await web.engine.sync();
+    server.now = () => NOW;
+    await web.engine.sync();
+    await web.lib.update(MOVIE, { userRating: 9 });
+    await web.lib.markWatched({ mediaType: 'movie', tmdbId: 603 });
+    await web.lib.saveList({ id: LIST, name: 'New' });
+    await web.engine.sync();
+    await phone.engine.sync();
+    for (const d of [phone, web]) {
+      expect(await state(d)).toMatchObject({ userRating: 9, status: 'completed', playCount: 1, lastWatchedAt: new Date(NOW).toISOString() });
+      expect(await d.store.get('custom_lists', LIST)).toMatchObject({ name: 'New' });
+    }
+    await web.lib.markUnwatched(MOVIE);
+    expect(await state(web)).toMatchObject({ status: null, playCount: 0 });
+  });
+
+  it('that is set right while the app is open is believed again', async () => {
+    const phone = await server.device('phone');
+    at(NOW + YEARS);
+    await phone.engine.sync();
+    expect(phone.store.now()).toBe(new Date(NOW).toISOString());
+    at(NOW + HOUR);
+    expect(phone.store.now()).toBe(new Date(NOW + HOUR).toISOString());
   });
 });

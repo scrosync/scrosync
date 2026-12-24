@@ -82,6 +82,8 @@ const mergeOf: { [E in Entity]: (cur: EntityRow[E] | undefined, inc: EntityRow[E
 
 /** Listeners reload whole tables, so a burst of writes tells them at most this often. */
 const NOTIFY_MS = 100;
+const MINUTE = 60_000;
+const DAY = 86_400_000;
 
 const TIMESTAMPS = ['watchedAt', 'updatedAt', 'firstWatchedAt', 'lastWatchedAt', 'manualOverrideAt', 'addedAt'] as const;
 
@@ -115,6 +117,7 @@ export class LocalStore {
   private listeners = new Set<() => void>();
   private quiet: ReturnType<typeof setTimeout> | undefined;
   private missed = false;
+  private clock = { skew: 0, origin: 0 };
 
   constructor(readonly db: SqlDriver) {}
 
@@ -146,6 +149,33 @@ export class LocalStore {
     this.quiet = undefined;
     this.missed = false;
     for (const fn of this.listeners) fn();
+  }
+
+  /** Takes the server's clock over from this device's when they differ by more than a minute. */
+  setClockSkew(ms: number) {
+    this.clock = { skew: Math.abs(ms) > MINUTE ? ms : 0, origin: Date.now() - performance.now() };
+  }
+
+  /** The time to stamp a change with. An edit must win over the row it was made on, so it is always later than the given stamps. */
+  now(...laterThan: (string | null | undefined)[]): string {
+    // Once this device's clock was changed, the measured difference no longer holds.
+    const changed = Math.abs(Date.now() - performance.now() - this.clock.origin) > MINUTE;
+    return new Date(Math.max(Date.now() + (changed ? 0 : this.clock.skew), ...laterThan.map((s) => (s ? Date.parse(s) + 1 : 0)))).toISOString();
+  }
+
+  /** Rows added while the clock ran ahead get the current time before they are sent. Rows the server knows may be ahead on purpose, see now(). */
+  async clampUnsent(): Promise<void> {
+    const now = this.now();
+    for (const entity of ENTITIES) {
+      for (const field of TIMESTAMPS) {
+        // A day-only date can be tomorrow in UTC.
+        const limit = new Date(Date.parse(now) + (field === 'updatedAt' || field === 'manualOverrideAt' ? MINUTE : DAY)).toISOString();
+        await this.db.run(
+          `UPDATE ${entity} SET data = json_set(data, '$.${field}', ?) WHERE key IN (SELECT key FROM sync_outbox WHERE entity = ?) AND json_extract(data, '$.syncRev') IS NULL AND json_extract(data, '$.${field}') > ?`,
+          [now, entity, limit],
+        );
+      }
+    }
   }
 
   async all<E extends Entity>(entity: E): Promise<EntityRow[E][]> {

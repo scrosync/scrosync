@@ -53,6 +53,10 @@ export class SyncEngine {
 
   async sync(releaseLease?: LeaseRelease): Promise<SyncReport> {
     const { privacyMode, email } = await this.account();
+    if (this.api.clockSkewMs != null) {
+      this.store.setClockSkew(this.api.clockSkewMs);
+      await this.store.clampUnsent();
+    }
     const known = await this.store.getMeta('privacyMode');
     const syncedAs = await this.store.getMeta('syncedAs');
     const sameAccount = (syncedAs ?? email) === email;

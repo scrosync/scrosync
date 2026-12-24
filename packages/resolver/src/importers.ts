@@ -238,7 +238,7 @@ export async function applyImport(
   opts: { resolver: Resolver; findImdb?: (imdbId: string, type: 'movie' | 'tv') => Promise<number | null>; timeZone: string },
 ): Promise<ImportReport> {
   const report: ImportReport = { plays: 0, ratings: 0, watchlist: 0, review: 0, unmatched: 0 };
-  const now = new Date().toISOString();
+  const now = store.now();
   const keyed: { row: ImportRow; key: string }[] = [];
   const titleOnly: ImportRow[] = [];
   for (const row of rows) {

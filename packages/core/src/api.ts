@@ -27,6 +27,8 @@ interface Session {
 export class ApiClient {
   private accessToken: string | null = null;
   private refreshing: Promise<boolean> | null = null;
+  /** How far the server's clock is ahead of this device's, from its last answer; null until one said. */
+  clockSkewMs: number | null = null;
 
   constructor(readonly opts: ApiOptions) {}
 
@@ -126,13 +128,16 @@ export class ApiClient {
   }
 
   /** The only place that sends the access token: the server rejects /auth calls that carry an expired one. */
-  private send(method: string, path: string, body?: unknown) {
-    return this.http(`${this.opts.baseUrl}${path}`, {
+  private async send(method: string, path: string, body?: unknown) {
+    const res = await this.http(`${this.opts.baseUrl}${path}`, {
       method,
       headers: { ...this.headers(body !== undefined), ...(this.accessToken ? { Authorization: `Bearer ${this.accessToken}` } : {}) },
       credentials: 'include',
       ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
     });
+    const date = Date.parse(res.headers.get('Date') ?? '');
+    if (!Number.isNaN(date)) this.clockSkewMs = date - Date.now();
+    return res;
   }
 }
 

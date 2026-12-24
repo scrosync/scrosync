@@ -19,7 +19,7 @@ export const reviewKey = (i: SvodItem) => `${titleKey(i).provider}|${titleKey(i)
  * not: unresolved ones keep the raw title (spec: "< 0.60 retain raw title without guessing") and reviewable ones also
  * land in match_review until the user picks a candidate.
  */
-export async function ingest(library: Library, store: LocalStore, results: Resolution[], timeZone: string, now = new Date().toISOString()) {
+export async function ingest(library: Library, store: LocalStore, results: Resolution[], timeZone: string, now = store.now()) {
   const events: WatchEvent[] = [];
   for (const r of results) {
     const i = r.item;
