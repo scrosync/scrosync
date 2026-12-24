@@ -63,8 +63,15 @@ function isMutation(body: string | undefined): boolean {
     return ops.some((op) => {
       const query = (op as { query?: unknown })?.query;
       if (typeof query !== 'string') return false;
-      const firstOp = query.replace(/#[^\n]*/g, '').replace(/fragment\s+\w+\s+on\s+\w+\s*\{[\s\S]*?\}\s*/g, '').trim();
-      return /^mutation\b/i.test(firstOp) || /\bmutation\s*[\w(]*\s*\{/i.test(query);
+      if (query.includes('"""')) return true; // no adapter needs block strings, and they can hide the rest from the scan below
+      // The word starts a mutation wherever it stands outside all braces. Strings and comments can hold braces of their own.
+      let depth = 0;
+      for (const [token] of query.replace(/"(?:[^"\\]|\\[\s\S])*"?|#[^\n\r]*/g, ' ').matchAll(/[{}]|\bmutation\b/gi)) {
+        if (token === '{') depth++;
+        else if (token === '}') depth--;
+        else if (depth <= 0) return true;
+      }
+      return false;
     });
   } catch {
     return true;

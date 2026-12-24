@@ -47,12 +47,15 @@ export interface Transport {
 /** 45 s per run, end to end (spec: WebView watchdog). */
 export const WATCHDOG_MS = 45_000;
 
+/** A value as JavaScript source. JSON alone leaves characters that can end a script or a line. */
+const literal = (value: unknown) => JSON.stringify(value).replace(/[<>\u2028\u2029]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`);
+
 /** JS injected into the provider page: the IIFE plus a call that streams chunks back through post(). */
 export function pageScript(bundle: string, id: string, req: RunRequest, post: string): string {
-  const opts = JSON.stringify({ mode: req.mode, checkpointJson: req.checkpointJson, prevSnapshot: req.prevSnapshot });
-  return `(function(){var id=${JSON.stringify(id)};var post=function(m){m.invocationId=id;${post}};try{
+  const opts = literal({ mode: req.mode, checkpointJson: req.checkpointJson, prevSnapshot: req.prevSnapshot });
+  return `(function(){var id=${literal(id)};var post=function(m){m.invocationId=id;${post}};try{
 ${bundle}
 var o=${opts};o.emit=function(items){post({type:'chunk',items:items});};
-ScroSyncAdapters.run(${JSON.stringify(req.provider)},o).then(function(r){post({type:'done',result:r});},function(e){post({type:'error',message:String(e&&e.message||e),security:!!e&&e.name==='SecurityViolationError'});});
+ScroSyncAdapters.run(${literal(req.provider)},o).then(function(r){post({type:'done',result:r});},function(e){post({type:'error',message:String(e&&e.message||e),security:!!e&&e.name==='SecurityViolationError'});});
 }catch(e){post({type:'error',message:String(e&&e.message||e),security:false});}})();true;`;
 }
