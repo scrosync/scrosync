@@ -259,6 +259,48 @@ class ConnectorsTest extends ApiTest {
                 .containsExactly(false, false);
     }
 
+    @Test
+    void oneSeriesWithoutCinemetaDetailsStopsNothingAndUnchangedItemsAreNotWritten() throws Exception {
+        String access = accessToken();
+        seedMetadata(access);
+        var ep = new java.util.LinkedHashMap<>(episode(1, 2, "The Kingsroad", "2011-04-24"));
+        ep.put("runtime", 30);
+        cacheMetadata(access, metadata(1399, "tv", "Game of Thrones", "tt0944947", 121361, "/got.jpg", 60, "2011-04-17", List.of(), List.of(ep), null));
+        String now = Instant.now().toString();
+        push(access, Map.of("deviceId", "d", "mediaStates", List.of(Map.of("canonicalKey", "show:tmdb:1399:s1:e2", "status", "in_progress",
+                "playCount", 0, "maxProgressPct", 50.0, "lastWatchedAt", now, "updatedAt", now))));
+        String[] series = {"{\"watched\":\"\",\"lastWatched\":\"2026-11-06T10:00:00.000Z\"}"};
+        UpstreamStub.route("GET /stremio-link/api/v2/read", "{\"result\":{\"authKey\":\"cinemeta-down\"}}");
+        UpstreamStub.ROUTES.put("POST /stremio-api/api/datastoreGet", (q, b) -> """
+                {"result":[
+                  {"_id":"tt1400000","type":"series","name":"Soon Show","state":{"watched":""}},
+                  {"_id":"tt0944947","type":"series","name":"Game of Thrones","state":%s},
+                  {"_id":"tt0133093","type":"movie","name":"The Matrix","state":{"timesWatched":1,"lastWatched":"2026-11-05T10:00:00.000Z"}}
+                ]}""".formatted(series[0]));
+        UpstreamStub.route("GET /cinemeta/meta/series/tt1400000.json", "!500");
+        UpstreamStub.route("GET /cinemeta/meta/series/tt0944947.json",
+                "{\"meta\":{\"videos\":[{\"id\":\"tt0944947:1:1\",\"season\":1,\"episode\":1},{\"id\":\"tt0944947:1:2\",\"season\":1,\"episode\":2}]}}");
+        UpstreamStub.route("POST /stremio-api/api/datastorePut", "{\"result\":{\"success\":true}}");
+        String id = call("POST", "/api/v1/integrations/stremio/link/C1", access, null).body().get("id").asString();
+        int before = UpstreamStub.sent("POST", "/stremio-api/api/datastorePut").size();
+        var report = call("POST", "/api/v1/integrations/servers/" + id + "/sync", access, null);
+        assertThat(report.status()).as(String.valueOf(report.body())).isEqualTo(200);
+        assertThat(report.body().get("imported").asInt()).isEqualTo(1);
+        assertThat(report.body().get("skipped").asInt()).isEqualTo(1);
+        assertThat(state(access, "movie:tmdb:603").get("status").asString()).isEqualTo("completed");
+        assertThat(UpstreamStub.sent("POST", "/stremio-api/api/datastorePut")).hasSize(before + 1);
+
+        // Stremio now holds the position, with its time cut to whole seconds.
+        series[0] = "{\"watched\":\"\",\"video_id\":\"tt0944947:1:2\",\"timeOffset\":900000,\"duration\":1800000,\"lastWatched\":\""
+                + Instant.parse(now).truncatedTo(java.time.temporal.ChronoUnit.SECONDS) + "\"}";
+        assertThat(call("POST", "/api/v1/integrations/servers/" + id + "/sync", access, null).body().get("exported").asInt()).isZero();
+        assertThat(UpstreamStub.sent("POST", "/stremio-api/api/datastorePut")).hasSize(before + 1);
+
+        // An ended Stremio session is an error, not an empty library.
+        UpstreamStub.route("POST /stremio-api/api/datastoreGet", "{\"error\":{\"message\":\"Session does not exist\",\"code\":1}}");
+        assertThat(call("POST", "/api/v1/integrations/servers/" + id + "/sync", access, null).status()).isEqualTo(502);
+    }
+
     private static tools.jackson.databind.JsonNode findChange(tools.jackson.databind.JsonNode changes, String id) {
         for (var change : changes) if (id.equals(change.path("_id").asString())) return change;
         throw new AssertionError("missing Stremio change for " + id);
