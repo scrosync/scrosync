@@ -50,6 +50,10 @@ public class ScrobbleService {
             var now = OffsetDateTime.now();
             if (at == null) {
                 at = now;
+            } else if (at.isAfter(now.plusDays(1))) {
+                // A server with a wrong clock: a play dated years ahead would outrank every later play and unwatch.
+                at = now;
+                precision = "unknown";
             }
             // As Postgres stores it, so a report compares equal to its own stored row.
             at = at.truncatedTo(ChronoUnit.MICROS);
@@ -60,7 +64,7 @@ public class ScrobbleService {
         }
     }
 
-    /** status: RECORDED, DEDUPED, THROTTLED, IGNORED_ECHO, IGNORED_E2EE. */
+    /** status: RECORDED, DEDUPED, THROTTLED, IGNORED_ECHO, IGNORED_E2EE, IGNORED_UNWATCHED. */
     public record Result(String status, String canonicalKey) {}
 
     /** Strict E2EE: plays are dropped before anything looks up what they were. */
@@ -264,9 +268,10 @@ public class ScrobbleService {
                 boolean stale = !live && gain < 0 && (!exact || !s.at().isAfter(session.at()));
                 if (stale || Math.abs(gain) < PROGRESS_STEP_PCT) return new Plan("THROTTLED", Write.NONE, null);
             }
-            return new Plan("RECORDED", Write.PROGRESS, session);
+            return !live && unwatchedSince(s, stored) ? new Plan("IGNORED_UNWATCHED", Write.NONE, null) : new Plan("RECORDED", Write.PROGRESS, session);
         }
         if (isKnownPlay(s, stored, exact, live)) return new Plan("DEDUPED", session == null ? Write.NONE : Write.CLOSE_SESSION, session);
+        if (!live && unwatchedSince(s, stored)) return new Plan("IGNORED_UNWATCHED", Write.NONE, null);
         return new Plan("RECORDED", Write.PLAY, session);
     }
 
@@ -284,6 +289,17 @@ public class ScrobbleService {
         // A media server may date a play by its start, hours before the end its webhook reported.
         return stored.playedBetween(s.at().minus(DEDUPE_WINDOW), s.at().plus(DEDUPE_WINDOW))
                 || (!live && isMediaServer(s.source()) && stored.playedBetween(s.source(), s.at(), s.at().plus(SESSION_WINDOW)));
+    }
+
+    /** True for an imported report from before the user unwatched the title: the other service still has it, the user removed it. */
+    private static boolean unwatchedSince(Scrobble s, Stored stored) {
+        var state = stored.state();
+        if (state == null || state.manualOverrideAt() == null) return false;
+        // Watchlisted and dropped titles carry an override too, but their older plays are still history.
+        boolean removed = stored.events().stream().anyMatch(e -> e.deleted() && "completed".equals(e.status()));
+        // Unknown precision holds no time for this item (now, or that of the whole show); only Stremio dates its films.
+        boolean dated = s.precision().equals("exact") || (s.source().equals("stremio") && s.key().startsWith("movie:"));
+        return dated ? !s.at().isAfter(state.manualOverrideAt()) && (removed || state.status() == null) : removed;
     }
 
     private void execute(UUID user, long rev, Scrobble s, Plan plan) {

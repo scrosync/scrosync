@@ -93,6 +93,60 @@ class ImportTest extends ApiTest {
     }
 
     @Test
+    void playsOlderThanAnUnwatchStayRemoved() throws Exception {
+        String access = accessToken();
+        UUID user = userId(access);
+        List<Scrobble> tracker = List.of(play("trakt", "movie:tmdb:702", NOVEMBER),
+                new Scrobble("anilist", "show:tmdb:7:s1:e1", Action.WATCHED, 100.0, NOVEMBER, "Show", "unknown"),
+                new Scrobble("trakt", "show:tmdb:7:s1:e2", Action.PAUSE, 40.0, NOVEMBER, "Show", "exact"),
+                new Scrobble("plex", "movie:tmdb:703", Action.WATCHED, 100.0, null, "No date", "unknown"));
+        scrobbles.apply(user, tracker);
+        unwatch(access, "movie:tmdb:702", "show:tmdb:7:s1:e1", "show:tmdb:7:s1:e2", "movie:tmdb:703");
+        long rev = rev(access);
+
+        scrobbles.apply(user, tracker);
+        assertThat(rev(access)).isEqualTo(rev);
+        assertThat(call("GET", "/api/v1/library/stats", access, null).body().get("plays").asInt()).isZero();
+
+        // AniList dates the whole show: another episode must not bring this one back.
+        scrobbles.apply(user, List.of(new Scrobble("anilist", "show:tmdb:7:s1:e1", Action.WATCHED, 100.0, OffsetDateTime.now().plusMinutes(1), "Show", "unknown")));
+        // Putting the title back on the watchlist does not bring the play back either.
+        scrobbles.watchlist(user, "movie:tmdb:702", true);
+        scrobbles.apply(user, tracker);
+        assertThat(call("GET", "/api/v1/library/stats", access, null).body().get("plays").asInt()).isZero();
+        assertThat(state(access, "movie:tmdb:702").get("status").asString()).isEqualTo("plan_to_watch");
+
+        // A newer play counts, also from Stremio, which dates its films but marks them unknown.
+        scrobbles.apply(user, List.of(play("trakt", "movie:tmdb:702", OffsetDateTime.now().plusMinutes(1)),
+                new Scrobble("stremio", "movie:tmdb:703", Action.WATCHED, 100.0, OffsetDateTime.now().plusMinutes(1), "Film", "unknown")));
+        assertThat(state(access, "movie:tmdb:702").get("status").asString()).isEqualTo("completed");
+        assertThat(state(access, "movie:tmdb:702").get("playCount").asInt()).isEqualTo(1);
+        assertThat(state(access, "movie:tmdb:703").get("status").asString()).isEqualTo("completed");
+    }
+
+    @Test
+    void oldPlaysOfAWatchlistedTitleStillEnterTheHistory() throws Exception {
+        String access = accessToken();
+        UUID user = userId(access);
+        scrobbles.watchlist(user, "movie:tmdb:1", true);
+        assertThat(scrobbles.apply(user, List.of(play("trakt", "movie:tmdb:1", NOVEMBER))).getFirst().status()).isEqualTo("RECORDED");
+        assertThat(call("GET", "/api/v1/library/stats", access, null).body().get("plays").asInt()).isEqualTo(1);
+        assertThat(state(access, "movie:tmdb:1").get("status").asString()).isEqualTo("plan_to_watch");
+    }
+
+    @Test
+    void aServerWithAWrongClockCannotDateAPlayYearsAhead() throws Exception {
+        String access = accessToken();
+        UUID user = userId(access);
+        var fromTheFuture = play("jellyfin", "show:tmdb:7:s1:e1", OffsetDateTime.parse("2090-01-01T00:00:00Z"));
+        scrobbles.apply(user, List.of(fromTheFuture));
+        long rev = rev(access);
+        scrobbles.apply(user, List.of(play("jellyfin", "show:tmdb:7:s1:e1", OffsetDateTime.parse("2090-01-01T00:00:00Z"))));
+        assertThat(rev(access)).isEqualTo(rev);
+        assertThat(OffsetDateTime.parse(state(access, "show:tmdb:7:s1:e1").get("lastWatchedAt").asString())).isBefore(OffsetDateTime.now().plusMinutes(1));
+    }
+
+    @Test
     void aServerThatDatesAPlayByItsStartMatchesTheWebhookSentAtItsEnd() throws Exception {
         String access = accessToken();
         UUID user = userId(access);
