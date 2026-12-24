@@ -203,6 +203,7 @@ describe('applying imports', () => {
         expect(await liveAll(store)).toHaveLength(4);
       }
       const [entry] = await store.allDocs<ReviewEntry>('match_review');
+      expect(entry!.data.items).toHaveLength(4);
       const known = new Map<string, Mapping>();
       const l1 = { get: async (p: string, i: string) => known.get(`${p}|${i}`), put: async (m: Mapping) => void known.set(`${m.provider}|${m.providerItemId}`, m) };
       await resolveReview(new Resolver({ l1, l3: twins }), library, store, entry!.key, 901, 'Asia/Kolkata');

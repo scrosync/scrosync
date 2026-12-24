@@ -50,6 +50,9 @@ export async function wantedPlays(store: LocalStore, events: WatchEvent[]): Prom
   return out;
 }
 
+/** Tells plays apart in Match Review. The date of an undated play is only that of its import. */
+const playOf = (i: SvodItem) => `${i.provider}|${i.providerItemId}|${i.precision === 'unknown' ? '' : i.watchedAt}`;
+
 /** The id of an undated play holds no day: it is the same play in every import. */
 const eventId = (i: SvodItem, timeZone: string) =>
   i.precision === 'unknown' ? svodEventId(i.provider, i.providerItemId, i.profileHash, '1970-01-01', 'UTC') : svodEventId(i.provider, i.providerItemId, i.profileHash, i.watchedAt, timeZone);
@@ -101,7 +104,7 @@ export async function ingest(library: Library, store: LocalStore, results: Resol
   for (const r of results.filter((x) => x.decision === 'review')) {
     const key = reviewKey(r.item);
     const prev = await store.getDoc<ReviewEntry>('match_review', key);
-    const items = [...(prev?.items ?? []).filter((p) => p.providerItemId !== r.item.providerItemId || p.watchedAt !== r.item.watchedAt), r.item];
+    const items = [...(prev?.items ?? []).filter((p) => playOf(p) !== playOf(r.item)), r.item];
     await store.putDoc('match_review', key, { ...titleKey(r.item), title: r.item.kind === 'episode' ? (r.item.seriesTitle ?? r.item.title) : r.item.title, kind: r.item.kind, candidates: r.candidates, items } satisfies ReviewEntry);
     review++;
   }
@@ -133,10 +136,10 @@ export async function rematch(resolver: Resolver, library: Library, store: Local
       ...(await resolver.resolve(chunk.filter((x) => x.kind === 'episode'), { keep: false })),
     ].filter((r) => r.decision === 'auto');
     await ingest(library, store, sure, timeZone);
-    for (const r of sure) done.add(`${r.item.provider}|${r.item.providerItemId}|${r.item.watchedAt}`);
+    for (const r of sure) done.add(playOf(r.item));
   }
   for (const { key, data } of await store.allDocs<ReviewEntry>('match_review')) {
-    const left = data.items.filter((p) => !done.has(`${p.provider}|${p.providerItemId}|${p.watchedAt}`));
+    const left = data.items.filter((p) => !done.has(playOf(p)));
     if (!left.length) await store.deleteDoc('match_review', key);
     else if (left.length < data.items.length) await store.putDoc('match_review', key, { ...data, items: left });
   }
