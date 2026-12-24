@@ -193,6 +193,11 @@ class StremioAddonTest extends ApiTest {
         assertThat(plays(access, "?year=2026&tz=America/New_York")).isZero();
         assertThat(plays(access, "?year=2025&tz=America/New_York")).isEqualTo(1);
         assertThat(plays(access, "?year=999999999")).isZero();
+        // A diary entry of 1 January has no time and stays in its year.
+        push(access, Map.of("deviceId", "d", "watchEvents", List.of(Map.of("clientEventId", "diary", "canonicalKey", "movie:tmdb:603", "status", "completed",
+                "timestampPrecision", "day_only", "watchedAt", "2026-01-01T00:00:00Z", "updatedAt", now))));
+        assertThat(plays(access, "?year=2026&tz=America/New_York")).isEqualTo(1);
+        assertThat(plays(access, "?year=2025&tz=America/New_York")).isEqualTo(1);
         assertThat(call("GET", "/api/v1/library/stats?tz=Mars/Base", access, null).status()).isEqualTo(400);
 
         for (String bad : List.of("show:tmdb:99999999999:s1:e1", "show:tmdb:5:s99999999999:e1", "movie:tmdb:abc", "movie:tmdb:99999999999")) {
@@ -202,7 +207,7 @@ class StremioAddonTest extends ApiTest {
         for (String view : List.of("up-next", "calendar", "stats")) {
             assertThat(call("GET", "/api/v1/library/" + view, access, null).status()).as(view).isEqualTo(200);
         }
-        assertThat(plays(access, "")).isEqualTo(5);
+        assertThat(plays(access, "")).isEqualTo(6);
         String base = "/stremio/" + integrationToken(access, "STREMIO_ADDON");
         assertThat(metas(base + "/catalog/movie/scrosync-watchlist-movies.json").size()).isEqualTo(2);
         assertThat(call("GET", base + "/meta/movie/scrosync:tmdb:99999999999.json", null, null).status()).isEqualTo(404);

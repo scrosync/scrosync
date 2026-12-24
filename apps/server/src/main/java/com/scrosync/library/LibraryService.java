@@ -7,6 +7,7 @@ import com.scrosync.sync.CanonicalKeys;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.time.ZoneId;
+import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -130,6 +131,7 @@ public class LibraryService {
     /** year: a calendar year in the caller's zone; null for all time. */
     public Stats stats(UUID user, Integer year, ZoneId zone) {
         var from = year == null ? null : LocalDate.of(Math.clamp(year, 1, 9999), 1, 1);
+        var to = from == null ? null : from.plusYears(1);
         var rows = db.sql("""
                 SELECT COALESCE(e.provider, 'unknown') AS provider, count(*) AS plays,
                        count(*) FILTER (WHERE e.canonical_key LIKE 'movie:%') AS movies,
@@ -139,11 +141,14 @@ public class LibraryService {
                     ON m.user_id = e.user_id AND split_part(e.canonical_key, ':', 2) = 'tmdb'
                    AND m.tmdb_id::text = split_part(e.canonical_key, ':', 3)
                    AND m.media_type = CASE WHEN e.canonical_key LIKE 'movie:%' THEN 'movie' ELSE 'tv' END
+                -- A date without a time is stored as midnight UTC, which is the day before in the Americas.
+                CROSS JOIN LATERAL (SELECT e.timestamp_precision <> 'exact' AND e.watched_at = date_trunc('day', e.watched_at, 'UTC') AS date_only) d
                 WHERE e.user_id = :user AND NOT e.deleted AND e.status = 'completed'
-                  AND e.watched_at >= COALESCE(CAST(:from AS timestamptz), '-infinity')
-                  AND e.watched_at < COALESCE(CAST(:to AS timestamptz), 'infinity')
+                  AND e.watched_at >= COALESCE(CASE WHEN d.date_only THEN CAST(:fromDate AS timestamptz) ELSE CAST(:from AS timestamptz) END, '-infinity')
+                  AND e.watched_at < COALESCE(CASE WHEN d.date_only THEN CAST(:toDate AS timestamptz) ELSE CAST(:to AS timestamptz) END, 'infinity')
                 GROUP BY 1
-                """).param("user", user).param("from", startOf(from, zone)).param("to", startOf(from == null ? null : from.plusYears(1), zone))
+                """).param("user", user).param("from", startOf(from, zone)).param("to", startOf(to, zone))
+                .param("fromDate", startOf(from, ZoneOffset.UTC)).param("toDate", startOf(to, ZoneOffset.UTC))
                 .query((rs, row) -> new ProviderRow(rs.getString("provider"), rs.getLong("plays"),
                         rs.getLong("movies"), rs.getLong("minutes"))).list();
         Map<String, ProviderStats> byProvider = new LinkedHashMap<>();
