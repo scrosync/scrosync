@@ -64,7 +64,8 @@ const AMBIGUOUS_GAP = 0.05;
 export class Resolver {
   constructor(private deps: { l1: MappingCache; l2?: RemoteCatalog | null; l3: TmdbSource; languages?: readonly string[] }) {}
 
-  async resolve(items: SvodItem[]): Promise<Resolution[]> {
+  /** keep: false looks up and searches only, storing and sharing nothing: for items whose title ids were made up here. */
+  async resolve(items: SvodItem[], { keep = true }: { keep?: boolean } = {}): Promise<Resolution[]> {
     const titles = new Map<string, SvodItem>();
     for (const i of items) titles.set(mapKey(titleKey(i)), titles.get(mapKey(titleKey(i))) ?? i);
     const found = new Map<string, Mapping>();
@@ -73,7 +74,7 @@ export class Resolver {
       if (m?.tmdbId != null) found.set(k, m);
     }
     const misses = [...titles].filter(([k]) => !found.has(k)).map(([, i]) => titleKey(i));
-    if (this.deps.l2 && misses.length) {
+    if (keep && this.deps.l2 && misses.length) {
       for (let i = 0; i < misses.length; i += 100) {
         for (const m of await this.deps.l2.resolveBatch(misses.slice(i, i + 100))) {
           if (m.tmdbId == null) continue;
@@ -91,6 +92,7 @@ export class Resolver {
       if (s.decision === 'auto' && s.best) {
         const m = await this.mapping(i, s.best.tmdbId);
         found.set(k, m);
+        if (!keep) continue;
         await this.deps.l1.put(m);
         shared.push(m);
       }

@@ -64,6 +64,6 @@ tags:
     commands:
       - tapOn: "Not Now"
 - extendedWaitUntil:
-    visible: "Resume"
+    visible: "Details"
     timeout: 25000
 - assertVisible: "Up next"

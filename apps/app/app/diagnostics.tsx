@@ -31,7 +31,7 @@ export default function Diagnostics() {
     ['Privacy mode', info.privacyMode],
     ['Keys unlocked', s.keys() ? 'yes' : 'no'],
     ['Last sync', info.lastSyncAt],
-    ['Last error', s.lastError ?? info.lastSyncError],
+    ['Last error', s.lastError?.code ?? info.lastSyncError],
     ['Revision', info.sinceRev],
     ['Pending changes', info.outbox],
     ['Metadata cached', info.metadata],

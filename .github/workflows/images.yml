@@ -1,0 +1,47 @@
+# Builds the server and web images and pushes them to ghcr.io/<repository owner>/scrosync-{server,web}.
+# Self-hosters point SCROSYNC_SERVER_IMAGE and SCROSYNC_WEB_IMAGE at them, so they do not need 8 GB of memory to build.
+name: Images
+on:
+  push:
+    tags: ['v*']
+permissions:
+  contents: read
+  packages: write
+env:
+  TAG: ${{ github.ref_name }}
+jobs:
+  build:
+    strategy:
+      matrix:
+        image: [server, web]
+        arch: [amd64, arm64]
+    runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
+    steps:
+      - uses: actions/checkout@v5
+      - name: Build and push
+        env:
+          GH_TOKEN: ${{ github.token }}
+          IMAGE: ${{ matrix.image }}
+          ARCH: ${{ matrix.arch }}
+        run: |
+          repo="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/scrosync-$IMAGE"
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          if [ "$IMAGE" = server ]; then
+            docker build -t "$repo:$TAG-$ARCH" apps/server
+          else
+            docker build -t "$repo:$TAG-$ARCH" -f apps/app/Dockerfile .
+          fi
+          docker push "$repo:$TAG-$ARCH"
+  tag:
+    needs: build
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Join both architectures under one tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          for image in server web; do
+            repo="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/scrosync-$image"
+            docker buildx imagetools create -t "$repo:$TAG" -t "$repo:latest" "$repo:$TAG-amd64" "$repo:$TAG-arm64"
+          done

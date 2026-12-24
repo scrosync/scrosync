@@ -93,7 +93,7 @@ public class StremioSync {
             var state = item.path("state");
             OffsetDateTime last = time(state.path("lastWatched"));
             if (type.equals("movie")) {
-                var key = resolver.resolve(new Ids("movie", null, id, null, null, null, false, null));
+                var key = resolver.resolve(user, new Ids("movie", null, id, null, null, null, false, null));
                 if (key.isEmpty()) { skipped++; continue; }
                 boolean watched = state.path("timesWatched").asInt(0) > 0 || state.path("flaggedWatched").asInt(0) > 0;
                 OffsetDateTime override = unwatchedHere.get(key.get());
@@ -118,7 +118,7 @@ public class StremioSync {
                     changes.add(copy);
                 }
             } else if (type.equals("series")) {
-                var show = resolver.resolve(new Ids("show", null, id, null, null, null, false, null));
+                var show = resolver.resolve(user, new Ids("show", null, id, null, null, null, false, null));
                 if (show.isEmpty()) { skipped++; continue; }
                 List<String> videoIds = new ArrayList<>();
                 Map<String, int[]> numbers = new HashMap<>();
@@ -167,7 +167,7 @@ public class StremioSync {
                         pushVideoId = videoId;
                     }
                 }
-                Long runtimeMs = pushProgress == null ? null : episodeRuntimeMs(pushProgress.canonicalKey());
+                Long runtimeMs = pushProgress == null ? null : episodeRuntimeMs(user, pushProgress.canonicalKey());
                 OffsetDateTime currentLast = last;
                 if (updated != bits || pushProgress != null) {
                     var copy = (ObjectNode) item.deepCopy();
@@ -195,7 +195,7 @@ public class StremioSync {
     }
 
     /** Episode runtime in milliseconds from client-cached TMDB metadata (Stremio only stores one resume video). */
-    private Long episodeRuntimeMs(String canonicalKey) {
+    private Long episodeRuntimeMs(UUID user, String canonicalKey) {
         var p = CanonicalKeys.parse(canonicalKey);
         if (p == null || !p.kind().equals("show") || p.season() == null || p.episode() == null || !p.scheme().equals("tmdb")) return null;
         int showId;
@@ -204,7 +204,7 @@ public class StremioSync {
         } catch (NumberFormatException e) {
             return null;
         }
-        var md = metadata.get(showId, "tv").orElse(null);
+        var md = metadata.get(user, showId, "tv").orElse(null);
         if (md == null) return null;
         for (var ep : md.episodes()) {
             if (ep.season() == p.season() && ep.episode() == p.episode() && ep.runtime() != null && ep.runtime() > 0) {

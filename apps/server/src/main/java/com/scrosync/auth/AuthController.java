@@ -36,10 +36,16 @@ class AuthController {
 
     record RefreshRequest(String refreshToken) {}
 
-    private final AuthService auth;
+    record ForgotRequest(@NotBlank @Email @Size(max = 320) String email) {}
 
-    AuthController(AuthService auth) {
+    record ResetRequest(@NotBlank @Size(max = 128) String token, @NotBlank @Size(min = 8, max = 128) String password) {}
+
+    private final AuthService auth;
+    private final PasswordResetService resets;
+
+    AuthController(AuthService auth, PasswordResetService resets) {
         this.auth = auth;
+        this.resets = resets;
     }
 
     @PostMapping("/register")
@@ -64,6 +70,19 @@ class AuthController {
                                 @CookieValue(value = COOKIE, required = false) String cookie) {
         auth.logout(presented(body, cookie));
         return ResponseEntity.noContent().header(HttpHeaders.SET_COOKIE, cookie("", Duration.ZERO).toString()).build();
+    }
+
+    /** 202 whether or not the account exists, so the form does not reveal who has one. */
+    @PostMapping("/password/forgot")
+    ResponseEntity<Void> forgot(@Valid @RequestBody ForgotRequest r) {
+        resets.request(normalize(r.email()));
+        return ResponseEntity.accepted().build();
+    }
+
+    @PostMapping("/password/reset")
+    ResponseEntity<Void> reset(@Valid @RequestBody ResetRequest r) {
+        resets.reset(r.token(), r.password());
+        return ResponseEntity.noContent().build();
     }
 
     private static String presented(RefreshRequest body, String cookie) {

@@ -86,7 +86,7 @@ class PlexConnector {
             if (type.equals("movie")) {
                 for (var m : all(http, sectionKey, 1)) {
                     var g = guids(m);
-                    var key = resolver.resolve(new Ids("movie", g.tmdb, g.imdb, g.tvdb, null, null, false, null));
+                    var key = resolver.resolve(user, new Ids("movie", g.tmdb, g.imdb, g.tvdb, null, null, false, null));
                     if (key.isEmpty()) skipped++;
                     else track(m, key.get(), ctx, false);
                 }
@@ -96,7 +96,7 @@ class PlexConnector {
                 for (var e : all(http, sectionKey, 4)) {
                     var g = shows.get(e.path("grandparentRatingKey").asString());
                     var key = g == null ? java.util.Optional.<String>empty()
-                            : resolver.resolve(new Ids("episode", g.tmdb, g.imdb, g.tvdb, Webhooks.integer(e.path("parentIndex")), Webhooks.integer(e.path("index")), false, null));
+                            : resolver.resolve(user, new Ids("episode", g.tmdb, g.imdb, g.tvdb, Webhooks.integer(e.path("parentIndex")), Webhooks.integer(e.path("index")), false, null));
                     if (key.isEmpty()) skipped++;
                     else track(e, key.get(), ctx, true);
                 }

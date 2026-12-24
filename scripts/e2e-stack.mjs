@@ -1,7 +1,7 @@
 #!/usr/bin/env bun
 /**
  * Full-stack E2E test using Docker Compose:
- *   Postgres + OpenBao (real Transit KMS) + native ScroSync server + real Jellyfin.
+ *   Postgres + OpenBao (real Transit KMS) + native ScroSync server + Mailpit (SMTP) + real Jellyfin.
  *
  * Usage:
  *   bun scripts/e2e-stack.mjs [--no-build] [--keep]
@@ -10,6 +10,7 @@
  *   E2E_HOST       host where Docker publishes ports (default 127.0.0.1; use remote Docker host IP if needed)
  *   E2E_API_PORT   host API port (default 18090)
  *   E2E_JELLYFIN_PORT host Jellyfin port (default 18096)
+ *   E2E_MAILPIT_PORT  host Mailpit web/API port (default 18025)
  */
 import { spawnSync } from 'node:child_process';
 import { randomBytes, createHmac } from 'node:crypto';
@@ -24,6 +25,8 @@ const apiPort = process.env.E2E_API_PORT ?? '18090';
 const jellyfinPort = process.env.E2E_JELLYFIN_PORT ?? '18096';
 const apiBase = `http://${host}:${apiPort}`;
 const jellyfinBase = `http://${host}:${jellyfinPort}`;
+const mailpitPort = process.env.E2E_MAILPIT_PORT ?? '18025';
+const mailpitBase = `http://${host}:${mailpitPort}`;
 const composeFile = path.join(root, 'docker-compose.e2e.yml');
 const project = process.env.E2E_PROJECT ?? 'scrosync-e2e';
 
@@ -34,6 +37,7 @@ const composeEnv = {
   ...process.env,
   E2E_API_PORT: apiPort,
   E2E_JELLYFIN_PORT: jellyfinPort,
+  E2E_MAILPIT_PORT: mailpitPort,
   DODO_PAYMENTS_WEBHOOK_KEY: dodoWebhookKey,
   IAPKIT_WEBHOOK_SECRET: iapkitSecret,
 };
@@ -141,7 +145,7 @@ async function setupJellyfin() {
 async function main() {
   if (!existsSync(composeFile)) fail('missing docker-compose.e2e.yml');
   try {
-    log('starting Docker E2E stack (Postgres, OpenBao, server, Jellyfin)');
+    log('starting Docker E2E stack (Postgres, OpenBao, server, Mailpit, Jellyfin)');
     compose('down', '-v', '--remove-orphans');
     const upArgs = ['up', '-d'];
     upArgs.push(args.has('--no-build') ? '--no-build' : '--build');
@@ -188,6 +192,35 @@ async function main() {
       fail('sync pull did not return pushed state');
     }
     log('trial + sync push/pull verified');
+
+    // Episodes are stored as JSON by hand: the native image must keep their record accessors.
+    await request('POST', `${apiBase}/api/v1/metadata/cache`, {
+      token: access,
+      body: {
+        tmdbId: 990001, mediaType: 'tv', title: 'Harbor Nine', genres: ['Drama'],
+        episodes: [{ season: 1, episode: 1, airDate: '2024-01-01', name: 'Pilot', runtime: 50, stillPath: null, overview: null }],
+        nextEpisode: { season: 1, episode: 2, airDate: '2099-01-01', name: 'Next', runtime: null, stillPath: null, overview: null },
+      },
+      expected: 204,
+    });
+    log('show metadata with episodes stored');
+
+    // Password reset: the native image sends real SMTP to Mailpit; the emailed link sets a new password once.
+    const resetEmail = `e2e-reset-${Date.now()}@test.scrosync.dev`;
+    await request('POST', `${apiBase}/api/v1/auth/register`, { body: { email: resetEmail, password: 'correct horse battery' }, expected: 201 });
+    await request('POST', `${apiBase}/api/v1/auth/password/forgot`, { body: { email: resetEmail }, expected: 202 });
+    let resetText = null;
+    for (let i = 0; i < 50 && !resetText; i++) {
+      const found = await request('GET', `${mailpitBase}/api/v1/search?query=${encodeURIComponent(`to:"${resetEmail}"`)}`, { expected: 200 });
+      if (found.body.messages_count > 0) resetText = (await request('GET', `${mailpitBase}/api/v1/message/${found.body.messages[0].ID}`, { expected: 200 })).body.Text;
+      else await new Promise((r) => setTimeout(r, 200));
+    }
+    const resetToken = resetText?.match(/\/reset-password\?token=([A-Za-z0-9_-]+)/)?.[1];
+    if (!resetToken) fail('no password reset email arrived in Mailpit');
+    await request('POST', `${apiBase}/api/v1/auth/password/reset`, { body: { token: resetToken, password: 'a brand new passphrase' }, expected: 204 });
+    await request('POST', `${apiBase}/api/v1/auth/login`, { body: { email: resetEmail, password: 'a brand new passphrase' }, expected: 200 });
+    await request('POST', `${apiBase}/api/v1/auth/password/reset`, { body: { token: resetToken, password: 'another passphrase' }, expected: 400 });
+    log('password reset email sent over SMTP and link used once');
 
     // 3. Real Jellyfin connector against actual Jellyfin container.
     const conn = await request('POST', `${apiBase}/api/v1/integrations/servers`, {
@@ -286,7 +319,7 @@ async function main() {
     if (![200, 502, 503].includes(iapValid.status)) fail(`unexpected IAPKit webhook status ${iapValid.status}: ${iapValid.text}`);
     log('IAPKit webhook signature verified');
 
-    console.log('\nE2E PASS: real Postgres, OpenBao Transit, native server, Jellyfin, hosted billing gate and webhooks.');
+    console.log('\nE2E PASS: real Postgres, OpenBao Transit, native server, SMTP password reset, Jellyfin, hosted billing gate and webhooks.');
   } finally {
     if (!args.has('--keep')) {
       try {

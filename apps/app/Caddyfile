@@ -1,4 +1,12 @@
+{
+	# Whose X-Forwarded-* headers to believe. Nobody's by default; set it when another proxy stands in front.
+	servers {
+		trusted_proxies static {$SCROSYNC_TRUSTED_PROXIES:127.0.0.1/32}
+	}
+}
+
 # SCROSYNC_DOMAIN=scrosync.example.com gets a public certificate; localhost gets Caddy's internal CA.
+# SCROSYNC_DOMAIN=:80 serves plain HTTP for a reverse proxy that handles HTTPS itself.
 {$SCROSYNC_DOMAIN:localhost} {
 	encode zstd gzip
 
@@ -6,6 +14,9 @@
 		reverse_proxy server:8080
 	}
 	handle /stremio/* {
+		reverse_proxy server:8080
+	}
+	handle /healthz {
 		reverse_proxy server:8080
 	}
 	handle {

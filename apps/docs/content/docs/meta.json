@@ -1,0 +1,10 @@
+{
+  "title": "Documentation",
+  "pages": [
+    "index",
+    "self-hosting",
+    "integrations",
+    "svod",
+    "mobile-e2e"
+  ]
+}

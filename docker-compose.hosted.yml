@@ -1,5 +1,7 @@
 # Hosted / direct-port production: Postgres + OpenBao (KMS) + Spring Boot API. NO Caddy, NO bundled static web.
-# The platform ingress (Cloud Run, Render, Fly, Railway, Koyeb) or your existing reverse proxy handles TLS.
+# For running the paid service: it turns on billing, so every account gets a 7-day trial and then needs a plan.
+# To run your own free server use docker-compose.yml, also behind a reverse proxy you already have.
+# The platform ingress (Cloud Run, Render, Fly, Railway, Koyeb) handles TLS.
 # Build and serve apps/app/dist (Expo web) separately on a CDN/static host, or put it behind the same proxy.
 #
 #   cp .env.example .env
@@ -58,6 +60,7 @@ services:
       driver: none
 
   server:
+    image: ${SCROSYNC_SERVER_IMAGE:-scrosync-server:local}
     build: apps/server
     depends_on:
       db:
@@ -78,6 +81,8 @@ services:
       SCROSYNC_KMS_PROVIDER: ${SCROSYNC_KMS_PROVIDER:-OPENBAO}
       SCROSYNC_KMS_URL: ${SCROSYNC_KMS_URL:-http://openbao:8200}
       SCROSYNC_KMS_TOKEN_FILE: ${SCROSYNC_KMS_TOKEN_FILE:-/openbao/keys/app-token}
+      SCROSYNC_KMS_TOKEN: ${SCROSYNC_KMS_TOKEN:-}
+      SCROSYNC_KMS_NAMESPACE: ${SCROSYNC_KMS_NAMESPACE:-}
       SCROSYNC_KMS_TRANSIT_KEY: ${SCROSYNC_KMS_TRANSIT_KEY:-scrosync-dek}
       SCROSYNC_KMS_MOUNT: ${SCROSYNC_KMS_MOUNT:-transit}
       SCROSYNC_KMS_KEY_ID: ${SCROSYNC_KMS_KEY_ID:-}
@@ -90,6 +95,16 @@ services:
       SCROSYNC_REGISTRATION_MODE: ${SCROSYNC_REGISTRATION_MODE:-OPEN}
       SCROSYNC_INVITE_CODES: ${SCROSYNC_INVITE_CODES:-}
       SCROSYNC_AUTH_RATE_LIMIT_PER_MINUTE: ${SCROSYNC_AUTH_RATE_LIMIT_PER_MINUTE:-30}
+      SCROSYNC_INTEGRATION_SYNC_INTERVAL_MS: ${SCROSYNC_INTEGRATION_SYNC_INTERVAL_MS:-900000}
+      # Password reset email. Leave SCROSYNC_SMTP_HOST empty to turn reset off.
+      SCROSYNC_SMTP_HOST: ${SCROSYNC_SMTP_HOST:-}
+      SCROSYNC_SMTP_PORT: ${SCROSYNC_SMTP_PORT:-587}
+      SCROSYNC_SMTP_PROTOCOL: ${SCROSYNC_SMTP_PROTOCOL:-smtp}
+      SCROSYNC_SMTP_USERNAME: ${SCROSYNC_SMTP_USERNAME:-}
+      SCROSYNC_SMTP_PASSWORD: ${SCROSYNC_SMTP_PASSWORD:-}
+      SCROSYNC_SMTP_AUTH: ${SCROSYNC_SMTP_AUTH:-true}
+      SCROSYNC_SMTP_STARTTLS: ${SCROSYNC_SMTP_STARTTLS:-true}
+      SCROSYNC_MAIL_FROM: ${SCROSYNC_MAIL_FROM:-}
       # Hosted-only billing. Self-hosted compose does not set these.
       SCROSYNC_HOSTED: "true"
       SCROSYNC_APP_URL: ${SCROSYNC_APP_URL:-}

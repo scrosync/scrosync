@@ -1,5 +1,6 @@
 import type { Metadata } from 'next';
 import { Manrope } from 'next/font/google';
+import { SITE_URL } from '@/lib/site';
 import './globals.css';
 
 const manrope = Manrope({
@@ -7,10 +8,16 @@ const manrope = Manrope({
   variable: '--font-manrope',
 });
 
+const title = 'ScroSync: one watch history for every screen';
+const description =
+  'See what you watched on Netflix, Prime Video, JioHotstar, Apple TV+, Crunchyroll and YouTube in one library. In sync with Plex, Jellyfin, Emby, Stremio and Trakt. 7 days free, or self-host it.';
+
 export const metadata: Metadata = {
-  title: 'ScroSync — One watch history. Every screen.',
-  description:
-    'Watch history sync across streaming services, media servers, players and trackers. Self-host for free or use ScroSync Hosted. Private by design.',
+  metadataBase: SITE_URL ? new URL(SITE_URL) : undefined,
+  title: { default: title, template: '%s | ScroSync' },
+  description,
+  openGraph: { type: 'website', siteName: 'ScroSync', title, description },
+  twitter: { card: 'summary_large_image' },
 };
 
 export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {

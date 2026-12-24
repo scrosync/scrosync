@@ -1,6 +1,7 @@
 {
   "name": "@scrosync/server",
   "private": true,
+  "license": "AGPL-3.0-only",
   "scripts": {
     "build": "./gradlew bootJar",
     "test": "./gradlew test"

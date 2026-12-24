@@ -1,0 +1,22 @@
+---
+title: ScroSync Docs
+description: "Self-hosted watch history sync across streaming services, players and trackers."
+---
+
+ScroSync puts what you watched on streaming services, media servers, players and trackers into one library.
+
+## Start here
+
+<Cards>
+  <Card title="Self-hosting" href="/docs/self-hosting" description="Two commands with Docker, alone or behind a reverse proxy you already use." />
+  <Card title="Integrations" href="/docs/integrations" description="Stremio, Jellyfin, Emby, Plex, mpv, Kodi, trackers and import/export." />
+  <Card title="Streaming services" href="/docs/svod" description="What comes in from each service, how it is read, and how to set up the browser extension." />
+  <Card title="Mobile E2E" href="/docs/mobile-e2e" description="Maestro flows and the runner for iOS and Android." />
+</Cards>
+
+## Architecture at a glance
+
+- **App** — Expo / React Native on iOS, Android and web.
+- **Browser extension** — runs adapters inside your signed-in provider tab.
+- **Server** — Spring Boot + Postgres, with scoped integration tokens and optional E2EE.
+- **Landing page and docs** — Next.js + Tailwind (`apps/web`) and Fumadocs (`apps/docs`).

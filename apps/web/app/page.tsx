@@ -1,717 +1,301 @@
-import {
-  ArrowUpRight,
-  Check,
-  CircleCheck,
-  CloudDownload,
-  Download,
-  EyeOff,
-  FileDown,
-  FileUp,
-  Globe,
-  Layers,
-  Lock,
-  MonitorPlay,
-  MonitorSmartphone,
-  Plug,
-  RefreshCw,
-  Rocket,
-  Server,
-  ShieldCheck,
-  Smartphone,
-  Sparkles,
-} from 'lucide-react';
-import { PhoneHome, PhoneItem, PhoneLibrary } from '@/components/phones';
-import { Poster } from '@/components/poster';
-import { ButtonLink, CodePill, Eyebrow, Pill } from '@/components/ui';
-import { DOCS_URL, GITHUB_URL, SPONSORS_URL, players, services } from '@/lib/site';
+import calendar from '@/assets/shots/calendar.webp';
+import home from '@/assets/shots/home.webp';
+import show from '@/assets/shots/show.webp';
+import stats from '@/assets/shots/stats.webp';
+import { PriceList } from '@/components/prices';
+import { Shot } from '@/components/shot';
+import { SiteFooter, SiteHeader } from '@/components/site';
+import { ButtonLink, Faq, TextLink } from '@/components/ui';
+import { GITHUB_URL, PRICES, SELF_HOST_DOCS_URL, TRIAL_URL } from '@/lib/site';
 
-const steps = [
+/** What each service gives. Keep it in step with the adapters and apps/docs/content/docs/svod.mdx. */
+const SERVICES = [
+  { name: 'Netflix', plays: 'Full history', stopped: 'No' },
+  { name: 'Prime Video', plays: 'Full history', stopped: 'No' },
+  { name: 'Crunchyroll', plays: 'Full history', stopped: 'Yes' },
+  { name: 'YouTube', plays: 'History page, by day', stopped: 'Yes' },
+  { name: 'JioHotstar', plays: 'From the day you connect', stopped: 'Yes' },
+  { name: 'Apple TV+', plays: 'From the day you connect', stopped: 'Yes' },
+];
+
+const SYNC = [
+  { names: 'Plex, Jellyfin, Emby', what: 'Plays and resume points, both ways' },
+  { names: 'Trakt, SIMKL', what: 'Plays and resume points, both ways' },
+  { names: 'Stremio', what: 'Watched and resume points both ways. Your lists show up as catalogs.' },
+  { names: 'AniList', what: 'Episode counts, both ways' },
+  { names: 'Kodi, mpv', what: 'Plays, into ScroSync' },
+];
+
+const MODES = [
   {
-    num: '01',
-    icon: Plug,
-    title: 'Connect your services',
-    body: 'Sign in once inside the app or a browser tab. Read-only adapters collect your own history in place; cookies never leave the device.',
+    name: 'Hybrid',
+    note: 'Default',
+    points: [
+      'The server can read which titles you watched and when.',
+      'Your notes are encrypted on your device first.',
+      'Everything works, including Stremio, media servers and trackers.',
+    ],
   },
   {
-    num: '02',
-    icon: Layers,
-    title: 'ScroSync does the matching',
-    body: 'Plays, progress, watchlist and ratings merge into one canonical library. The same title on two services becomes one entry.',
-  },
-  {
-    num: '03',
-    icon: MonitorPlay,
-    title: 'Pick up anywhere',
-    body: 'Open the app on iOS, Android or web, or keep watching in Stremio, Jellyfin, Plex, Emby, Kodi and mpv. Trackers stay in step too.',
+    name: 'Strict E2EE',
+    note: 'You turn it on',
+    points: [
+      'Your history is encrypted on your device. The server cannot read it.',
+      'Stremio, media servers and trackers are off, because they need the server.',
+      'If you lose the passphrase, nobody can recover the data.',
+    ],
   },
 ];
 
-const checks = [
-  ['One continue-watching shelf', 'Progress from Netflix, Prime Video, JioHotstar and your own library, merged.'],
-  ['Watchlist and lists that travel', 'Save once, find it in the app, Stremio and your media server.'],
-  ['Calendar of what is next', 'New episodes for the shows you follow, without opening five apps.'],
-  ['Match review you control', 'Fix a wrong match in one tap; ScroSync remembers the correction.'],
+const FAQ = [
+  {
+    q: 'Does ScroSync see my streaming password?',
+    a: 'No. You sign in on the service’s own page. The session stays on your device and never goes to our server.',
+  },
+  {
+    q: 'Can a service stop working?',
+    a: 'Yes. These services have no official API for watch history, so ScroSync reads the page you can open yourself. When a service changes that page, its sync pauses until we update ScroSync. Everything already in your library stays.',
+  },
+  {
+    q: 'Do I need a TMDB account?',
+    a: 'No. Titles come from Wikidata, TVmaze and Wikipedia. You can add your own free TMDB token in Settings for posters, search and better matching.',
+  },
+  {
+    q: 'Which devices does it run on?',
+    a: 'iPhone, Android and the web. On the web, streaming services need the ScroSync extension for Chrome or Firefox.',
+  },
+  {
+    q: 'What happens after the trial?',
+    a: 'Sync stops until you choose a plan. Your library stays on your device, and you can still export it or delete your account.',
+  },
 ];
 
-const continueItems = [
-  ['Harbor Lights', 'S2 · E5 · The Undertow', 62, 'Netflix', 0],
-  ['The Long Orbit', 'Movie · 2h 14m', 38, 'Prime Video', 1],
-  ['Paper Kingdoms', 'S1 · E3 · Ink and Iron', 81, 'Jellyfin', 2],
-] as const;
+const wrap = 'mx-auto max-w-[1240px] px-5 sm:px-8';
+const h2 = 'text-[2rem] leading-[1.12] font-extrabold tracking-tight text-balance sm:text-5xl';
+const body = 'text-lg leading-8 text-muted';
 
 export default function Home() {
   return (
-    <main className="overflow-x-clip">
-      {/* nav */}
-      <header className="sticky top-0 z-50 border-b border-border bg-bg/85 backdrop-blur-xl">
-        <nav className="mx-auto flex h-[76px] max-w-[1440px] items-center justify-between px-6 lg:px-24">
-          <a href="#" className="flex items-center gap-3">
-            <span className="flex size-10 items-center justify-center rounded-xl bg-accent text-onaccent">
-              <RefreshCw aria-hidden className="size-5" strokeWidth={2.6} />
-            </span>
-            <span className="text-2xl font-extrabold tracking-tight">ScroSync</span>
-          </a>
-          <div className="hidden items-center gap-9 text-[15px] font-semibold text-muted lg:flex">
-            <a href="#features" className="transition-colors hover:text-text">
-              Features
-            </a>
-            <a href="#how" className="transition-colors hover:text-text">
-              How it works
-            </a>
-            <a href="#integrations" className="transition-colors hover:text-text">
-              Integrations
-            </a>
-            <a href="#privacy" className="transition-colors hover:text-text">
-              Privacy
-            </a>
-            <a href="/pricing" className="transition-colors hover:text-text">
-              Pricing
-            </a>
-            <a href={DOCS_URL} className="transition-colors hover:text-text">
-              Docs
-            </a>
+    <>
+      <SiteHeader />
+      <main>
+        <section className="overflow-hidden border-b border-border">
+          <div className={`${wrap} grid items-start gap-x-16 gap-y-14 pt-14 sm:pt-20 lg:grid-cols-[1.35fr_1fr] lg:pt-24`}>
+            <div className="lg:self-center lg:pb-20">
+              <h1 className="text-[clamp(2rem,10.2vw,4.5rem)] leading-[1.05] font-extrabold tracking-[-0.035em] text-balance lg:text-[3.6rem] xl:text-7xl">
+                One watch history. <br />
+                Every screen.
+              </h1>
+              <p className="mt-6 max-w-[56ch] text-lg leading-8 text-muted sm:text-xl">
+                See what you watched on Netflix, Prime Video, JioHotstar, Apple TV+, Crunchyroll and YouTube in one
+                library. Keep it in step with Plex, Jellyfin, Emby, Stremio and Trakt.
+              </p>
+              <div className="mt-9 flex flex-col gap-3 sm:flex-row">
+                <ButtonLink href={TRIAL_URL}>Start free trial</ButtonLink>
+                <ButtonLink href="#self-host" variant="outline">
+                  Self-host free
+                </ButtonLink>
+              </div>
+              <p className="mt-5 text-base text-muted">
+                7 days free, no card. Then {PRICES.monthly.usd}/month or {PRICES.annual.usd}/year.
+              </p>
+            </div>
+            <figure className="mx-auto w-full max-w-[400px]">
+              <Shot
+                src={home}
+                priority
+                alt="ScroSync home screen: a half-watched episode with a button that opens it in Apple TV+, then the next episode of three other shows."
+                className="max-h-[520px] rounded-b-none border-b-0 lg:max-h-[680px]"
+              />
+            </figure>
           </div>
-          <div className="flex items-center gap-5">
-            <a
-              href={GITHUB_URL}
-              target="_blank"
-              rel="noreferrer"
-              className="hidden text-[15px] font-semibold text-text transition-colors hover:text-accent sm:block"
-            >
-              GitHub
-            </a>
-            <ButtonLink href="#get-started" icon={Download} className="h-11 px-5 text-sm">
-              Self-host
-            </ButtonLink>
-          </div>
-        </nav>
-      </header>
+        </section>
 
-      {/* hero */}
-      <section className="relative">
-        <div
-          aria-hidden
-          className="pointer-events-none absolute -top-10 right-[-10%] size-[760px] rounded-full bg-accent/[0.07] blur-3xl"
-        />
-        <div className="mx-auto grid max-w-[1440px] gap-14 px-6 pt-16 lg:grid-cols-[minmax(0,1fr)_390px] lg:gap-10 lg:px-24 lg:pt-24 xl:gap-24">
-          <div className="max-w-[760px]">
-            <Eyebrow>Self-hosted · Private · Yours</Eyebrow>
-            <h1 className="mt-7 text-[52px] font-extrabold leading-[1.02] tracking-tight sm:text-[64px] lg:text-[64px] xl:text-[72px]">
-              One watch history.
-              <span className="block text-accent">Every screen.</span>
-            </h1>
-            <p className="mt-8 max-w-[560px] text-lg leading-8 text-muted sm:text-xl">
-              ScroSync keeps your continue-watching progress, watchlist and ratings in step across every service
-              you use — self-hosted, private and yours to keep.
-            </p>
-            <div className="mt-10 flex flex-col gap-3 sm:flex-row">
-              <ButtonLink href="#get-started" icon={Rocket}>
-                Self-host in minutes
-              </ButtonLink>
-              <ButtonLink href={DOCS_URL} variant="outline" icon={ArrowUpRight}>
-                Read the docs
-              </ButtonLink>
+        <section id="services" className="scroll-mt-[72px]">
+          <div className={`${wrap} grid gap-x-20 gap-y-12 py-20 lg:grid-cols-[1fr_1.35fr] lg:py-32`}>
+            <div>
+              <h2 className={h2}>What comes in from each service</h2>
+              <p className={`mt-6 ${body}`}>
+                You sign in on the service’s own page: inside the app on a phone, or in your browser with our extension
+                on a computer. ScroSync then reads your history from there.
+              </p>
+              <p className={`mt-4 ${body}`}>
+                It checks every 6 to 12 hours while ScroSync is open. A long history arrives over several checks.
+              </p>
             </div>
-            <div className="mt-8 flex flex-wrap gap-x-7 gap-y-3 text-sm font-semibold text-muted">
-              <span className="flex items-center gap-2">
-                <ShieldCheck aria-hidden className="size-5 text-accent" strokeWidth={2.2} /> On-device adapters
-              </span>
-              <span className="flex items-center gap-2">
-                <Lock aria-hidden className="size-5 text-accent" strokeWidth={2.2} /> Strict E2EE option
-              </span>
-              <span className="flex items-center gap-2">
-                <Server aria-hidden className="size-5 text-accent" strokeWidth={2.2} /> Accounts stay on-device
-              </span>
+            <table className="w-full self-start text-left">
+              <thead className="text-sm text-muted">
+                <tr className="border-b border-border">
+                  <th scope="col" className="pr-3 pb-4 font-semibold">Service</th>
+                  <th scope="col" className="pr-3 pb-4 font-semibold">Past plays</th>
+                  <th scope="col" className="pb-4 font-semibold">Where you stopped</th>
+                </tr>
+              </thead>
+              <tbody>
+                {SERVICES.map((s) => (
+                  <tr key={s.name} className="border-b border-border align-baseline">
+                    <th scope="row" className="py-5 pr-3 text-base font-bold sm:text-xl">{s.name}</th>
+                    <td className="py-5 pr-3 text-[15px] leading-6 sm:text-base">{s.plays}</td>
+                    <td className={`py-5 text-[15px] sm:text-base ${s.stopped === 'Yes' ? '' : 'text-muted'}`}>{s.stopped}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+        <section className="border-y border-border bg-surface">
+          <div className={`${wrap} grid items-center gap-x-20 gap-y-12 py-20 lg:grid-cols-[1fr_1.2fr] lg:py-28`}>
+            <Shot
+              src={show}
+              alt="A show in ScroSync, with buttons to mark the next episode watched or resume it in Apple TV+."
+              className="mx-auto w-full max-w-[360px]"
+            />
+            <div>
+              <h2 className={h2}>Pick up a show where you left it</h2>
+              <p className={`mt-6 max-w-[54ch] ${body}`}>
+                Half a season on one service and the rest on Plex? It is one show here, with every episode you watched
+                ticked off and the next one on top. One tap opens it on the streaming service you last used: the exact
+                episode if you stopped halfway, the show’s page if not.
+              </p>
             </div>
-            <dl className="mt-10 flex flex-wrap gap-x-12 gap-y-6">
-              {[
-                ['8', 'streaming services'],
-                ['9', 'players & trackers'],
-                ['1', 'unified library'],
-              ].map(([num, label]) => (
-                <div key={label}>
-                  <dt className="text-3xl font-extrabold">{num}</dt>
-                  <dd className="mt-1 text-sm text-muted">{label}</dd>
+          </div>
+        </section>
+
+        <section id="sync" className="scroll-mt-[72px]">
+          <div className={`${wrap} py-20 lg:py-32`}>
+            <h2 className={`max-w-[18ch] ${h2}`}>Works with what you already run</h2>
+            <dl className="mt-12 border-t border-border lg:mt-16">
+              {SYNC.map((s) => (
+                <div key={s.names} className="grid gap-x-10 gap-y-1 border-b border-border py-6 lg:grid-cols-[1.5fr_1fr] lg:items-baseline lg:py-8">
+                  <dt className="text-3xl font-extrabold tracking-tight sm:text-5xl">{s.names}</dt>
+                  <dd className="text-lg leading-7 text-muted">{s.what}</dd>
                 </div>
               ))}
             </dl>
-          </div>
-
-          {/* phone visual */}
-          <div className="relative hidden justify-center lg:flex xl:justify-end">
-            <div aria-hidden className="absolute top-20 size-[560px] rounded-full bg-accent/[0.06] blur-3xl" />
-            <div className="relative">
-              <PhoneHome />
-              <div className="absolute -left-24 top-36 flex w-[246px] items-center gap-3 rounded-2xl border border-border bg-surface px-4 py-3.5 shadow-[0_16px_40px_rgba(0,0,0,0.4)]">
-                <span className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-good/15 text-good">
-                  <CircleCheck aria-hidden className="size-5" strokeWidth={2.2} />
-                </span>
-                <div>
-                  <p className="text-sm font-bold">Synced from Netflix</p>
-                  <p className="text-xs text-muted">2 min ago</p>
-                </div>
-              </div>
-              <div className="absolute -right-12 top-[392px] w-[232px] rounded-2xl border border-border bg-surface px-4 py-3.5 shadow-[0_16px_40px_rgba(0,0,0,0.4)]">
-                <p className="text-[11px] font-bold tracking-wider text-accent uppercase">JioHotstar</p>
-                <p className="mt-1 text-sm font-semibold">S3 · E4 · 12 min left</p>
-                <div className="mt-3 h-1 overflow-hidden rounded-full bg-border">
-                  <div className="h-full w-[64%] rounded-full bg-accent" />
-                </div>
-              </div>
-              <div className="absolute -left-16 bottom-10 flex w-[230px] items-center gap-3 rounded-2xl border border-border bg-surface px-4 py-3.5 shadow-[0_16px_40px_rgba(0,0,0,0.4)]">
-                <span className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-accent/15 text-accent">
-                  <Lock aria-hidden className="size-5" strokeWidth={2.2} />
-                </span>
-                <div>
-                  <p className="text-sm font-bold">Strict E2EE ready</p>
-                  <p className="text-xs text-muted">Your server can&apos;t read it</p>
-                </div>
-              </div>
-            </div>
-          </div>
-
-          {/* mobile hero visual */}
-          <div className="rounded-[28px] border border-border bg-surface p-5 lg:hidden">
-            <Poster seed={0} className="h-[220px]">
-              <div className="absolute inset-x-4 bottom-4">
-                <p className="text-[10px] font-bold tracking-[0.16em] text-accent uppercase">Continue</p>
-                <p className="mt-1 text-2xl font-extrabold text-white">Harbor Lights</p>
-                <p className="mt-0.5 text-sm font-semibold text-white/85">S2 · E5 · The Undertow</p>
-              </div>
-            </Poster>
-            <div className="mt-4 flex items-center gap-3">
-              <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-border">
-                <div className="h-full w-[62%] rounded-full bg-accent" />
-              </div>
-              <span className="inline-flex h-9 items-center gap-1.5 rounded-full bg-accent px-4 text-[13px] font-bold text-onaccent">
-                <span className="size-0 border-y-[5px] border-l-[7px] border-y-transparent border-l-current" /> Resume
-              </span>
-            </div>
-            <div className="mt-4 grid grid-cols-2 gap-3">
-              {[
-                ['Netflix · synced', '2 min ago'],
-                ['JioHotstar · synced', '12 min ago'],
-              ].map(([label, time]) => (
-                <div key={label} className="rounded-2xl bg-surface2 p-3">
-                  <CircleCheck aria-hidden className="size-4 text-good" strokeWidth={2.2} />
-                  <p className="mt-2 text-[11px] font-bold">{label}</p>
-                  <p className="text-[10px] text-muted">{time}</p>
-                </div>
-              ))}
-            </div>
-          </div>
-        </div>
-
-        {/* services strip */}
-        <div className="mt-20 border-y border-border py-10">
-          <div className="mx-auto max-w-[1440px] space-y-6 px-6 lg:px-24">
-            <div className="flex flex-wrap items-center gap-3">
-              <p className="mr-3 w-full text-[11px] font-bold tracking-[0.18em] text-muted uppercase sm:w-auto">
-                Continue watching from
+            <div className="mt-10 grid gap-x-16 gap-y-6 text-base leading-7 text-muted lg:grid-cols-2">
+              <p>
+                The server checks these every 15 minutes, day and night. A hosted account reaches your media server over
+                the internet, so the media server needs a public address. Ratings come in from Plex and from files. They do
+                not go out.
               </p>
-              {services.map((name) => (
-                <Pill key={name} dot="#F5B841" className="h-[42px]">
-                  {name}
-                </Pill>
-              ))}
-            </div>
-            <div className="flex flex-wrap items-center gap-3">
-              <p className="mr-3 w-full text-[11px] font-bold tracking-[0.18em] text-muted uppercase sm:w-auto">
-                And self-hosted players
+              <p>
+                Moving from somewhere else? Import files from Trakt, Letterboxd, IMDb or MyDramaList. You can export your
+                whole library whenever you want.
               </p>
-              {players.slice(0, 7).map((name) => (
-                <Pill
-                  key={name}
-                  dot={['Stremio', 'Jellyfin', 'Plex', 'Emby'].includes(name) ? '#4ADE80' : '#F5B841'}
-                  className="h-9 text-[13px]"
-                >
-                  {name}
-                </Pill>
-              ))}
             </div>
           </div>
-        </div>
-      </section>
+        </section>
 
-      {/* how it works */}
-      <section id="how" className="mx-auto max-w-[1440px] px-6 py-24 lg:px-24">
-        <Eyebrow>How it works</Eyebrow>
-        <h2 className="mt-5 text-3xl font-extrabold tracking-tight sm:text-[44px]">
-          Three steps to one watch history.
-        </h2>
-        <p className="mt-4 max-w-[760px] text-[17px] leading-7 text-muted">
-          We never ask for your streaming passwords. Adapters run inside your own signed-in session.
-        </p>
-        <div className="mt-14 grid gap-6 md:grid-cols-3">
-          {steps.map((step) => {
-            const Icon = step.icon;
-            return (
-              <article
-                key={step.num}
-                className="flex min-h-[420px] flex-col rounded-3xl border border-border bg-surface p-8"
-              >
-                <div className="flex items-start justify-between">
-                  <span className="text-[13px] font-extrabold tracking-[0.16em] text-accent">{step.num}</span>
-                  <span className="flex size-12 items-center justify-center rounded-2xl bg-accent/15 text-accent">
-                    <Icon aria-hidden className="size-6" strokeWidth={2.2} />
-                  </span>
-                </div>
-                <h3 className="mt-5 text-2xl font-extrabold tracking-tight">{step.title}</h3>
-                <p className="mt-4 text-[15px] leading-6 text-muted">{step.body}</p>
-                <div className="mt-auto pt-8">
-                  {step.num === '01' ? (
-                    <div className="flex flex-col items-start gap-2.5">
-                      {['Netflix', 'Prime Video', 'JioHotstar'].map((n) => (
-                        <Pill key={n} dot="#F5B841" className="h-8 text-xs">
-                          {n}
-                        </Pill>
-                      ))}
-                    </div>
-                  ) : null}
-                  {step.num === '02' ? (
-                    <ul className="space-y-2 text-sm font-semibold">
-                      {['Harbor Lights · S2 E5', 'The Long Orbit', 'Northbound · S1 E8'].map((n, i) => (
-                        <li key={n} className="flex items-center gap-3">
-                          <Poster seed={i} className="h-7 w-6 rounded-md" />
-                          <span className="truncate">{n}</span>
-                          <Check aria-hidden className="ml-auto size-4 text-good" strokeWidth={2.6} />
-                        </li>
-                      ))}
-                    </ul>
-                  ) : null}
-                  {step.num === '03' ? (
-                    <div className="flex flex-wrap gap-2">
-                      {['Web · iOS · Android', 'Stremio addon', 'Trakt · SIMKL · AniList'].map((n) => (
-                        <Pill key={n} dot="#4ADE80" className="h-8 text-xs">
-                          {n}
-                        </Pill>
-                      ))}
-                    </div>
-                  ) : null}
-                </div>
-              </article>
-            );
-          })}
-        </div>
-      </section>
+        <section className="overflow-hidden border-t border-border">
+          <div className={`${wrap} grid items-center gap-x-16 gap-y-12 pt-20 lg:grid-cols-[1fr_1.3fr] lg:pt-28`}>
+            <div className="lg:pb-28">
+              <h2 className={h2}>Know what airs next, and where the hours went</h2>
+              <p className={`mt-6 max-w-[48ch] ${body}`}>
+                The calendar lists the next 30 days for the shows you follow. Stats add up hours, streaks and genres for
+                every year.
+              </p>
+            </div>
+            <div className="grid grid-cols-2 items-start gap-4 sm:gap-8">
+              <Shot
+                src={calendar}
+                sizes="(min-width: 1024px) 310px, 45vw"
+                alt="ScroSync calendar with the next episodes of three shows, by date."
+                className="max-h-[320px] rounded-b-none border-b-0 max-sm:rounded-t-[22px] sm:max-h-[560px]"
+              />
+              <Shot
+                src={stats}
+                sizes="(min-width: 1024px) 310px, 45vw"
+                alt="ScroSync stats: hours watched, episodes, movies, streaks and top genres."
+                className="mt-14 max-h-[264px] rounded-b-none border-b-0 max-sm:rounded-t-[22px] sm:mt-24 sm:max-h-[464px]"
+              />
+            </div>
+          </div>
+        </section>
 
-      {/* showcase */}
-      <section id="features" className="border-t border-border">
-        <div className="mx-auto grid max-w-[1440px] items-center gap-16 px-6 py-24 lg:grid-cols-[minmax(0,480px)_minmax(0,1fr)] lg:px-24">
-          <div>
-            <Eyebrow>The app</Eyebrow>
-            <h2 className="mt-5 text-3xl font-extrabold leading-tight tracking-tight sm:text-[44px]">
-              Your night, picked up where you left off.
-            </h2>
-            <p className="mt-5 max-w-[480px] text-[17px] leading-7 text-muted">
-              Continue watching, Up next and This week — one calm home screen fed by every service you connect.
+        <section id="privacy" className="scroll-mt-[72px] border-y border-border bg-surface">
+          <div className={`${wrap} py-20 lg:py-32`}>
+            <h2 className={`max-w-[20ch] ${h2}`}>You decide what the server can read</h2>
+            <div className="mt-12 grid gap-y-12 lg:mt-16 lg:grid-cols-2 lg:divide-x lg:divide-border">
+              {MODES.map((m) => (
+                <div key={m.name} className="lg:px-16 lg:first:pl-0 lg:last:pr-0">
+                  <h3 className="flex flex-wrap items-baseline gap-x-4 text-2xl font-extrabold tracking-tight">
+                    {m.name} <span className="text-base font-medium tracking-normal text-muted">{m.note}</span>
+                  </h3>
+                  <ul className="mt-6 space-y-4 text-lg leading-8 text-muted">
+                    {m.points.map((p) => (
+                      <li key={p}>{p}</li>
+                    ))}
+                  </ul>
+                </div>
+              ))}
+            </div>
+            <p className="mt-12 max-w-[72ch] text-base leading-7 text-muted">
+              No ads and no tracking in either mode. The <TextLink href="/privacy">privacy policy</TextLink> lists every
+              piece of data we keep.
             </p>
-            <ul className="mt-10 space-y-7">
-              {checks.map(([title, sub]) => (
-                <li key={title} className="flex gap-4">
-                  <span className="mt-0.5 flex size-7 shrink-0 items-center justify-center rounded-full bg-good/15 text-good">
-                    <Check aria-hidden className="size-[18px]" strokeWidth={2.6} />
-                  </span>
-                  <div>
-                    <p className="text-[17px] font-bold">{title}</p>
-                    <p className="mt-1 max-w-[420px] text-sm leading-5 text-muted">{sub}</p>
-                  </div>
-                </li>
-              ))}
-            </ul>
-            <ButtonLink href={DOCS_URL} variant="outline" icon={MonitorPlay} className="mt-10 h-12 text-base">
-              Explore the screens
-            </ButtonLink>
           </div>
-          <div className="relative hidden justify-center lg:flex">
-            <div aria-hidden className="absolute inset-0 rounded-full bg-accent/[0.05] blur-3xl" />
-            <PhoneItem className="relative z-10" />
-            <PhoneLibrary className="relative z-20 -ml-[52px] mt-[116px]" />
+        </section>
+
+        <section id="pricing" className="scroll-mt-[72px]">
+          <div className={`${wrap} grid gap-x-20 gap-y-10 py-20 lg:grid-cols-[1fr_1.35fr] lg:py-32`}>
+            <div>
+              <h2 className={h2}>7 days free, then pick how you pay</h2>
+              <p className={`mt-6 ${body}`}>
+                We run the server and the updates. Every way to pay gives you the same features. No card for the trial.
+              </p>
+            </div>
+            <div>
+              <PriceList />
+              <div className="mt-8 flex flex-col gap-x-6 gap-y-4 sm:flex-row sm:items-center">
+                <ButtonLink href={TRIAL_URL}>Start free trial</ButtonLink>
+                <p className="text-base text-muted">
+                  <TextLink href="/pricing">See what is included</TextLink>
+                </p>
+              </div>
+            </div>
           </div>
-        </div>
-      </section>
+        </section>
 
-      {/* bento features */}
-      <section id="privacy" className="border-t border-border">
-        <div className="mx-auto max-w-[1440px] px-6 py-24 lg:px-24">
-          <div className="text-center">
-            <Eyebrow center>Everything in one place</Eyebrow>
-            <h2 className="mt-5 text-3xl font-extrabold tracking-tight sm:text-[44px]">
-              Built for how you actually watch.
-            </h2>
-          </div>
-
-          <div className="mt-14 grid gap-6 md:grid-cols-4">
-            {/* privacy */}
-            <article className="flex flex-col rounded-3xl border border-border bg-surface p-8 md:col-span-2">
-              <h3 className="text-2xl font-extrabold tracking-tight">Private by design</h3>
-              <p className="mt-3 text-[15px] leading-6 text-muted">
-                Choose Hybrid sync for server-side features, or Strict E2EE where your server can never read your
-                library.
+        <section id="self-host" className="scroll-mt-[72px] border-t border-border bg-surface">
+          <div className={`${wrap} grid gap-x-20 gap-y-10 py-20 lg:grid-cols-[1fr_1.35fr] lg:py-28`}>
+            <div>
+              <h2 className={h2}>Or run it yourself for $0</h2>
+              <p className={`mt-6 ${body}`}>
+                The same app and server on your own machine, with no feature held back. The code is free software under the
+                GNU AGPL v3. You need Docker and a domain that points to the machine. The first start builds the server, which
+                needs 8 GB of memory and takes a while.
               </p>
-              <div className="mt-8 grid gap-3 sm:grid-cols-2">
-                <div className="rounded-2xl border-[1.5px] border-accent bg-surface2 p-4">
-                  <div className="flex items-center justify-between">
-                    <span className="flex items-center gap-2 text-[17px] font-extrabold">
-                      <Lock aria-hidden className="size-5 text-accent" strokeWidth={2.2} /> Hybrid
-                    </span>
-                    <span className="rounded-full bg-accent/15 px-2.5 py-1 text-[10px] font-bold text-accent">
-                      Selected
-                    </span>
-                  </div>
-                  <p className="mt-3 text-[13px] leading-[19px] text-muted">
-                    Server keeps encrypted credentials; library stays readable for webhooks.
-                  </p>
-                </div>
-                <div className="rounded-2xl border border-border bg-surface p-4">
-                  <span className="flex items-center gap-2 text-[17px] font-extrabold">
-                    <EyeOff aria-hidden className="size-5 text-muted" strokeWidth={2.2} /> Strict E2EE
-                  </span>
-                  <p className="mt-3 text-[13px] leading-[19px] text-muted">
-                    Everything is encrypted on-device. Server connectors and addons pause.
-                  </p>
-                </div>
+              <div className="mt-8">
+                <ButtonLink href={SELF_HOST_DOCS_URL} variant="outline">
+                  Read the self-hosting guide
+                </ButtonLink>
               </div>
-              <p className="mt-6 text-[13px] text-muted">Cookies never leave the WebView or browser tab.</p>
-            </article>
-
-            {/* matching */}
-            <article className="flex flex-col rounded-3xl border border-border bg-surface p-7">
-              <span className="flex size-11 items-center justify-center rounded-xl bg-accent/15 text-accent">
-                <Sparkles aria-hidden className="size-5" strokeWidth={2.2} />
-              </span>
-              <h3 className="mt-6 text-[22px] font-extrabold tracking-tight">Smart matching</h3>
-              <p className="mt-3 text-sm leading-[22px] text-muted">
-                Titles, episodes and progress resolve to one entry. Add your own TMDB key, or use keyless Wikidata, TVmaze and Wikipedia data.
-              </p>
-              <ul className="mt-auto space-y-3 pt-6 text-[13px] font-semibold">
-                {[
-                  ['Harbor Lights', 0],
-                  ['The Long Orbit', 1],
-                ].map(([title, seed]) => (
-                  <li key={title as string} className="flex items-center gap-3">
-                    <Poster seed={seed as number} className="h-8 w-6 rounded-md" />
-                    <span className="truncate">{title as string}</span>
-                    <Check aria-hidden className="ml-auto size-4 text-good" strokeWidth={2.6} />
-                  </li>
-                ))}
-              </ul>
-            </article>
-
-            {/* everywhere */}
-            <article className="flex flex-col rounded-3xl border border-border bg-surface p-7">
-              <span className="flex size-11 items-center justify-center rounded-xl bg-accent/15 text-accent">
-                <MonitorSmartphone aria-hidden className="size-5" strokeWidth={2.2} />
-              </span>
-              <h3 className="mt-6 text-[22px] font-extrabold tracking-tight">Everywhere you watch</h3>
-              <p className="mt-3 text-sm leading-[22px] text-muted">
-                One account, native apps and integrations that meet you where you already are.
-              </p>
-              <div className="mt-auto grid grid-cols-2 gap-2.5 pt-6">
-                {[
-                  [Smartphone, 'iOS & Android'],
-                  [Globe, 'Web app'],
-                  [Plug, 'Stremio addon'],
-                  [Server, 'Jellyfin · Plex'],
-                ].map(([Icon, label]) => {
-                  const I = Icon as typeof Smartphone;
-                  return (
-                    <span
-                      key={label as string}
-                      className="flex h-9 items-center gap-1.5 rounded-full bg-surface2 px-2.5 text-[11px] font-semibold"
-                    >
-                      <I aria-hidden className="size-3.5 shrink-0 text-accent" strokeWidth={2.2} />
-                      <span className="truncate">{label as string}</span>
-                    </span>
-                  );
-                })}
-              </div>
-            </article>
-
-            {/* import */}
-            <article className="flex flex-col rounded-3xl border border-border bg-surface p-7">
-              <span className="flex size-11 items-center justify-center rounded-xl bg-accent/15 text-accent">
-                <FileDown aria-hidden className="size-5" strokeWidth={2.2} />
-              </span>
-              <h3 className="mt-6 text-[22px] font-extrabold tracking-tight">Import &amp; export</h3>
-              <p className="mt-3 text-sm leading-[22px] text-muted">
-                Bring in history from files and other trackers. Take it back out whenever you want.
-              </p>
-              <ul className="mt-auto space-y-3 pt-6 text-[13px] font-semibold">
-                <li className="flex items-center gap-2.5">
-                  <FileUp aria-hidden className="size-4 text-accent" strokeWidth={2.2} /> Export library JSON
-                </li>
-                <li className="flex items-center gap-2.5">
-                  <CloudDownload aria-hidden className="size-4 text-accent" strokeWidth={2.2} /> Import watch history
-                </li>
-              </ul>
-            </article>
-
-            {/* continue */}
-            <article className="rounded-3xl border border-border bg-surface p-8 md:col-span-2">
-              <h3 className="text-2xl font-extrabold tracking-tight">One continue-watching shelf</h3>
-              <p className="mt-3 text-[15px] text-muted">Your real progress, not a stale bookmark in one app.</p>
-              <div className="mt-8 grid gap-3 sm:grid-cols-3">
-                {continueItems.map(([title, sub, pct, source, seed]) => (
-                  <div key={title} className="rounded-2xl bg-surface2 p-3">
-                    <div className="flex gap-3">
-                      <Poster seed={seed} className="h-[58px] w-[42px] shrink-0" />
-                      <div className="min-w-0">
-                        <p className="text-[10px] font-bold tracking-wider text-accent uppercase">{source}</p>
-                        <p className="mt-1 text-[13px] font-bold leading-tight">{title}</p>
-                      </div>
-                    </div>
-                    <p className="mt-3 truncate text-[11px] text-muted">{sub}</p>
-                    <div className="mt-2.5 h-1 overflow-hidden rounded-full bg-border">
-                      <div className="h-full rounded-full bg-accent" style={{ width: `${pct}%` }} />
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </article>
-
-            {/* self-host */}
-            <article className="flex flex-col rounded-3xl border border-border bg-surface p-7">
-              <span className="flex size-11 items-center justify-center rounded-xl bg-accent/15 text-accent">
-                <Server aria-hidden className="size-5" strokeWidth={2.2} />
-              </span>
-              <h3 className="mt-6 text-[22px] font-extrabold tracking-tight">Self-hosted, yours</h3>
-              <p className="mt-3 text-sm leading-[22px] text-muted">
-                One Docker Compose stack: Postgres, the GraalVM server and Caddy. Run it on a spare box.
-              </p>
-              <code className="mt-auto inline-flex h-12 items-center overflow-hidden rounded-xl border border-border bg-[#0F0F12] px-3.5 font-mono text-[11px] font-semibold whitespace-nowrap text-accent">
-                $ docker compose up -d --build
+            </div>
+            <pre className="self-start overflow-x-auto rounded-2xl border border-border bg-bg p-6 font-mono text-sm leading-8 sm:p-8 sm:text-base sm:leading-9">
+              <code>
+                {GITHUB_URL ? (
+                  <>
+                    git clone {GITHUB_URL}.git scrosync && cd scrosync{'\n'}
+                  </>
+                ) : null}
+                <span className="text-muted"># writes passwords and keys to .env</span>
+                {'\n'}./scripts/init-env.sh scrosync.example.com{'\n\n'}
+                <span className="text-muted"># starts everything</span>
+                {'\n'}docker compose up -d
               </code>
-            </article>
+            </pre>
           </div>
-        </div>
-      </section>
+        </section>
 
-      {/* integrations */}
-      <section id="integrations" className="border-t border-border">
-        <div className="mx-auto max-w-[1440px] px-6 py-24 lg:px-24">
-          <div className="text-center">
-            <Eyebrow center>Integrations</Eyebrow>
-            <h2 className="mt-5 text-3xl font-extrabold tracking-tight sm:text-[44px]">
-              Works with the services you already use.
-            </h2>
+        <section className="border-t border-border">
+          <div className={`${wrap} grid gap-x-20 gap-y-10 py-20 lg:grid-cols-[1fr_1.9fr] lg:py-32`}>
+            <h2 className={h2}>Before you sign up</h2>
+            <Faq items={FAQ} />
           </div>
-          <div className="mt-14 space-y-9">
-            <div>
-              <p className="text-[12px] font-bold tracking-[0.14em] text-accent uppercase">Streaming services</p>
-              <div className="mt-4 flex flex-wrap gap-3">
-                {services.map((name) => (
-                  <Pill key={name} dot="#F5B841" className="h-11 px-5 text-[15px]">
-                    {name}
-                  </Pill>
-                ))}
-              </div>
-            </div>
-            <div>
-              <p className="text-[12px] font-bold tracking-[0.14em] text-accent uppercase">
-                Players, media servers &amp; trackers
-              </p>
-              <div className="mt-4 flex flex-wrap gap-3">
-                {players.map((name) => (
-                  <Pill
-                    key={name}
-                    dot={['Stremio', 'Jellyfin', 'Plex', 'Emby'].includes(name) ? '#4ADE80' : '#F5B841'}
-                    className="h-11 px-5 text-[15px]"
-                  >
-                    {name}
-                  </Pill>
-                ))}
-              </div>
-            </div>
-          </div>
-          <p className="mt-10 text-center text-sm text-muted">
-            Read-only adapters · Passwords never stored · No header spoofing · Duplicate plays merged
-          </p>
-        </div>
-      </section>
-
-      {/* CTA */}
-      <section id="get-started" className="mx-auto max-w-[1440px] px-6 pb-20 lg:px-24">
-        <div className="relative overflow-hidden rounded-[32px] border border-border bg-surface px-6 py-16 text-center sm:py-20">
-          <div aria-hidden className="absolute left-1/2 top-0 size-[460px] -translate-x-1/2 -translate-y-1/3 rounded-full bg-accent/[0.12] blur-3xl" />
-          <div className="relative">
-            <h2 className="text-3xl font-extrabold tracking-tight sm:text-[50px]">
-              Bring your watch history home.
-            </h2>
-            <p className="mx-auto mt-5 max-w-[640px] text-base text-muted sm:text-lg">
-              Self-host ScroSync on your own hardware and keep every service in step — on your terms.
-            </p>
-            <div className="mt-9 flex flex-col items-center justify-center gap-3 sm:flex-row">
-              <ButtonLink href={DOCS_URL} icon={Rocket}>
-                Self-host ScroSync
-              </ButtonLink>
-              <ButtonLink href={DOCS_URL} variant="outline" icon={ArrowUpRight}>
-                Read the docs
-              </ButtonLink>
-            </div>
-            <div className="mt-7">
-              <CodePill>$ docker compose up -d --build</CodePill>
-            </div>
-          </div>
-        </div>
-      </section>
-
-      {/* footer */}
-      <footer className="border-t border-border">
-        <div className="mx-auto grid max-w-[1440px] gap-12 px-6 py-14 lg:grid-cols-[1fr_auto] lg:px-24">
-          <div>
-            <div className="flex items-center gap-3">
-              <span className="flex size-8 items-center justify-center rounded-lg bg-accent text-onaccent">
-                <RefreshCw aria-hidden className="size-4" strokeWidth={2.6} />
-              </span>
-              <span className="text-xl font-extrabold">ScroSync</span>
-            </div>
-            <p className="mt-4 text-sm text-muted">One watch history. Every screen.</p>
-          </div>
-          <div className="grid grid-cols-2 gap-10 text-sm sm:grid-cols-3">
-            <div>
-              <p className="text-[11px] font-bold tracking-[0.14em] text-accent uppercase">Product</p>
-              <ul className="mt-4 space-y-2.5 text-muted">
-                <li>
-                  <a href="#features" className="hover:text-text">
-                    Features
-                  </a>
-                </li>
-                <li>
-                  <a href="#how" className="hover:text-text">
-                    How it works
-                  </a>
-                </li>
-                <li>
-                  <a href="#integrations" className="hover:text-text">
-                    Integrations
-                  </a>
-                </li>
-                <li>
-                  <a href="#privacy" className="hover:text-text">
-                    Privacy
-                  </a>
-                </li>
-                <li>
-                  <a href="/pricing" className="hover:text-text">
-                    Pricing
-                  </a>
-                </li>
-              </ul>
-            </div>
-            <div>
-              <p className="text-[11px] font-bold tracking-[0.14em] text-accent uppercase">Docs</p>
-              <ul className="mt-4 space-y-2.5 text-muted">
-                <li>
-                  <a href={DOCS_URL} className="hover:text-text">
-                    Getting started
-                  </a>
-                </li>
-                <li>
-                  <a href={DOCS_URL} className="hover:text-text">
-                    Integrations
-                  </a>
-                </li>
-                <li>
-                  <a href={DOCS_URL} className="hover:text-text">
-                    SVOD adapters
-                  </a>
-                </li>
-                <li>
-                  <a href={DOCS_URL} className="hover:text-text">
-                    Mobile E2E
-                  </a>
-                </li>
-              </ul>
-            </div>
-            <div>
-              <p className="text-[11px] font-bold tracking-[0.14em] text-accent uppercase">Community</p>
-              <ul className="mt-4 space-y-2.5 text-muted">
-                <li>
-                  <a href={GITHUB_URL} target="_blank" rel="noreferrer" className="hover:text-text">
-                    GitHub
-                  </a>
-                </li>
-                <li>
-                  <a href={`${GITHUB_URL}/issues`} target="_blank" rel="noreferrer" className="hover:text-text">
-                    Issues
-                  </a>
-                </li>
-                <li>
-                  <a href={`${GITHUB_URL}/releases`} target="_blank" rel="noreferrer" className="hover:text-text">
-                    Releases
-                  </a>
-                </li>
-                <li>
-                  <a href={`${GITHUB_URL}/blob/main/LICENSE`} target="_blank" rel="noreferrer" className="hover:text-text">
-                    License
-                  </a>
-                </li>
-                <li>
-                  <a href={SPONSORS_URL} target="_blank" rel="noreferrer" className="hover:text-accent">
-                    Sponsor on GitHub
-                  </a>
-                </li>
-              </ul>
-            </div>
-          </div>
-        </div>
-        <div className="mx-auto flex max-w-[1440px] flex-col gap-3 border-t border-border px-6 py-6 text-xs text-muted lg:px-24">
-          <div className="flex flex-wrap items-center gap-4">
-            <img
-              src="/tmdb-logo.png"
-              alt="TMDB"
-              width={154}
-              height={20}
-              loading="lazy"
-            />
-            <span>
-              This application uses TMDB and the TMDB APIs but is not endorsed, certified, or otherwise approved by TMDB.
-            </span>
-          </div>
-          <p>
-            TV data from{' '}
-            <a href="https://www.tvmaze.com/" target="_blank" rel="noreferrer" className="underline hover:text-text">
-              TVmaze
-            </a>{' '}
-            is licensed under{' '}
-            <a
-              href="https://creativecommons.org/licenses/by-sa/4.0/"
-              target="_blank"
-              rel="noreferrer"
-              className="underline hover:text-text"
-            >
-              CC BY-SA 4.0
-            </a>
-            . Wikipedia summaries are licensed under CC BY-SA 4.0. Data from{' '}
-            <a href="https://www.wikidata.org/" target="_blank" rel="noreferrer" className="underline hover:text-text">
-              Wikidata
-            </a>{' '}
-            is CC0. Metadata and artwork are cached on-device for display only and purged within TMDB&apos;s 6-month limit.
-          </p>
-          © 2026 ScroSync · Watch sync, self-hosted or hosted
-        </div>
-      </footer>
-    </main>
+        </section>
+      </main>
+      <SiteFooter />
+    </>
   );
 }

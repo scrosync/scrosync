@@ -7,7 +7,6 @@ import { Manrope_400Regular, Manrope_500Medium, Manrope_600SemiBold, Manrope_700
 import { Uniwind } from 'uniwind';
 import { ServicesProvider, useLive } from '@/storage/ServicesProvider';
 import { SvodHost } from '@/bridge/SvodHost';
-import { HostedTmdbGate } from '@/components/HostedTmdbGate';
 import { ToastProvider, useTheme } from '@/components/ui';
 
 void SplashScreen.preventAutoHideAsync();
@@ -37,12 +36,10 @@ export default function RootLayout() {
       <ServicesProvider>
         <ThemeSync />
         <ToastProvider>
-          <HostedTmdbGate>
-            {/* Every screen draws its own header (components/ui Screen). */}
-            <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: t.bg } }} />
-            <StatusBar style={t.mode === 'dark' ? 'light' : 'dark'} />
-            <SvodHost />
-          </HostedTmdbGate>
+          {/* Every screen draws its own header (components/ui Screen). */}
+          <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: t.bg } }} />
+          <StatusBar style={t.mode === 'dark' ? 'light' : 'dark'} />
+          <SvodHost />
         </ToastProvider>
       </ServicesProvider>
     </ThemeProvider>

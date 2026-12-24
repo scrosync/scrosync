@@ -3,6 +3,7 @@ import { Pressable, View } from 'react-native';
 import { PROVIDERS } from '@scrosync/adapters';
 import { resolveReview, type ReviewEntry } from '@scrosync/resolver';
 import { Button, Card, Divider, Empty, Icon, Poster, Progress, Row, Screen, Txt, goBack, useTheme } from '@/components/ui';
+import { errorText } from '@/lib/errors';
 import { timeZone, useLive, useServices } from '@/storage/ServicesProvider';
 import { makeResolver } from '@/svod/sources';
 
@@ -24,7 +25,7 @@ export default function Review() {
       await resolveReview(await makeResolver(s), s.library, s.store, key, tmdbId, timeZone);
       setError(null);
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      setError(errorText(e));
     } finally {
       setBusy(null);
     }
@@ -45,7 +46,7 @@ export default function Review() {
   const done = total.current - all.length;
   return (
     <Screen back="You" title="Match review">
-      <Txt tone="muted">These titles from your streaming services matched more than one TMDB entry or matched only loosely. Pick the right one; every play of it is updated.</Txt>
+      <Txt tone="muted">These titles from your streaming services matched more than one entry or matched only loosely. Pick the right one; every play of it is updated.</Txt>
       {error ? <Txt tone="danger">{error}</Txt> : null}
       {list.length > 0 ? (
         <Row className="flex-nowrap">

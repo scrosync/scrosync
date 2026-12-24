@@ -4,6 +4,7 @@ import { Stack, useLocalSearchParams } from 'expo-router';
 import { parseCanonicalKey, showProgress, type EpisodeMeta } from '@scrosync/core';
 import { Button, Card, Chip, Chips, Divider, Field, Icon, type IconName, ListRow, Loading, PosterHero, Progress, Row, Screen, Section, Sheet, Still, Txt, useTheme, useToast } from '@/components/ui';
 import { EpisodeSheet } from '@/components/title/EpisodeSheet';
+import { OpenInButton } from '@/components/title/OpenInButton';
 import { Facts, PeopleRow, money, useTitleDetails } from '@/components/title/details';
 import { cn } from '@/lib/cn';
 import { STATUS_LABEL, idsOf, shareTitle, stremioUrl, titleOf } from '@/lib/media';
@@ -26,7 +27,7 @@ export default function Item() {
   // Refresh on open: titles from search have no metadata yet, others pick up new episodes and names. Fetched on device.
   useEffect(() => {
     if (parsed?.scheme === 'tmdb' && parsed.season == null && data) {
-      void refreshMetadata(s, key, parsed.kind === 'movie' ? 'movie' : 'tv', Number(parsed.id));
+      void refreshMetadata(s, key, parsed.kind === 'movie' ? 'movie' : 'tv', Number(parsed.id)).catch(() => undefined);
     }
   }, [key, data == null]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -146,6 +147,8 @@ export default function Item() {
           }}
         />
       ) : null}
+
+      <OpenInButton itemKey={key} events={data.events} />
 
       <Row className="flex-nowrap items-stretch gap-2">
         {tiles.map((a) => (

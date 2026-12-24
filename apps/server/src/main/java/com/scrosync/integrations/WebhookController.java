@@ -62,7 +62,8 @@ class WebhookController {
         Hook hook = parsed.get();
         // A shared media server reports every household member; only the configured account counts.
         if (user != null && hook.users().stream().noneMatch(user::equalsIgnoreCase)) return Map.of("status", "IGNORED_USER");
-        var key = resolver.resolve(hook.ids());
+        if (scrobbles.ignores(owner)) return Map.of("status", "IGNORED_E2EE");
+        var key = resolver.resolve(owner, hook.ids());
         if (key.isEmpty()) return Map.of("status", "UNRESOLVED");
         var result = hook.rate()
                 ? scrobbles.rate(owner, key.get(), hook.rating())

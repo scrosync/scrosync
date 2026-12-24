@@ -2,6 +2,7 @@
   "name": "@scrosync/extension",
   "version": "0.1.0",
   "private": true,
+  "license": "AGPL-3.0-only",
   "type": "module",
   "scripts": {
     "build": "bun build.mjs",
@@ -9,6 +10,7 @@
     "build:firefox": "bun build.mjs firefox",
     "build:safari": "bun build.mjs safari",
     "build:all": "bun build.mjs all",
+    "package": "bun build.mjs package",
     "safari:project": "sh ./safari.sh",
     "test": "vitest run",
     "typecheck": "tsc -p ."

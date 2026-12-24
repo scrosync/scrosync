@@ -1,11 +1,12 @@
 import { useState } from 'react';
-import { Pressable, ScrollView, View } from 'react-native';
+import { Linking, Pressable, ScrollView, View } from 'react-native';
 import { router } from 'expo-router';
 import { calendar, showKeyOf, upNext } from '@scrosync/core';
 import { PROVIDERS } from '@scrosync/adapters';
 import { signedOutProviders } from '@/svod/sync';
 import { Artwork, Avatar, Banner, Button, Card, Divider, Empty, ListRow, Loading, Poster, Progress, Screen, Section, Txt, useToast } from '@/components/ui';
 import { EpisodeSheet } from '@/components/title/EpisodeSheet';
+import { openInLabel, useOpenIn } from '@/components/title/OpenInButton';
 import { idsOf, titleOf } from '@/lib/media';
 import { today, useLibrary, useLive, useServices } from '@/storage/ServicesProvider';
 
@@ -18,13 +19,18 @@ export default function Home() {
   const pending = useLive((x) => x.store.outboxSize());
   const signedOut = useLive((x) => signedOutProviders(x));
   const review = useLive((x) => x.store.allDocs('match_review').then((d) => d.length));
-  if (!data) return <Loading />;
   const now = today();
-  const watching = data.states
+  const watching = (data?.states ?? [])
     .filter((x) => x.status === 'in_progress' && x.maxProgressPct != null && x.maxProgressPct < 100)
     .sort((a, b) => (b.lastWatchedAt ?? '').localeCompare(a.lastWatchedAt ?? ''))
     .slice(0, 10);
-  const next = upNext(data.states, data.meta, { today: now }).slice(0, 20);
+  const next = data ? upNext(data.states, data.meta, { today: now }).slice(0, 20) : [];
+  // Services that report history without progress never have a half-watched title, so the next episode leads instead.
+  const hero = watching[0];
+  const lead = hero ? undefined : next[0];
+  const heroKey = hero?.canonicalKey ?? lead?.showKey;
+  const service = useOpenIn(heroKey, data?.events);
+  if (!data) return <Loading />;
   const week = calendar(data.states, data.meta, now, 7);
   const open = (key: string) => router.push({ pathname: '/item/[key]', params: { key } });
   const posterOf = (key: string) => data.meta.get(showKeyOf(key) ?? key)?.posterPath;
@@ -44,9 +50,10 @@ export default function Home() {
     </View>
   );
 
-  const hero = watching[0];
-  const nothing = watching.length === 0 && next.length === 0;
-  const heroNext = hero ? next.find((e) => e.showKey === hero.canonicalKey) : undefined;
+  const heroShow = showKeyOf(heroKey ?? '') ?? heroKey;
+  // Not when an older episode was skipped: the card then stays on the half-watched one.
+  const heroNext = next.find((e) => e.showKey === heroKey || `${e.showKey}:s${e.next.season}:e${e.next.episode}` === heroKey);
+  const rows = next.filter((e) => e.showKey !== heroShow);
   const dayLabel = (d: string) =>
     d === now
       ? 'Today'
@@ -64,8 +71,8 @@ export default function Home() {
   };
 
   const markHeroWatched = () => {
-    if (!hero) return;
     if (heroNext) return markNext(heroNext);
+    if (!hero) return;
     const ids = idsOf(hero.canonicalKey, data.meta.get(showKeyOf(hero.canonicalKey) ?? hero.canonicalKey));
     if (!ids) return;
     void s.library.markWatched(ids);
@@ -77,13 +84,21 @@ export default function Home() {
 
   return (
     <Screen header={header} onRefresh={() => void s.sync()} refreshing={s.syncing}>
-      {s.lastError === 'E2EE_LOCKED' ? (
+      {s.lastError?.code === 'E2EE_LOCKED' ? (
         <Banner
           icon="lock-keyhole"
           title="Passphrase needed"
           sub="This account uses Strict E2EE. Enter your passphrase to sync."
           action="Unlock"
           onPress={() => router.push('/settings')}
+        />
+      ) : s.lastError?.code === 'BILLING_REQUIRED' ? (
+        <Banner
+          icon="credit-card"
+          title="Your hosted access has ended"
+          sub="Choose a plan to sync again. Your library stays on this device."
+          action="See plans"
+          onPress={() => router.push('/billing')}
         />
       ) : signedOut && signedOut.length > 0 ? (
         <Banner
@@ -95,7 +110,7 @@ export default function Home() {
           onPress={() => router.push('/providers')}
         />
       ) : s.lastError && pending && pending > 0 ? (
-        <Banner icon="cloud-off" tone="accent" title="Offline" sub={`${s.lastError}. Changes are saved and will sync later.`} />
+        <Banner icon="cloud-off" tone="accent" title="Not synced yet" sub={`${s.lastError.text} Your changes are saved here and sync later.`} />
       ) : null}
 
       {review && review > 0 ? (
@@ -111,7 +126,7 @@ export default function Home() {
         </Card>
       ) : null}
 
-      {nothing ? (
+      {!heroKey ? (
         <Empty
           art="empty-home"
           title="Nothing to watch yet"
@@ -126,37 +141,39 @@ export default function Home() {
         </Empty>
       ) : (
         <>
-          {hero ? (
-            <Artwork
-              path={posterOf(hero.canonicalKey)}
-              onPress={() => open(hero.canonicalKey)}
-              accessibilityLabel={`Continue ${titleOf(hero.canonicalKey, hero, data.meta)}`}
-              overlay={
-                <>
-                  <Button size="sm" icon="play" label="Resume" onPress={() => open(hero.canonicalKey)} />
-                  <Button size="sm" kind="secondary" icon="check" accessibilityLabel="Mark watched" onPress={markHeroWatched} />
-                </>
-              }
-            >
-              <Txt variant="label" tone="link" weight={600}>CONTINUE</Txt>
-              <Txt variant="hero" tone="white" numberOfLines={1} className="text-[26px] leading-[32px]">{titleOf(hero.canonicalKey, hero, data.meta)}</Txt>
-              <View className="max-w-[52%] gap-1.5">
-                <Txt variant="sub" tone="white" numberOfLines={1}>
-                  {heroNext
-                    ? `S${heroNext.next.season} · E${heroNext.next.episode}${heroNext.next.name ? ` · ${heroNext.next.name}` : ''}`
-                    : `${Math.round(hero.maxProgressPct ?? 0)}% watched`}
-                </Txt>
-                <Progress pct={hero.maxProgressPct ?? 0} />
-              </View>
-            </Artwork>
-          ) : null}
+          <Artwork
+            path={posterOf(heroKey)}
+            onPress={() => open(heroKey)}
+            accessibilityLabel={`${hero ? 'Continue' : 'Next'}: ${titleOf(heroKey, hero, data.meta)}`}
+            overlay={
+              <>
+                {service ? (
+                  <Button size="sm" icon="play" label={service.name} accessibilityLabel={openInLabel(service)} onPress={() => void Linking.openURL(service.url)} />
+                ) : (
+                  <Button size="sm" label="Details" onPress={() => open(heroKey)} />
+                )}
+                <Button size="sm" kind="secondary" icon="check" accessibilityLabel="Mark watched" onPress={markHeroWatched} />
+              </>
+            }
+          >
+            <Txt variant="label" tone="link" weight={600}>{hero ? 'CONTINUE' : 'WATCH NEXT'}</Txt>
+            <Txt variant="hero" tone="white" numberOfLines={1} className="text-[26px] leading-[32px]">{titleOf(heroNext?.showKey ?? heroKey, hero, data.meta)}</Txt>
+            <View className="max-w-[44%] gap-1.5">
+              <Txt variant="sub" tone="white" numberOfLines={1}>
+                {heroNext
+                  ? `S${heroNext.next.season} · E${heroNext.next.episode}${heroNext.next.name ? ` · ${heroNext.next.name}` : ''}`
+                  : `${Math.round(hero?.maxProgressPct ?? 0)}% watched`}
+              </Txt>
+              <Progress pct={hero ? (hero.maxProgressPct ?? 0) : (lead!.progress.watched * 100) / Math.max(1, lead!.progress.aired)} />
+            </View>
+          </Artwork>
 
-          <Section title="Up next" action="All" onAction={() => router.push('/library')} />
-          {next.length === 0 ? (
-            <Empty>Mark an episode watched to start tracking a show.</Empty>
+          {next.length === 0 || rows.length > 0 ? <Section title="Up next" action="All" onAction={() => router.push('/library')} /> : null}
+          {rows.length === 0 ? (
+            next.length > 0 ? null : <Empty>Mark an episode watched to start tracking a show.</Empty>
           ) : (
             <Card padded={false}>
-              {next.map((e, i) => (
+              {rows.map((e, i) => (
                 <View key={e.showKey}>
                   {i > 0 ? <Divider inset={72} /> : null}
                   <View className="flex-row items-center gap-3 px-4 py-3">

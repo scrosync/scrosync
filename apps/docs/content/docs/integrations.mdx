@@ -1,0 +1,167 @@
+---
+title: Integrations
+description: "Scoped tokens, Stremio, Jellyfin, Emby, Plex, mpv, Kodi, trackers and import/export."
+---
+
+# Integrations
+
+All integration URLs carry a **scoped integration token** (You → Integrations, or `POST /api/v1/tokens`).
+A token works for exactly one scope (`STREMIO_ADDON`, `WEBHOOK_JELLYFIN`, `WEBHOOK_PLEX`, `WEBHOOK_EMBY`,
+`SCROBBLE_API`) and can be revoked without touching your password. In **Strict E2EE** mode the server cannot read
+your library, so the Stremio addon, webhooks, scrobble API and server connectors are disabled.
+
+Plays follow the same rules everywhere: a stop at ≥ 80 % counts as watched, reports of the same title within
+5 minutes are one play, and progress pings that moved < 5 % are dropped.
+
+## Stremio addon
+
+Install `https://<server>/stremio/<STREMIO_ADDON token>/manifest.json` (or open
+`stremio://<server>/stremio/<token>/manifest.json`). Catalogs: Continue Watching, Up Next, Watchlist (movies and
+series), and every list with *Show in Stremio* enabled. Items use IMDb ids so Cinemeta fills in details; titles
+without one use `scrosync:tmdb:<id>` served by the addon's own meta resource.
+
+Hooks: `GET /stremio/<token>/player/<type>/<id>/action=start|pause|stop&currentTime=<ms>&duration=<ms>.json` scrobbles
+through the same engine as every other player, and `/library/<type>/<id>/action=libraryAdd|libraryRemove.json`
+mirrors Stremio library changes into the watchlist.
+
+## Stremio library sync
+
+You → Integrations → Stremio shows a code; confirm it at link.stremio.com while signed in to Stremio. Imports
+only fill gaps (precision `unknown`): they never add a play to, or move the time of, a title already watched
+elsewhere. Resume points (`timeOffset`/`duration`) import as in-progress. Two-way sync flags titles already in your
+Stremio library, clears watched flags for titles explicitly unwatched in ScroSync, and pushes the most recent
+in-progress episode as the series' current `video_id`/`timeOffset`/`duration` using cached TMDB episode runtime.
+Stremio stores only one active resume video per series, so per-episode progress beyond that one active episode cannot
+be represented in its state format. Series progress uses Stremio's watched bitfield; a series whose anchor episode no
+longer exists in Cinemeta is skipped rather than guessed.
+Nuvio reads Stremio addons, so the ScroSync Stremio addon works there for catalogs and player hooks; Nuvio's own
+cloud library has no public API equivalent to Stremio's datastore, so native Nuvio library two-way sync is not
+available without Nuvio adding an API.
+
+## Jellyfin
+
+Webhook plugin → *Generic Destination*:
+
+- URL: `https://<server>/api/v1/integrations/webhook/jellyfin/<WEBHOOK_JELLYFIN token>?user=<Jellyfin user name>`
+- Notification types: Playback Start, Playback Progress, Playback Stop, User Data Saved
+- Item types: Movies, Episodes; check *Send All Properties*.
+
+`?user=` keeps other household members out. Server connector (You → Integrations → Jellyfin): base URL,
+an API key, your Jellyfin user id, and a direction (`INBOUND`, `OUTBOUND`, `TWO_WAY`; defaults to `TWO_WAY`).
+Inbound sync imports played items and episode resume positions. Outbound sync marks played (and clears the resume
+point), marks unplayed, and advances episode resume positions. Webhook echoes are ignored for 2 minutes and connector
+push records ignore the server's later copy of the same change, so a pushed play is never counted twice.
+Episode-level conflict rule: when different media servers report different watched timestamps, the latest timestamp
+wins; an older server play never creates another play. Explicit unwatch/manual override still beats older plays.
+Plex uses the same direction model; episode progress is read from `viewOffset`/`duration` and written with
+`/:/progress` where the server supports it. Emby uses the same connector as Jellyfin.
+
+## Emby
+
+Webhooks → add `https://<server>/api/v1/integrations/webhook/emby/<WEBHOOK_EMBY token>?user=<Emby user name>`
+with Playback and *Mark played/unplayed* events.
+
+## Plex
+
+Plex Pass webhooks: `https://<server>/api/v1/integrations/webhook/plex/<WEBHOOK_PLEX token>?user=<Plex account title>`.
+`media.rate` updates your rating.
+
+Without Plex Pass, Tautulli → Notification Agents → Webhook, same URL, JSON data for Playback Start / Pause /
+Resume / Stop / Watched (use the matching `event` value):
+
+```json
+{"source":"tautulli","event":"watched","media_type":"{media_type}","title":"{show_name}",
+ "tmdb_id":"{themoviedb_id}","imdb_id":"{imdb_id}","tvdb_id":"{thetvdb_id}",
+ "season":"{season_num}","episode":"{episode_num}","progress":"{progress_percent}","user":"{username}"}
+```
+
+The server connector signs in with a Plex PIN (You → Integrations → Plex) and needs your server's URL.
+
+## mpv and Kodi
+
+- mpv: `extras/mpv/scrosync.lua` (instructions at the top of the file).
+- Kodi: zip `extras/kodi/service.scrosync` and install from zip; set the server URL and a `SCROBBLE_API` token.
+
+Any other player can call `POST /api/v1/scrobble/{start|pause|stop}` with `Authorization: Bearer <token>` and
+`{"type":"episode","tmdbId":1399,"season":1,"episode":2,"progress":42.5,"source":"myplayer"}` (episodes use the
+**show's** ids). `canonicalKey` or `title` work too.
+
+## Trakt, SIMKL, AniList (two-way)
+
+You → Integrations → Trackers. Trakt and SIMKL use a device code (enter it on their site, then *I've approved
+it*); AniList opens its authorize page and you paste the token it shows. Tokens are stored encrypted. New connections
+default to `TWO_WAY`; the background worker syncs them with the other connections.
+
+- **Trakt:** pulls `/sync/history` (latest watched timestamp per movie/episode) and `/sync/playback` episode
+  progress; pushes new completed plays to `/sync/history` and episode resume points to `/scrobble/pause`.
+- **SIMKL:** checks `/sync/activities` first, then pulls `/sync/all-items` with `date_from` (initial full library
+  once, then incremental via the stored cursor), per-episode watched timestamps and `/sync/playback/episodes`;
+  pushes `/sync/history` and `/scrobble/pause`.
+- **AniList:** pulls `MediaListCollection` progress and maps episodes 1..progress through an exact English/romaji
+  title match into cached TMDB episode coordinates; pushes episode progress. AniList has no per-episode timestamp, so
+  imports fill gaps only and never move an existing timestamp.
+
+Not available in Strict E2EE mode, because the server cannot see your history there. Each needs its client id in the
+server environment. Trakt/SIMKL histories that lack a matching TMDB/IMDB/TVDB id are skipped, not guessed.
+
+## Import and export
+
+You → Import and export, on the device:
+
+- Trakt export JSON (`watched-*.json`, `history-*.json`, `watchlist-*.json`, `ratings-*.json`)
+- Letterboxd export CSV (`diary.csv`, `watched.csv`, `ratings.csv`, `watchlist.csv`)
+- IMDb CSV (ratings or a list); maps `tt` ids on the device with the user's TMDB token, or keyless Wikidata in Hybrid mode
+- MyDramaList CSV (exportMDL or site list export: Title, Status, Episodes watched, Total episodes, Rating, dates).
+  Completed/watching/hold/dropped dramas import watched episodes as season 1 episode rows; plan-to-watch imports as
+  watchlist; ratings attach to the show. Live MDL API sync needs an approved MyDramaList developer key and OAuth
+  redirect (their API access requests are generally declined), so file import is the supported route; Trakt/SIMKL
+  already cover many Asian dramas live.
+- ScroSync JSON (round trip of the local library)
+
+Titles are matched with the same resolver as streaming services; weak matches go to the Match Review inbox.
+`GET /api/v1/export/json` returns the server copy (Hybrid mode only).
+
+## Server configuration
+
+Connections default to two-way (`TWO_WAY`). The server worker reruns due connections periodically
+(`SCROSYNC_INTEGRATION_SYNC_INTERVAL_MS`, default 900000 = 15 minutes; `0` disables; CORE-only processes skip it),
+so changes flow both ways without opening the app. Manual **Sync now** also runs immediately. Hosted expired accounts
+skip scheduled syncs.
+
+| Variable | Purpose |
+| --- | --- |
+| `SCROSYNC_INTEGRATION_SYNC_INTERVAL_MS` | Background sync interval in milliseconds (default 900000; 0 disables). |
+| `SCROSYNC_TRAKT_CLIENT_ID`, `SCROSYNC_TRAKT_CLIENT_SECRET` | Turns on Trakt. Create an app at trakt.tv/oauth/applications. |
+| `SCROSYNC_SIMKL_CLIENT_ID` | Turns on SIMKL. |
+| `SCROSYNC_ANILIST_CLIENT_ID` | Turns on AniList (implicit grant). |
+
+Everything else is in [Self-hosting](/docs/self-hosting).
+
+## Titles and artwork
+
+The app fetches titles and artwork itself. The server never calls a title database. Nobody needs an API key: without
+one the app uses Wikidata, TVmaze and Wikipedia. A free TMDB read access token (Settings → Titles and artwork) adds movie
+posters, cast, trailers and better matches. The app checks the token with TMDB before it saves it. It syncs to the
+user's other devices encrypted with their passphrase. Without a passphrase it stays on the device.
+
+When a title database is busy or unreachable, the app waits and tries again later instead of saving a wrong match.
+Adding a token later matches the titles that had none.
+
+### Metadata compliance, caching and attribution
+
+- **Server copy:** in Hybrid mode the app sends the details of the user's own titles to the server, which needs them for
+  the Stremio addon, trackers and media servers. Each user has their own copy. It is never shown to another user, is
+  deleted after 180 days without a refresh, and is deleted when the user switches to Strict E2EE.
+- **TMDB:** metadata is cached on-device for 24 hours and purged after 180 days. Cached artwork is display-only: the
+  image cache is cleared every 30 days and on sign-out/account deletion. The app shows
+  the TMDB logo and the required notice: “This application uses TMDB and the TMDB APIs but is not endorsed, certified,
+  or otherwise approved by TMDB.” Each user brings their own token; the app contains no shared TMDB key.
+- **TVmaze:** fallback TV data is licensed under CC BY-SA 4.0 (attribution and ShareAlike); the app links back to
+  TVmaze and credits the licence. TVmaze IDs from Wikidata (`P8600`) and episode details/schedules are used for keyless TV details.
+- **Wikipedia:** summaries are fetched from the Wikipedia REST API when a Wikidata sitelink exists and are licensed
+  under CC BY-SA 4.0 (attribution shown in the app).
+- **Wikidata:** data is CC0; attribution is shown for clarity.
+- **OMDb:** not used by ScroSync. OMDb data is CC BY-NC 4.0 and its terms are personal, non-commercial use only,
+  which is incompatible with the paid hosted product.
+- **User data:** sign-out and account deletion clear local metadata, image caches, API keys, E2EE secrets and synced
+  rows on the device; account deletion also removes the server account and cascaded data.

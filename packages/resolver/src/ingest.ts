@@ -69,6 +69,41 @@ export async function ingest(library: Library, store: LocalStore, results: Resol
 }
 
 /**
+ * Tries again to match plays that kept their raw title, e.g. after the user adds a TMDB token. Plays that match for
+ * certain are re-keyed in place and leave Match Review; the rest stay as they are. Returns how many matched.
+ */
+export async function rematch(resolver: Resolver, library: Library, store: LocalStore, timeZone: string): Promise<number> {
+  const items = (await store.all('watch_events'))
+    .filter((e) => !e.canonicalKey && !e.deleted && e.provider && e.providerItemId && e.profileHash && (e.seriesTitle || e.title))
+    .map((e): SvodItem => {
+      const episode = e.mediaType === 'episode';
+      return {
+        provider: e.provider!, providerItemId: e.providerItemId!, profileHash: e.profileHash!, kind: episode ? 'episode' : 'movie',
+        title: e.title ?? e.seriesTitle!, episodeTitle: episode ? e.title : null, seriesTitle: e.seriesTitle, season: e.season, episode: e.episode,
+        // A play does not keep its show's id: group the show's episodes by name, for this run only (resolve keeps nothing).
+        seriesId: episode ? `~${e.seriesTitle ?? e.title}` : null,
+        watchedAt: e.watchedAt, precision: e.timestampPrecision, status: e.status === 'in_progress' ? 'in_progress' : 'completed', progressPct: e.progressPct,
+      };
+    });
+  const done = new Set<string>();
+  for (let i = 0; i < items.length; i += 50) {
+    const chunk = items.slice(i, i + 50);
+    const sure = [
+      ...(await resolver.resolve(chunk.filter((x) => x.kind !== 'episode'))),
+      ...(await resolver.resolve(chunk.filter((x) => x.kind === 'episode'), { keep: false })),
+    ].filter((r) => r.decision === 'auto');
+    await ingest(library, store, sure, timeZone);
+    for (const r of sure) done.add(`${r.item.provider}|${r.item.providerItemId}|${r.item.watchedAt}`);
+  }
+  for (const { key, data } of await store.allDocs<ReviewEntry>('match_review')) {
+    const left = data.items.filter((p) => !done.has(`${p.provider}|${p.providerItemId}|${p.watchedAt}`));
+    if (!left.length) await store.deleteDoc('match_review', key);
+    else if (left.length < data.items.length) await store.putDoc('match_review', key, { ...data, items: left });
+  }
+  return done.size;
+}
+
+/**
  * Match Review decision. With a TMDB id: the mapping is saved (and shared in Hybrid), every pending play of the title is
  * re-keyed in place (same deterministic ids, so no duplicates). Without one: the plays keep their raw title.
  */

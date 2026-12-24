@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { SvodItem } from '@scrosync/adapters';
 import { Library, LocalStore, type Mapping } from '@scrosync/core';
 import { nodeDriver } from '../../core/test/nodeDriver';
-import { AUTO_ACCEPT, REVIEW, Resolver, ingest, matchEpisode, resolveReview, normalize, score, type SearchHit, type TitleDetails, type TmdbSource } from '../src';
+import { AUTO_ACCEPT, REVIEW, Resolver, ingest, matchEpisode, rematch, resolveReview, normalize, score, type SearchHit, type TitleDetails, type TmdbSource } from '../src';
 
 // Synthetic TMDB catalogue (ids are real-looking but the data is hand-written).
 const CATALOG: Record<string, SearchHit[]> = {
@@ -184,6 +184,38 @@ describe('ingest', () => {
     expect(events).toHaveLength(1);
     expect(events[0]!.tmdbId).toBe(8002);
     expect((await store.get('canonical_media_state', 'movie:tmdb:8002'))?.playCount).toBe(1);
+  });
+
+  it('matches plays stored without a token once a source is available, in place', async () => {
+    const store = await new LocalStore(nodeDriver()).init();
+    const library = new Library(store);
+    const plays = [
+      item({ providerItemId: 'm', title: 'The Matrix' }),
+      item({ providerItemId: 'e', kind: 'episode', title: 'Return', seriesTitle: 'Synthetic Show', seriesId: 's', season: 2, episode: 1, episodeTitle: 'Return' }),
+      item({ providerItemId: 'u', title: 'Nobody Knows This One' }),
+    ];
+    const none: TmdbSource = { search: async () => [], details: async () => null };
+    await ingest(library, store, await new Resolver({ l1: memoryL1().cache, l3: none }).resolve(plays), 'UTC');
+    expect((await store.all('watch_events')).every((e) => !e.canonicalKey)).toBe(true);
+
+    const l1 = memoryL1();
+    expect(await rematch(new Resolver({ l1: l1.cache, l3: tmdb().source }), library, store, 'UTC')).toBe(2);
+    const events = await store.all('watch_events');
+    expect(events).toHaveLength(3);
+    expect(events.map((e) => e.canonicalKey ?? null).sort()).toEqual(['movie:tmdb:603', null, 'show:tmdb:5000:s2:e1'].sort());
+    // The movie's id is its own, so its mapping is kept; the episode's show id is unknown, so nothing is kept for it.
+    expect([...l1.map.keys()]).toEqual(['netflix|m']);
+  });
+
+  it('a play matched again leaves Match Review', async () => {
+    const store = await new LocalStore(nodeDriver()).init();
+    const library = new Library(store);
+    await ingest(library, store, await new Resolver({ l1: memoryL1().cache, l3: tmdb().source }).resolve([item({ providerItemId: 't', title: 'Twins' })]), 'UTC');
+    expect(await store.getDoc('match_review', 'netflix|t')).toBeDefined();
+    const one: TmdbSource = { search: async () => [{ tmdbId: 8002, mediaType: 'movie', title: 'Twins', year: 2026 }], details: async () => null };
+    expect(await rematch(new Resolver({ l1: memoryL1().cache, l3: one }), library, store, 'UTC')).toBe(1);
+    expect(await store.allDocs('match_review')).toEqual([]);
+    expect((await store.all('watch_events'))[0]!.canonicalKey).toBe('movie:tmdb:8002');
   });
 
   it('keeping a title unmatched just clears it from the inbox', async () => {

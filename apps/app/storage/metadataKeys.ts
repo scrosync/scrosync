@@ -82,9 +82,19 @@ export async function syncMetadataKeys(s: Services): Promise<void> {
   }
 }
 
-/** Saves the TMDB token on this device and tries to sync it immediately when the passphrase is unlocked. */
+/** Asks TMDB whether it accepts the token, so a typo is caught here instead of breaking search later. */
+async function checkTmdbToken(token: string): Promise<void> {
+  if (/^[0-9a-f]{32}$/i.test(token)) throw new Error('This is the short TMDB API key. Copy the longer "API Read Access Token" from the same page.');
+  const res = await fetch('https://api.themoviedb.org/3/authentication', { headers: { Authorization: `Bearer ${token}`, Accept: 'application/json' } }).catch(() => null);
+  if (res?.ok) return;
+  if (res?.status === 401) throw new Error('TMDB does not accept this token. Copy the whole "API Read Access Token" and try again.');
+  throw new Error('TMDB could not be reached to check this token. Nothing was saved. Try again in a few minutes.');
+}
+
+/** Checks and saves the TMDB token on this device, then syncs it when the passphrase is unlocked. Null removes it. */
 export async function saveTmdbToken(s: Services, value: string | null): Promise<void> {
-  const clean = value?.trim() ? value.trim() : null;
+  const clean = value?.replace(/\s+/g, '') || null;
+  if (clean) await checkTmdbToken(clean);
   await secrets.set(TMDB_TOKEN, clean);
   await s.store.setMeta(DIRTY, '1');
   await bump(s);

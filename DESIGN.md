@@ -11,6 +11,7 @@ the marketing site implementation lives in [`apps/web`](apps/web).
 - **Direction:** Cinema Dark — near-black canvas, poster-first, one amber accent.
 - **Type:** Manrope everywhere (400–800). JetBrains Mono for code snippets.
 - **Shape:** Cards 24 px radius, controls/chips pill, posters 16 px, 8 px grid.
+- **Logo:** play button cut into three rows (FigCraft Logo page, option E), ink on amber. Every icon file is made from it.
 - **Iconography:** Lucide, 2.0 px stroke (2.4 active).
 - **Motion:** Quiet. Hover states and scroll reveals only; no decorative animation.
 
@@ -35,35 +36,35 @@ the marketing site implementation lives in [`apps/web`](apps/web).
 
 | Path | Repo | What it is |
 | --- | --- | --- |
-| `design/figcraft/` | `scrosync-figcraft` (nested repo) | FigCraft master, app screens, landing page boards, exports. |
+| `design/figcraft/` | private design repo | FigCraft master, app screens, landing page boards, logo options, exports. |
 | `apps/web/` | main repo | Next.js + Tailwind landing page implementing the FigCraft landing design. |
-| `docs/` | `scrosync-docs` (nested repo) | Fumadocs documentation site, old markdown docs and AI notes (graft map). |
+| `apps/docs/` | main repo | Fumadocs documentation site. |
 | `apps/app/` | main repo | Expo / React Native app (iOS, Android, web). |
 | `apps/extension/` | main repo | Browser extension adapters. |
 | `apps/server/` | main repo | Spring Boot server. |
-| `.opencode/AGENTS.md` | main repo | Agent rules. |
 | `DESIGN.md` | main repo | This file. |
 
 ## Landing page
 
-The approved landing page design is **Landing** page in `scrosync-design.figcraft`:
+The landing page in `apps/web` is ahead of the FigCraft boards `L1 · Desktop landing` and `L2 · Mobile landing`. The code
+is the current design; redraw the boards from it before using them again. What changed:
 
-- `L1 · Desktop landing` — 1440 × 5100 board: nav, hero with phone mockup, services strip,
-  how it works, app showcase, bento features, integrations, CTA, footer.
-- `L2 · Mobile landing` — 390 × 3560 board.
-
-It is implemented in `apps/web` with Next.js, Tailwind CSS v4 and Lucide icons. Links to
-documentation use `NEXT_PUBLIC_DOCS_URL` (defaults to `/docs`).
+- Screenshots of the real app replace the drawn phones. They live in `apps/web/assets/shots` and show an invented
+  library: never use real titles or a real account.
+- No small labels above headings, no numbered cards, no icon cards. Sections are divided by lines and by `surface`.
+- Every claim is something the app does today. `SERVICES` and `SYNC` in `apps/web/app/page.tsx` must match
+  `apps/docs/content/docs/svod.mdx` and `apps/docs/content/docs/integrations.mdx`.
+- Prices are in `apps/web/lib/site.ts`. Addresses, the legal name and the contact address come from the environment
+  (`apps/web/.env.example`); the production build stops when one is missing.
 
 ## App UI spec
 
-The app screen contract remains in `design/figcraft/SPEC.md` and approved decisions in
-`design/figcraft/DECISIONS.md`.
+The app screen contract (`SPEC.md`) and approved decisions (`DECISIONS.md`) live in the private design repository.
 
 ## Commands
 
 ```bash
-# design repo (from design/figcraft)
+# private design repo (from design/figcraft)
 python3 build.py                 # rebuild scrosync-design.figcraft + exports/<page>/*.png
 python3 build.py --only landing  # rebuild only the landing boards into exports/_scratch/landing/
 
@@ -71,6 +72,5 @@ python3 build.py --only landing  # rebuild only the landing boards into exports/
 bun run --filter @scrosync/web dev     # landing page
 bun run --filter @scrosync/web build
 
-# docs repo (from docs)
-bun run dev                      # Fumadocs docs site
+bun run --filter @scrosync/docs dev    # Fumadocs docs site
 ```

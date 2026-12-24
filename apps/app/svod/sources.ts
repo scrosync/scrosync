@@ -2,6 +2,7 @@ import * as z from 'zod';
 import { MappingSchema, type Mapping } from '@scrosync/core';
 import { Resolver, type MappingCache, type RemoteCatalog, type SearchHit, type TmdbSource } from '@scrosync/resolver';
 import type { Services } from '@/storage/services';
+import { patiently } from '@/lib/metadataRetry';
 import { findTitle, refreshMetadata, searchTitleResults } from '@/storage/metadata';
 import { TMDB_TOKEN } from '@/storage/metadataKeys';
 import { secrets } from '@/storage/secrets';
@@ -50,14 +51,23 @@ export const serverCatalog = (s: Services): RemoteCatalog => ({
   },
 });
 
-/** L3 runs on this device: TMDB with the user's token, or Wikidata + TVmaze when no token is set. */
-function clientSource(s: Services): TmdbSource {
+/**
+ * L3 runs on this device: TMDB with the user's token, or Wikidata + TVmaze when no token is set.
+ * Lives for one sync: the same lookup is asked once, and a busy database is waited out so no play is stored unmatched for it.
+ */
+function clientSource(s: Services, keyless: boolean): TmdbSource {
+  const asked = new Map<string, Promise<unknown>>();
+  const once = <T>(key: string, lookup: () => Promise<T>): Promise<T> => {
+    if (!asked.has(key)) asked.set(key, patiently(lookup, { tries: 4, maxWaitMs: 60_000 }));
+    return asked.get(key) as Promise<T>;
+  };
   return {
-    async search(q, type, language, year) {
-      return hits(Results.parse(await searchTitleResults(q, type, language, year)), type);
+    search(q, type, language, year) {
+      // The keyless search has no regional variants, so every language gets the same answer.
+      return once(keyless ? `${type}|${q}` : `${type}|${language}|${year ?? ''}|${q}`, async () => hits(Results.parse(await searchTitleResults(q, type, language, year)), type));
     },
     async details(type, id) {
-      const meta = await refreshMetadata(s, `${type === 'movie' ? 'movie' : 'show'}:tmdb:${id}`, type, id);
+      const meta = await once(`${type}#${id}`, () => refreshMetadata(s, `${type === 'movie' ? 'movie' : 'show'}:tmdb:${id}`, type, id));
       return meta && { imdbId: meta.imdbId ?? null, tvdbId: meta.tvdbId ?? null, episodes: meta.episodes };
     },
   };
@@ -74,7 +84,7 @@ export async function makeResolver(s: Services): Promise<Resolver> {
   return new Resolver({
     l1: localMappings(s),
     l2: e2ee ? null : serverCatalog(s),
-    l3: token || !e2ee ? clientSource(s) : none,
+    l3: token || !e2ee ? clientSource(s, !token) : none,
   });
 }
 

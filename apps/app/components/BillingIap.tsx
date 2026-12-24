@@ -8,8 +8,7 @@ import {
 import { Button, Txt } from '@/components/ui';
 import { PlanCard } from '@/components/BillingPlanCard';
 import { IAP_LIFETIME_ID, IAP_MONTHLY_ID } from '@/lib/billing';
-
-const errText = (e: unknown) => (e instanceof Error ? e.message : String(e));
+import { errorText } from '@/lib/errors';
 
 /**
  * Native Apple/Google store billing: expo-iap (OpenIAP) buys; our server confirms through IAPKit.
@@ -66,7 +65,7 @@ export function BillingIap({ userId, api, onEntitled }: {
           setError(`Purchase could not be verified${status.reason ? ` (${status.reason})` : ''}.`);
           break;
         case 'failed':
-          setError(errText(status.error));
+          setError(errorText(status.error));
           break;
         default:
           break;
@@ -91,7 +90,7 @@ export function BillingIap({ userId, api, onEntitled }: {
       if (!alive) return;
       setLoaded(true);
       const rejected = results.find((r): r is PromiseRejectedResult => r.status === 'rejected');
-      if (rejected) setError(errText(rejected.reason));
+      if (rejected) setError(errorText(rejected.reason));
     })();
     return () => {
       alive = false;
@@ -131,7 +130,7 @@ export function BillingIap({ userId, api, onEntitled }: {
       await iap.requestPurchase(request);
     } catch (e) {
       setBusy(null);
-      if (!isUserCancelledError(e)) setError(errText(e));
+      if (!isUserCancelledError(e)) setError(errorText(e));
     }
   };
 
@@ -150,7 +149,7 @@ export function BillingIap({ userId, api, onEntitled }: {
       await iap.requestPurchase(request);
     } catch (e) {
       setBusy(null);
-      if (!isUserCancelledError(e)) setError(errText(e));
+      if (!isUserCancelledError(e)) setError(errorText(e));
     }
   };
 
@@ -171,7 +170,7 @@ export function BillingIap({ userId, api, onEntitled }: {
       }
     } catch (e) {
       setBusy(null);
-      setError(errText(e));
+      setError(errorText(e));
     }
   };
 

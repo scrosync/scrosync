@@ -1,0 +1,308 @@
+---
+title: Self-hosting
+description: "Run ScroSync on your own machine with Docker, alone or behind a reverse proxy you already use."
+---
+
+One Docker Compose file runs everything: the web app, the API server, Postgres and OpenBao (the key store that
+encrypts connector credentials). Nothing is held back compared with ScroSync Hosted, and there is no billing code
+active on your server.
+
+## What you need
+
+- Docker with the Compose plugin.
+- A domain name that points to the machine, with ports 80 and 443 open. For a try-out on your own computer,
+  `localhost` works too.
+- 8 GB of memory for the first start, because it compiles the server into a native program. Running it needs far less.
+  If the machine is smaller, build on another one or set `SCROSYNC_SERVER_IMAGE` and `SCROSYNC_WEB_IMAGE` to images
+  you have pushed to a registry.
+
+## Start it
+
+From the root of the repository:
+
+```bash
+./scripts/init-env.sh scrosync.example.com   # writes .env with fresh passwords and keys
+docker compose up -d                         # builds the first time, then starts everything
+curl https://scrosync.example.com/healthz    # {"status":"ok"}
+```
+
+Open `https://scrosync.example.com` and create your account. Caddy gets the HTTPS certificate by itself. With
+`localhost` it uses its own certificate, which your browser warns about once.
+
+After your account exists, you can close sign-up: set `SCROSYNC_REGISTRATION_MODE=CLOSED` in `.env` and run
+`docker compose up -d` again. `INVITE` with `SCROSYNC_INVITE_CODES` lets in people who have a code.
+
+Titles and artwork need no API key. Each user can add a free TMDB token in Settings for posters, search and better
+matching.
+
+### Back it up
+
+Keep all four together. Without the keys the credentials in the database cannot be read:
+
+- `.env`. If `SCROSYNC_EMAIL_PEPPER` changes, nobody can sign in.
+- The `db` volume, for example with `docker compose exec db pg_dump -U scrosync scrosync > scrosync.sql`.
+- The `openbao-data` and `openbao-keys` volumes.
+
+### Update it
+
+```bash
+git pull
+docker compose up -d --build
+```
+
+Database changes run by themselves when the server starts.
+
+## Behind your own reverse proxy
+
+Use the same `docker-compose.yml`. The bundled Caddy then serves plain HTTP on a local port, and your proxy handles
+HTTPS. Set these in `.env`:
+
+```bash
+SCROSYNC_DOMAIN=:80
+HTTP_PORT=127.0.0.1:8080
+HTTPS_PORT=127.0.0.1:8443
+SCROSYNC_TRUSTED_PROXIES=private_ranges
+```
+
+Then send **every path** of your hostname to `http://127.0.0.1:8080`. There is no static folder to serve and no header
+to add. Three rules:
+
+1. The public address must be HTTPS. The sign-in cookie and the local database in the browser need it.
+2. Pass on `Host`, `X-Forwarded-For` and `X-Forwarded-Proto`. Without `X-Forwarded-For` everybody shares one sign-in
+   rate limit.
+3. Allow request bodies of 10 MB, for webhooks with artwork.
+
+`SCROSYNC_TRUSTED_PROXIES=private_ranges` is safe only while port 8080 stays local. Do not open it to the internet.
+Do not use `docker-compose.hosted.yml` here: it turns on billing and locks accounts after 7 days.
+
+**Caddy**
+
+```text
+scrosync.example.com {
+    reverse_proxy 127.0.0.1:8080
+}
+```
+
+**Nginx**
+
+```nginx
+server {
+    listen 443 ssl http2;
+    server_name scrosync.example.com;
+    ssl_certificate     /etc/letsencrypt/live/scrosync.example.com/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/scrosync.example.com/privkey.pem;
+    client_max_body_size 10m;
+
+    location / {
+        proxy_pass http://127.0.0.1:8080;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+    }
+}
+```
+
+**Apache** (`a2enmod ssl proxy proxy_http headers`)
+
+```text
+<VirtualHost *:443>
+    ServerName scrosync.example.com
+    SSLEngine on
+    SSLCertificateFile    /etc/letsencrypt/live/scrosync.example.com/fullchain.pem
+    SSLCertificateKeyFile /etc/letsencrypt/live/scrosync.example.com/privkey.pem
+    ProxyPreserveHost On
+    RequestHeader set X-Forwarded-Proto "https"
+    ProxyPass        / http://127.0.0.1:8080/
+    ProxyPassReverse / http://127.0.0.1:8080/
+</VirtualHost>
+```
+
+**Traefik**: put these labels on the `web` service in a `docker-compose.override.yml`, on the same Docker network as
+Traefik.
+
+```yaml
+services:
+  web:
+    labels:
+      - traefik.enable=true
+      - traefik.http.routers.scrosync.rule=Host(`scrosync.example.com`)
+      - traefik.http.routers.scrosync.entrypoints=websecure
+      - traefik.http.routers.scrosync.tls.certresolver=letsencrypt
+      - traefik.http.services.scrosync.loadbalancer.server.port=80
+```
+
+**HAProxy**
+
+```text
+frontend https
+    bind *:443 ssl crt /etc/ssl/private/scrosync.pem
+    option forwardfor
+    http-request set-header X-Forwarded-Proto https
+    default_backend scrosync
+
+backend scrosync
+    server web 127.0.0.1:8080 check
+```
+
+**Nginx Proxy Manager, Synology, TrueNAS, Unraid**: add one proxy host for `scrosync.example.com` that points to port
+8080 of the machine, with a certificate. When the proxy runs in another container or on another machine, it cannot
+reach `127.0.0.1`: set `HTTP_PORT=8080` and block that port in your firewall for everybody else.
+
+**Cloudflare Tunnel** (no open ports or public address needed)
+
+```yaml
+ingress:
+  - hostname: scrosync.example.com
+    service: http://localhost:8080
+  - service: http_status:404
+```
+
+**Tailscale**
+
+```bash
+tailscale serve --bg 8080     # only your own devices
+tailscale funnel --bg 8080    # the whole internet, on your *.ts.net name
+```
+
+## Platforms without Compose
+
+Cloud Run, Render, Railway, Koyeb and Fly.io run the server image alone. You bring a Postgres database and host the
+static web app somewhere else.
+
+- Build `apps/server/Dockerfile` with `apps/server` as the context. The server listens on `PORT` (default `8080`).
+  The health check is `/healthz`.
+- Set these variables. `LOCAL` keeps the encryption key in the environment instead of in OpenBao, so store them as
+  secrets:
+
+```bash
+SPRING_DATASOURCE_URL=jdbc:postgresql://<host>/<db>?sslmode=require
+SPRING_DATASOURCE_USERNAME=<user>
+SPRING_DATASOURCE_PASSWORD=<password>
+SCROSYNC_KMS_PROVIDER=LOCAL
+SCROSYNC_MASTER_KEY=        # openssl rand -base64 32
+SCROSYNC_EMAIL_PEPPER=      # openssl rand -hex 32
+SCROSYNC_JWT_KEY_B64=       # openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 | openssl base64 -A
+```
+
+- Build the web app with `bun run --filter @scrosync/app build` and host `apps/app/dist` on any static host. Unknown
+  paths must return `/index.html`, and every response needs `Cross-Origin-Opener-Policy: same-origin` and
+  `Cross-Origin-Embedder-Policy: credentialless`.
+- Simplest is one hostname that sends `/api/*` and `/stremio/*` to the server. With two hostnames, set
+  `SCROSYNC_CORS_ALLOWED_ORIGINS=https://app.example.com` on the server and build the app with
+  `EXPO_PUBLIC_SERVER_URL=https://api.example.com`. Both must share the same parent domain, or the browser drops the
+  sign-in cookie.
+- A platform that puts the server to sleep also stops the 15-minute sync with media servers and trackers.
+
+`docker-compose.hosted.yml` is for running the paid service. It has no web container, sets `SCROSYNC_HOSTED=true` and
+needs the payment variables from `.env.example`.
+
+## Prebuilt images
+
+`.github/workflows/images.yml` builds both images and pushes them to the GitHub Container Registry of whoever owns the
+repository, for each `v*` tag. Point `SCROSYNC_SERVER_IMAGE` and `SCROSYNC_WEB_IMAGE` at them to skip the build.
+
+## Keys and accounts
+
+- E-mail addresses are stored encrypted, with an HMAC-SHA256 lookup hash (`SCROSYNC_EMAIL_PEPPER`). Connector and
+  tracker credentials are encrypted with one key per user, and OpenBao encrypts those keys. OpenBao sets itself up on
+  the first start and gives the server a token that can use one key only.
+- Without Compose, the server can also use an OpenBao you already run: set `SCROSYNC_KMS_URL`, `SCROSYNC_KMS_TOKEN` and
+  `SCROSYNC_KMS_TRANSIT_KEY`, and create the key with `bao write -f transit/keys/scrosync-dek derived=true`.
+  `SCROSYNC_KMS_PROVIDER=AWS` uses AWS KMS.
+- To change a `LOCAL` key, set `SCROSYNC_MASTER_KEYS=1:<old>,2:<new>` and `SCROSYNC_ACTIVE_KEY_ID=2`. Each user's key is
+  re-encrypted the next time it is used, so keep the old key in the list.
+- Sign-in and password reset are limited to 30 tries a minute for each address (`SCROSYNC_AUTH_RATE_LIMIT_PER_MINUTE`).
+- Password reset needs an SMTP server. Set `SCROSYNC_SMTP_HOST`, `SCROSYNC_SMTP_USERNAME`, `SCROSYNC_SMTP_PASSWORD` and
+  `SCROSYNC_MAIL_FROM`; reset links point at `SCROSYNC_APP_URL` (compose uses `https://SCROSYNC_DOMAIN`), never at the
+  request's own address. Without SMTP, *Forgot password?* tells the user to ask you. A link works once for 1 hour,
+  each account gets at most 3 emails an hour, and a reset signs out every device.
+- Users delete their account and all server data in Settings.
+- The containers write no logs. Your own proxy may: turn off its access log for this hostname, because Stremio and
+  webhook addresses contain tokens.
+
+## Optional: split core API and connector worker
+
+Run the same image twice with `SCROSYNC_ROLE=CORE` and `SCROSYNC_ROLE=WORKER`. Both need the same
+database, `SCROSYNC_JWT_KEY`, and key-ring configuration. `ALL` (default) keeps everything in one process.
+
+| Role | Serves |
+| --- | --- |
+| `CORE` | `/api/v1/auth/**`, `/api/v1/account/**`, `/api/v1/tokens/**`, `/api/v1/sync/**`, `/api/v1/library/**`, `/api/v1/catalog/**`, `/api/v1/metadata/**`, `/api/v1/export/**`, `/healthz` |
+| `WORKER` | `/api/v1/integrations/**` (servers, trackers, Plex PIN, Stremio link), `/api/v1/integrations/webhook/**`, `/api/v1/scrobble/**`, `/stremio/**`, `/healthz` |
+
+Example two-container compose core/worker (no Caddy, direct ports; put your reverse proxy in front):
+
+```yaml
+services:
+  db: { image: postgres:18-alpine, environment: { POSTGRES_DB: scrosync, POSTGRES_USER: scrosync, POSTGRES_PASSWORD: ${POSTGRES_PASSWORD} } }
+  core:
+    build: apps/server
+    environment:
+      PORT: 8080
+      SCROSYNC_ROLE: CORE
+      SCROSYNC_JWT_KEY: ${SCROSYNC_JWT_KEY}
+      SCROSYNC_MASTER_KEYS: ${SCROSYNC_MASTER_KEYS}
+      SCROSYNC_ACTIVE_KEY_ID: ${SCROSYNC_ACTIVE_KEY_ID}
+      SPRING_DATASOURCE_URL: jdbc:postgresql://db:5432/scrosync
+      SPRING_DATASOURCE_USERNAME: scrosync
+      SPRING_DATASOURCE_PASSWORD: ${POSTGRES_PASSWORD}
+    ports: ["127.0.0.1:8080:8080"]
+  worker:
+    build: apps/server
+    environment:
+      PORT: 8081
+      SCROSYNC_ROLE: WORKER
+      SCROSYNC_JWT_KEY: ${SCROSYNC_JWT_KEY}
+      SCROSYNC_MASTER_KEYS: ${SCROSYNC_MASTER_KEYS}
+      SCROSYNC_ACTIVE_KEY_ID: ${SCROSYNC_ACTIVE_KEY_ID}
+      SPRING_DATASOURCE_URL: jdbc:postgresql://db:5432/scrosync
+      SPRING_DATASOURCE_USERNAME: scrosync
+      SPRING_DATASOURCE_PASSWORD: ${POSTGRES_PASSWORD}
+    ports: ["127.0.0.1:8081:8081"]
+```
+
+Proxy routing: send `/api/v1/integrations/**`, `/api/v1/scrobble/**`, `/stremio/**` to `127.0.0.1:8081`;
+everything else `/api/*` to `127.0.0.1:8080`. Both roles expose `/healthz`. Generate `SCROSYNC_JWT_KEY` once
+and share it. Single-container hosted/simple self-host keeps `SCROSYNC_ROLE=ALL` and needs no proxy path split.
+
+## Environment reference
+
+| Variable | Used by | Notes |
+| --- | --- | --- |
+| `PORT` | API without the bundled Caddy | Default `8080`; most platforms inject it |
+| `SPRING_DATASOURCE_URL` | API | JDBC URL, e.g. `jdbc:postgresql://db:5432/scrosync?sslmode=require` |
+| `SPRING_DATASOURCE_USERNAME` / `_PASSWORD` | API | Postgres credentials |
+| `SCROSYNC_MASTER_KEY` | API | Base64 of 32 bytes (`openssl rand -base64 32`). Needed with `SCROSYNC_KMS_PROVIDER=LOCAL` only |
+| `SCROSYNC_KMS_PROVIDER` | API | `OPENBAO` (default), `LOCAL` or `AWS` |
+| `SCROSYNC_KMS_URL` | API | OpenBao address, e.g. `http://openbao:8200` |
+| `SCROSYNC_KMS_TOKEN` / `SCROSYNC_KMS_TOKEN_FILE` | API | OpenBao token or token file (compose uses `/openbao/keys/app-token`) |
+| `SCROSYNC_KMS_TRANSIT_KEY` / `SCROSYNC_KMS_MOUNT` | API | Transit key and mount (default `scrosync-dek` / `transit`) |
+| `SCROSYNC_MASTER_KEYS` | API | Optional LOCAL rotation map: `1:base64,2:base64` |
+| `SCROSYNC_ACTIVE_KEY_ID` | API | LOCAL active key id used to wrap per-user DEKs (default `1`) |
+| `SCROSYNC_EMAIL_PEPPER` | API | Required. HMAC pepper for the e-mail lookup hash. If it changes, nobody can sign in |
+| `SCROSYNC_JWT_KEY` | API | Optional RSA private key PEM for stable JWT sessions / multiple instances |
+| `SCROSYNC_JWT_KEY_B64` | API | Base64 of the same PEM; easier for env files/secret managers |
+| `SCROSYNC_ROLE` | API | `ALL` (default), `CORE` or `WORKER` for split deployment |
+| `SCROSYNC_REGISTRATION_MODE` | API | `OPEN` (default), `INVITE` or `CLOSED` |
+| `SCROSYNC_INVITE_CODES` | API | Comma-separated codes required when mode is `INVITE` |
+| `SCROSYNC_AUTH_RATE_LIMIT_PER_MINUTE` | API | Sign-in, sign-up and password reset limit per IP per minute (default `30`, `0` disables) |
+| `SCROSYNC_CORS_ALLOWED_ORIGINS` | API | Comma-separated extra browser origins |
+| `SCROSYNC_APP_URL` | API | Public address of the app. Password reset links and checkout returns point here |
+| `SCROSYNC_SMTP_HOST` / `_PORT` | API | SMTP server for password reset emails (port default `587`). Empty turns reset off |
+| `SCROSYNC_SMTP_USERNAME` / `_PASSWORD` | API | SMTP login |
+| `SCROSYNC_SMTP_PROTOCOL` | API | `smtp` (default, STARTTLS) or `smtps` for port 465 |
+| `SCROSYNC_SMTP_AUTH` / `_STARTTLS` | API | Default `true`; `false` for a local relay without login or TLS |
+| `SCROSYNC_MAIL_FROM` | API | Sender, e.g. `ScroSync <no-reply@your.domain>` |
+| `SCROSYNC_KMS_NAMESPACE` | API | OpenBao namespace, if you use one |
+| `SCROSYNC_INTEGRATION_SYNC_INTERVAL_MS` | API | How often media servers and trackers sync (default `900000`, `0` disables) |
+| `SCROSYNC_TRAKT_CLIENT_ID` / `_SECRET` | API | Turns on Trakt |
+| `SCROSYNC_SIMKL_CLIENT_ID` | API | Turns on SIMKL |
+| `SCROSYNC_ANILIST_CLIENT_ID` | API | Turns on AniList |
+| `SCROSYNC_DOMAIN` | `docker-compose.yml` | Public hostname for automatic HTTPS, or `:80` behind your own proxy |
+| `HTTP_PORT` / `HTTPS_PORT` | `docker-compose.yml` | Host ports (default `80` / `443`). `127.0.0.1:8080` keeps a port local |
+| `SCROSYNC_TRUSTED_PROXIES` | `docker-compose.yml` | Whose `X-Forwarded-*` headers to believe. `private_ranges` behind your own proxy |
+| `SCROSYNC_SERVER_IMAGE` / `SCROSYNC_WEB_IMAGE` | both compose files | Prebuilt images to pull instead of building |
+| `SCROSYNC_HOSTED` | API | `true` turns on billing and the 7-day trial. Leave it unset on your own server |
+| `EXPO_PUBLIC_SERVER_URL` | Expo web build | API URL when web and API use different origins |
+| `EXPO_PUBLIC_SOURCE_URL` | Expo builds | *Source code* link in Settings. If you run changed code for other people, the AGPL asks you to point it at your source |
+| `EXPO_PUBLIC_EXTENSION_ID` / `EXPO_PUBLIC_EXTENSION_URL` | Expo web build | The published Chrome extension's id and store page, see [Streaming services](/docs/svod) |

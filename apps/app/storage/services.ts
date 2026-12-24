@@ -15,6 +15,7 @@ import {
 } from '@scrosync/core';
 import { openDriver } from './driver';
 import { METADATA_MAX_AGE_MS } from './compliance';
+import { MetadataUnavailableError } from '@/lib/metadataRetry';
 import { refreshMetadata } from './metadata';
 import { secrets } from './secrets';
 
@@ -93,12 +94,20 @@ export async function ensureMetadata(s: Services, limit = 25): Promise<void> {
   }
   const cached = new Map((await s.store.allDocs<Metadata>('media_metadata_cache')).map((d) => [d.key, d.data]));
   let fetched = 0;
+  let refused = 0;
   for (const key of wanted) {
     if (fetched >= limit) break;
     const meta = cached.get(key);
     if (meta?.refreshedAt && Date.now() - Date.parse(meta.refreshedAt) < DAY) continue;
     const p = parseCanonicalKey(key)!;
-    await refreshMetadata(s, key, p.kind === 'movie' ? 'movie' : 'tv', Number(p.id));
+    try {
+      await refreshMetadata(s, key, p.kind === 'movie' ? 'movie' : 'tv', Number(p.id));
+    } catch (e) {
+      // One title the databases refuse must not hold back the rest; three refusals mean they are busy for everyone.
+      if (e instanceof MetadataUnavailableError && ++refused < 3) continue;
+      if (e instanceof MetadataUnavailableError) return; // the next sync carries on from here
+      throw e;
+    }
     fetched++;
   }
 }

@@ -1,7 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import { AppState } from 'react-native';
 import { localDateBucket, type Metadata, type MediaState, type WatchEvent, type CustomList, type ListItem } from '@scrosync/core';
-import { refreshHostedMeta } from '@/lib/billing';
+import { errorCode, errorText } from '@/lib/errors';
 import { clearImageCache, maintainLocalCache } from './compliance';
 import { clearApiKeys, syncMetadataKeys } from './metadataKeys';
 import { createServices, ensureMetadata, type Services } from './services';
@@ -17,7 +17,8 @@ interface AppServices extends Services {
   signOut: () => Promise<void>;
   sync: () => Promise<void>;
   syncing: boolean;
-  lastError: string | null;
+  /** Why the last sync failed: the code screens react to, and the sentence they show. */
+  lastError: { code: string; text: string } | null;
 }
 
 const Ctx = createContext<AppServices | null>(null);
@@ -26,7 +27,7 @@ export function ServicesProvider({ children }: { children: ReactNode }) {
   const [services, setServices] = useState<Services | null>(null);
   const [signedIn, setSignedIn] = useState(false);
   const [syncing, setSyncing] = useState(false);
-  const [lastError, setLastError] = useState<string | null>(null);
+  const [lastError, setLastError] = useState<AppServices['lastError']>(null);
   const busy = useRef(false);
 
   const load = useCallback(async () => {
@@ -37,7 +38,6 @@ export function ServicesProvider({ children }: { children: ReactNode }) {
     const signedIn = (await s.store.getMeta('account')) != null;
     setSignedIn(signedIn);
     setServices(s);
-    if (signedIn) void refreshHostedMeta(s).catch(() => null);
     return s;
   }, []);
 
@@ -50,7 +50,6 @@ export function ServicesProvider({ children }: { children: ReactNode }) {
     busy.current = true;
     setSyncing(true);
     try {
-      await refreshHostedMeta(services).catch(() => null);
       await services.engine.sync();
       await maintainLocalCache(services).catch(() => undefined);
       await syncMetadataKeys(services).catch(() => undefined);
@@ -58,8 +57,8 @@ export function ServicesProvider({ children }: { children: ReactNode }) {
       await ensureMetadata(services);
       setLastError(null);
     } catch (e) {
-      setLastError(e instanceof Error ? e.message : String(e));
-      await services.store.setMeta('lastSyncError', e instanceof Error ? e.message : String(e));
+      setLastError({ code: errorCode(e), text: errorText(e) });
+      await services.store.setMeta('lastSyncError', errorCode(e));
     } finally {
       busy.current = false;
       setSyncing(false);
@@ -99,7 +98,6 @@ export function ServicesProvider({ children }: { children: ReactNode }) {
     },
     markSignedIn: async (email) => {
       await services.store.setMeta('account', email);
-      await refreshHostedMeta(services, true).catch(() => null);
       setSignedIn(true);
     },
     signOut: async () => {

@@ -1,83 +1,65 @@
-# ScroSync
+<p align="center">
+  <img src="apps/web/app/icon.svg" width="72" height="72" alt="">
+</p>
+<h1 align="center">ScroSync</h1>
+<p align="center"><strong>One watch history. Every screen.</strong></p>
+<p align="center">
+  <a href="apps/docs/content/docs/index.mdx">Docs</a> ·
+  <a href="apps/docs/content/docs/self-hosting.mdx">Self-host</a> ·
+  <a href="CONTRIBUTING.md">Contribute</a> ·
+  <a href="SECURITY.md">Security</a>
+</p>
 
-One watch history. Every screen. ScroSync keeps your watch progress, watchlist
-and ratings in sync across streaming services, media servers, players and
-trackers. Run it yourself for free, or use ScroSync Hosted.
+<p align="center">
+  <img src="apps/web/assets/shots/home.webp" width="220" alt="Home: the next episode to watch tonight and what airs this week">
+  <img src="apps/web/assets/shots/show.webp" width="220" alt="A show page with the next episode and where to watch it">
+  <img src="apps/web/assets/shots/stats.webp" width="220" alt="Stats: hours watched, streaks and top genres">
+</p>
 
-## Repository layout
+## Why
 
-| Path | What it is |
-| --- | --- |
-| `apps/app/` | Expo / React Native app (iOS, Android, web) |
-| `apps/extension/` | Browser extension adapters (Chrome, Firefox, Safari) |
-| `apps/server/` | Spring Boot + Postgres API server (GraalVM native + distroless image) |
-| `apps/web/` | Next.js + Tailwind landing page |
-| `packages/` | Shared TypeScript packages (core, adapters, resolver, stremio-codec) |
-| `extras/` | Kodi service and mpv script |
-| `scripts/` | HAR sanitizer, mobile E2E runner |
-| `.opencode/AGENTS.md` | Agent rules (kept in this repo) |
-| `DESIGN.md` | Design entry point and tokens (kept in this repo) |
-| `docs/` | Separate nested Git repo: Fumadocs docs site + AI notes/graft map |
-| `design/figcraft/` | Separate nested Git repo: FigCraft design file, app boards, landing page boards |
+Netflix, Prime Video, Plex, Jellyfin, Stremio and Trakt each keep their own history, and none of them talk to each
+other. ScroSync puts every play in one library and keeps the services you link in step.
 
-`docs/` and `design/figcraft/` are independent Git repositories placed inside this
-repository as subfolders; this repo's `.gitignore` excludes them.
+## What it does
 
-## Quick start
+- **Reads streaming services on your device.** Netflix, Prime Video, Crunchyroll, YouTube, JioHotstar and Apple TV+,
+  through the app or the browser extension. Your sign-ins and cookies never leave it.
+- **Syncs both ways** with Plex, Jellyfin, Emby, Trakt, SIMKL, Stremio and AniList. The latest play wins, episode by
+  episode. Kodi and mpv send their plays in.
+- **One show, wherever you watched it.** Half a season on one service and the rest on Plex is still one show.
+- **Imports** from Trakt, Letterboxd, IMDb and MyDramaList, and exports everything at any time.
+- **Private.** Strict E2EE mode encrypts your library on your device before it syncs. No ads, no analytics.
+- **No API keys needed.** Titles come from Wikidata, Wikipedia and TVmaze. A TMDB token is optional.
 
-Requires Bun 1.5+ (package manager and scripts), Java 25 for the server, and Docker
-for Postgres / self-hosting.
+## Get started
 
-```bash
-bun install
-bun run typecheck
-bun run --filter @scrosync/web dev      # landing page
-bun run --filter @scrosync/app start    # app (Expo)
-bun run --filter @scrosync/server build # server jar
-bun run test                            # Vitest, type checks and Gradle tests (needs Docker)
-```
+**ScroSync Hosted** runs it for you: a 7-day free trial, then $1.50 a month, $10 a year or $59 once.
 
-Docs (from the nested repo):
-
-```bash
-cd docs
-bun install
-bun run dev
-```
-
-Design (from the nested repo):
+**Self-hosting** is free. On one machine with Docker:
 
 ```bash
-cd design/figcraft
-python3 build.py
+./scripts/init-env.sh scrosync.example.com   # writes .env with fresh passwords and keys
+docker compose up -d                         # gets an HTTPS certificate for that name
 ```
 
-Self-hosting:
+The first start builds the server, which needs 8 GB of memory; prebuilt images from a release skip that. Already running
+a reverse proxy? See [Self-hosting](apps/docs/content/docs/self-hosting.mdx).
 
-```bash
-cp .env.example .env   # fill in POSTGRES_PASSWORD, SCROSYNC_EMAIL_PEPPER (OpenBao is default KMS)
-bun run --filter @scrosync/app build
-docker compose up -d --build            # bundled Caddy (HTTPS + static web)
+## Contributing
 
-# Hosted / direct port (no Caddy) or self-host behind an existing reverse proxy:
-docker compose -f docker-compose.hosted.yml up -d --build
-```
+Bug reports, ideas and code are welcome. [CONTRIBUTING.md](CONTRIBUTING.md) covers setup, tests and the rules the code
+keeps. Your first pull request asks you to sign the [CLA](CLA.md). Everyone follows the
+[Code of Conduct](CODE_OF_CONDUCT.md).
 
-Full-stack E2E (real Postgres, OpenBao Transit, native server and Jellyfin containers):
+## Security
 
-```bash
-bun run e2e:stack            # add --no-build to reuse scrosync-server:e2e, --keep to inspect containers
-# remote Docker daemon: E2E_HOST=<docker-host-ip> bun run e2e:stack --no-build
-```
+Report vulnerabilities privately, as described in [SECURITY.md](SECURITY.md).
 
-Hosted billing is enabled only by `docker-compose.hosted.yml` (`SCROSYNC_HOSTED=true`). Self-hosted stacks leave it off, so every `/api/v1/billing/*` endpoint returns 404.
+## License
 
-- **Web:** set `DODO_PAYMENTS_API_KEY`, `DODO_PAYMENTS_WEBHOOK_KEY` and the monthly/annual/lifetime product IDs. Point Dodo's webhook at `/api/v1/billing/webhook/dodo` (Standard Webhooks signature).
-- **Mobile:** App Store and Google Play purchases use expo-iap (OpenIAP) with IAPKit verification. Set `IAPKIT_SECRET_KEY`, `IAPKIT_WEBHOOK_SECRET`, the IAPKit product IDs and `EXPO_PUBLIC_IAP_*`. Point IAPKit lifecycle notifications at `/api/v1/billing/webhook/iapkit`, and configure App Store Server Notifications V2 / Google RTDN at the IAPKit lifecycle URL.
-- **Trial:** hosted plans get 7 days. When the trial or subscription expires, hosted data APIs return 402 `BILLING_REQUIRED`; account deletion, export and billing stay available.
+ScroSync is free software under the [GNU Affero General Public License v3.0](LICENSE) (`AGPL-3.0-only`). If you
+run a modified version as a network service, offer its source to the people who use it (section 13).
 
-See `docs/content/docs/self-hosting.mdx` for direct-port platforms and reverse-proxy recipes
-(Nginx, Apache, Caddy, Traefik, HAProxy, NPM, NAS UIs, Cloudflare Tunnel, Tailscale Funnel, IIS).
-
-See `DESIGN.md` for design tokens, `docs/` for integration and adapter docs, and
-`docs/content/docs/tooling.mdx` for the Bun migration matrix.
+Third-party parts keep their own licences, for example the Lucide icons (ISC) and the Expo template notice in
+`apps/app/LICENSE` (MIT).

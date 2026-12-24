@@ -1,8 +1,8 @@
 import { Fragment, useCallback, useEffect, useState } from 'react';
 import { Linking, View } from 'react-native';
 import { z } from 'zod';
-import { ApiError } from '@scrosync/core';
 import { Button, Card, Chip, Divider, Field, ListRow, Row, Screen, Section, Txt } from '@/components/ui';
+import { errorText } from '@/lib/errors';
 import { confirm } from '@/lib/media';
 import { useServices } from '@/storage/ServicesProvider';
 import { deleteSyncedSecret, getSyncedSecret, saveSyncedSecret, scrobbleTokenSecretName, syncSecrets } from '@/storage/secretsSync';
@@ -37,7 +37,7 @@ export default function Integrations() {
     try {
       await fn();
     } catch (e) {
-      setMsg(e instanceof ApiError ? e.code : e instanceof Error ? e.message : String(e));
+      setMsg(errorText(e));
     }
   };
   const load = useCallback(
@@ -106,7 +106,7 @@ export default function Integrations() {
       <Card>
         <Txt variant="label" tone="muted">Connect a server</Txt>
         <Row>
-          {['JELLYFIN', 'EMBY', 'PLEX', 'STREMIO'].map((t) => <Chip key={t} label={t} active={form.type === t} onPress={() => setForm({ ...form, type: t })} />)}
+          {['JELLYFIN', 'EMBY', 'PLEX', 'STREMIO'].map((t) => <Chip key={t} label={pretty(t)} active={form.type === t} onPress={() => setForm({ ...form, type: t })} />)}
         </Row>
         <Row>
           {DIRECTIONS.map((d) => <Chip key={d} label={DIR_LABEL[d] ?? d} active={form.syncDirection === d} onPress={() => setForm({ ...form, syncDirection: d })} />)}
@@ -230,7 +230,7 @@ export default function Integrations() {
           <Txt>{LABEL[created.scope]}</Txt>
           <Txt selectable>{url(created)}</Txt>
           {created.scope === 'STREMIO_ADDON' ? <Button size="sm" label="Install in Stremio" onPress={() => void Linking.openURL(url(created).replace(/^https?:/, 'stremio:'))} /> : null}
-          {created.scope.startsWith('WEBHOOK_') ? <Txt variant="sub" tone="muted">Append ?user=&lt;your account name&gt; on shared servers. See docs/integrations.md.</Txt> : null}
+          {created.scope.startsWith('WEBHOOK_') ? <Txt variant="sub" tone="muted">If other people use the same media server, add ?user=&lt;your user name there&gt; to the end, so only your plays count.</Txt> : null}
         </Card>
       ) : null}
       {tokens.length ? (

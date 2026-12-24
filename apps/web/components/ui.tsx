@@ -1,74 +1,49 @@
-import type { LucideIcon } from 'lucide-react';
+const VARIANTS = {
+  primary: 'bg-accent text-onaccent hover:bg-[#ffc95a]',
+  outline: 'border border-white/20 text-text hover:border-white/45 hover:bg-white/5',
+};
+const SIZES = { md: 'min-h-13 px-7 py-3 text-base', sm: 'min-h-11 px-5 py-2 text-[15px]' };
 
-type ButtonLinkProps = {
+export function ButtonLink({ href, children, variant = 'primary', size = 'md', className = '' }: {
   href: string;
   children: React.ReactNode;
-  variant?: 'primary' | 'outline' | 'ghost';
-  icon?: LucideIcon;
+  variant?: keyof typeof VARIANTS;
+  size?: keyof typeof SIZES;
   className?: string;
-};
-
-export function ButtonLink({
-  href,
-  children,
-  variant = 'primary',
-  icon: Icon,
-  className = '',
-}: ButtonLinkProps) {
-  const base =
-    'inline-flex items-center justify-center gap-2 rounded-full px-6 text-[15px] font-bold transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent';
-  const variants = {
-    primary: 'h-14 bg-accent text-onaccent hover:bg-[#ffc95a]',
-    outline: 'h-14 border border-border text-accent hover:border-accent/50 hover:bg-accent/10',
-    ghost: 'h-10 text-muted hover:text-text',
-  };
+}) {
   return (
-    <a href={href} className={`${base} ${variants[variant]} ${className}`}>
-      {Icon ? <Icon aria-hidden className="size-[18px]" strokeWidth={2.2} /> : null}
+    <a
+      href={href}
+      className={`inline-flex items-center justify-center rounded-full text-center font-bold sm:whitespace-nowrap transition-colors focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-accent ${VARIANTS[variant]} ${SIZES[size]} ${className}`}
+    >
       {children}
     </a>
   );
 }
 
-export function Eyebrow({ children, center = false }: { children: React.ReactNode; center?: boolean }) {
+export function TextLink({ href, children }: { href: string; children: React.ReactNode }) {
   return (
-    <span
-      className={`inline-flex items-center gap-2 rounded-full border border-accent/25 bg-accent/12 px-3.5 py-1.5 text-[11px] font-bold tracking-[0.14em] text-accent uppercase ${
-        center ? 'mx-auto' : ''
-      }`}
-    >
-      <span className="size-1.5 rounded-full bg-accent" />
+    <a href={href} className="font-semibold text-accent underline decoration-accent/40 underline-offset-4 hover:decoration-accent">
       {children}
-    </span>
+    </a>
   );
 }
 
-export function Pill({
-  children,
-  dot,
-  icon: Icon,
-  className = '',
-}: {
-  children: React.ReactNode;
-  dot?: string;
-  icon?: LucideIcon;
-  className?: string;
-}) {
+/** One question per row. Works without scripts. */
+export function Faq({ items }: { items: { q: string; a: React.ReactNode }[] }) {
   return (
-    <span
-      className={`inline-flex h-10 items-center gap-2 rounded-full border border-border bg-surface2 px-4 text-sm font-semibold text-text ${className}`}
-    >
-      {dot ? <span className="size-2 rounded-full" style={{ background: dot }} /> : null}
-      {Icon ? <Icon aria-hidden className="size-4 text-accent" strokeWidth={2.2} /> : null}
-      {children}
-    </span>
-  );
-}
-
-export function CodePill({ children }: { children: React.ReactNode }) {
-  return (
-    <code className="inline-flex h-11 items-center rounded-full border border-border bg-[#0F0F12] px-5 font-mono text-[13px] font-semibold text-accent">
-      {children}
-    </code>
+    <div className="divide-y divide-border border-y border-border">
+      {items.map(({ q, a }) => (
+        <details key={q} className="group">
+          <summary className="flex min-h-16 cursor-pointer list-none items-center justify-between gap-6 py-4 text-lg font-bold focus-visible:outline-2 focus-visible:outline-accent [&::-webkit-details-marker]:hidden">
+            {q}
+            <span aria-hidden className="text-2xl leading-none font-medium text-muted transition-transform group-open:rotate-45 motion-reduce:transition-none">
+              +
+            </span>
+          </summary>
+          <div className="max-w-[62ch] space-y-3 pb-6 leading-7 text-muted">{a}</div>
+        </details>
+      ))}
+    </div>
   );
 }

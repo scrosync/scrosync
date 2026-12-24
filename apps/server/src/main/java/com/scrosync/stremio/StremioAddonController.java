@@ -112,7 +112,7 @@ class StremioAddonController {
             metas = library.continueWatching(user, kind).stream().skip(skip).limit(PAGE).map(i -> preview(i, type)).toList();
         } else if (id.equals("scrosync-upnext") && type.equals("series")) {
             metas = library.upNext(user, today).stream().skip(skip).limit(PAGE).map(u -> {
-                var m = preview(library.item(u.showKey()), "series");
+                var m = preview(library.item(user, u.showKey()), "series");
                 m.put("description", "Next: S" + u.season() + "E" + u.episode() + (u.episodeName() == null ? "" : " · " + u.episodeName()));
                 return m;
             }).toList();
@@ -136,11 +136,11 @@ class StremioAddonController {
     /** Only for scrosync:tmdb:{id} ids (titles without an IMDb id); tt ids are left to Cinemeta. */
     @GetMapping("/meta/{type}/{id}.json")
     ResponseEntity<Map<String, Object>> meta(@PathVariable String token, @PathVariable String type, @PathVariable String id) {
-        user(token);
+        UUID user = user(token);
         Integer tmdbId = fallbackId(id);
         if (tmdbId == null || !(type.equals("movie") || type.equals("series"))) throw new ApiException(HttpStatus.NOT_FOUND, "NOT_FOUND");
         String tmdbType = type.equals("movie") ? "movie" : "tv";
-        var m = metadata.get(tmdbId, tmdbType).orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "NOT_FOUND"));
+        var m = metadata.get(user, tmdbId, tmdbType).orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "NOT_FOUND"));
         var meta = new LinkedHashMap<String, Object>();
         meta.put("id", id);
         meta.put("type", type);
@@ -174,7 +174,7 @@ class StremioAddonController {
             case "stop" -> Action.STOP;
             default -> throw new ApiException(HttpStatus.BAD_REQUEST, "INVALID_ACTION");
         };
-        String key = key(type, id, true).orElse(null);
+        String key = key(user, type, id, true).orElse(null);
         if (key == null) return ok(Map.of("status", "UNRESOLVED"));
         Double pct = null;
         try {
@@ -194,14 +194,14 @@ class StremioAddonController {
         UUID user = user(token);
         String action = args(extra).getOrDefault("action", "");
         if (!action.equals("libraryAdd") && !action.equals("libraryRemove")) throw new ApiException(HttpStatus.BAD_REQUEST, "INVALID_ACTION");
-        String key = key(type, id, false).orElse(null);
+        String key = key(user, type, id, false).orElse(null);
         if (key == null) return ok(Map.of("status", "UNRESOLVED"));
         var r = scrobbles.watchlist(user, key, action.equals("libraryAdd"));
         return ok(Map.of("status", r.status(), "canonicalKey", r.canonicalKey()));
     }
 
     /** tt0133093, tt0944947:1:2, scrosync:tmdb:603, scrosync:tmdb:1399:1:2. episodes=false keeps only the title. */
-    private java.util.Optional<String> key(String type, String id, boolean episodes) {
+    private java.util.Optional<String> key(UUID user, String type, String id, boolean episodes) {
         String[] parts = id.split(":");
         boolean series = type.equals("series");
         Integer season = null, episode = null;
@@ -220,7 +220,7 @@ class StremioAddonController {
             return java.util.Optional.ofNullable(tmdb == null ? null : CanonicalKeys.of(kind, tmdb, null, null, season, episode));
         }
         if (!parts[0].matches("tt\\d+")) return java.util.Optional.empty();
-        return resolver.resolve(new Ids(kind, null, parts[0], null, season, episode, false, null));
+        return resolver.resolve(user, new Ids(kind, null, parts[0], null, season, episode, false, null));
     }
 
     private static Integer fallbackId(String id) {

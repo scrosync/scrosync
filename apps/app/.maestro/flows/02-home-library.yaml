@@ -6,7 +6,7 @@ tags:
 # Signed in from onboarding; the runner seeded this account over the API before this flow.
 - launchApp
 - extendedWaitUntil:
-    visible: "Resume"
+    visible: "Details"
     timeout: 25000
 - assertVisible: "Up next"
 - tapOn: "Library"
@@ -44,4 +44,4 @@ tags:
 - assertVisible: "3 titles · Manual list"
 - tapOn: "Back to Library"
 - tapOn: "Home"
-- assertVisible: "Resume"
+- assertVisible: "Details"

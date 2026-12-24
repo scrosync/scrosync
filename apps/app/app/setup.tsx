@@ -1,19 +1,20 @@
 import { useEffect, useState } from 'react';
-import { Pressable, View } from 'react-native';
+import { Platform, Pressable, View } from 'react-native';
 import { Redirect, router } from 'expo-router';
-import { ApiError } from '@scrosync/core';
-import { PROVIDERS, registry } from '@scrosync/adapters';
+import { PROVIDERS } from '@scrosync/adapters';
 import {
   Button, Card, Divider, Field, Icon, Illustration, ListRow, Progress, Row, Screen, Txt, useTheme, type IconName,
 } from '@/components/ui';
+import { ExtensionCard } from '@/components/ExtensionCard';
+import { transport } from '@/bridge/transport';
 import { cn } from '@/lib/cn';
+import { errorText } from '@/lib/errors';
 import { BRAND } from '@/lib/media';
 import { importFromFile } from '@/lib/importer';
 import { setPassphrase, setPrivacyMode } from '@/lib/privacy';
+import { OUTCOME, STREAMING } from '@/lib/streaming';
 import { timeZone, useLive, useServices } from '@/storage/ServicesProvider';
 import { connectProvider, connectedProviders, syncProvider, type SvodReport } from '@/svod/sync';
-
-const errText = (e: unknown) => (e instanceof ApiError ? e.code : e instanceof Error ? e.message : String(e));
 
 /** One of the two privacy options: a radio card. */
 function Option({ icon, title, tag, body, selected, onSelect }: {
@@ -41,19 +42,11 @@ function Option({ icon, title, tag, body, selected, onSelect }: {
   );
 }
 
-const OUTCOME: Record<string, string> = {
-  SYNCED: 'Up to date',
-  SKIP_COOLDOWN: 'Synced recently',
-  NEEDS_REAUTH: 'Needs sign-in',
-  SCHEMA_DRIFT_PAUSED: 'Paused: see Streaming services',
-  FAILED: 'Sync failed',
-  UNAVAILABLE: 'Not available on this device',
-};
-
 const IMPORTS: [string, string][] = [
   ['Trakt', 'JSON export'],
   ['Letterboxd', 'CSV export'],
   ['IMDb', 'Ratings or watchlist CSV'],
+  ['MyDramaList', 'CSV list export'],
   ['ScroSync backup', 'JSON from another device'],
 ];
 
@@ -67,6 +60,7 @@ export default function Setup() {
   const [busyId, setBusyId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [granted, setGranted] = useState<string[]>([]);
+  const [needsExtension, setNeedsExtension] = useState(false);
   const [imported, setImported] = useState<string | null>(null);
   const [importErr, setImportErr] = useState<string | null>(null);
   const [reports, setReports] = useState<Record<string, SvodReport>>({});
@@ -75,6 +69,7 @@ export default function Setup() {
 
   useEffect(() => {
     void connectedProviders(s).then(setGranted);
+    if (Platform.OS === 'web') void transport.status().then((b) => setNeedsExtension(!b.available));
   }, []);
 
   // Step 4 runs the first sync once; leaving the screen does not cancel it, `alive` only stops state updates.
@@ -87,7 +82,7 @@ export default function Setup() {
           const report = await syncProvider(s, id, timeZone);
           if (alive) setReports((r) => ({ ...r, [id]: report }));
         } catch (e) {
-          if (alive) setReports((r) => ({ ...r, [id]: { provider: id, outcome: 'FAILED', recorded: 0, review: 0, unmatched: 0, watchlisted: 0, requests: 0, error: errText(e) } }));
+          if (alive) setReports((r) => ({ ...r, [id]: { provider: id, outcome: 'FAILED', recorded: 0, review: 0, unmatched: 0, watchlisted: 0, requests: 0, error: errorText(e) } }));
         }
       }
       await s.sync().catch(() => undefined);
@@ -116,7 +111,7 @@ export default function Setup() {
       }
       setStep(2);
     } catch (e) {
-      setError(errText(e));
+      setError(errorText(e));
     } finally {
       setBusy(false);
     }
@@ -129,7 +124,7 @@ export default function Setup() {
       await connectProvider(s, id);
       setGranted(await connectedProviders(s));
     } catch (e) {
-      setError(errText(e));
+      setError(errorText(e));
     } finally {
       setBusyId(null);
     }
@@ -143,7 +138,7 @@ export default function Setup() {
       const r = await importFromFile(s);
       if (r) setImported(r);
     } catch (e) {
-      setImportErr(errText(e));
+      setImportErr(errorText(e));
     } finally {
       setBusy(false);
     }
@@ -223,7 +218,7 @@ export default function Setup() {
             icon="lock-keyhole"
             title="Strict E2EE"
             tag="Needs a passphrase"
-            body="Everything is encrypted on this device. The server stores only ciphertext."
+            body="Everything is encrypted on this device, so the server cannot read it. Stremio, media servers and trackers stay off, and matching titles needs your own free TMDB token."
             selected={mode === 'E2EE'}
             onSelect={() => setMode('E2EE')}
           />
@@ -246,8 +241,9 @@ export default function Setup() {
           <Illustration name="services" />
           <Txt variant="title">Connect services</Txt>
           <Txt tone="muted">Sign in to the services you use. History syncs on its own after that.</Txt>
+          {needsExtension ? <ExtensionCard /> : null}
           <View className="flex-row flex-wrap gap-2">
-            {[...registry.keys()].map((id) => {
+            {(needsExtension ? [] : STREAMING).map((id) => {
               const brand = BRAND[id];
               const name = PROVIDERS[id]?.name ?? id;
               const on = granted.includes(id);
@@ -271,7 +267,7 @@ export default function Setup() {
             })}
           </View>
           {error ? <Txt tone="danger">{error}</Txt> : null}
-          <Txt variant="sub" tone="muted">More services in You › Streaming services.</Txt>
+          <Txt variant="sub" tone="muted">Plex, Jellyfin, Emby, Stremio, Trakt, SIMKL and AniList connect later in You › Integrations.</Txt>
           <Button label="Continue" onPress={next} className="self-stretch" />
         </>
       ) : null}

@@ -12,6 +12,21 @@ spring:
     deserialization:
       # Jackson 3 rejects absent primitives; sync clients omit false flags like deleted/isSmart.
       fail-on-null-for-primitives: false
+  # SMTP for password reset emails. Leave SCROSYNC_SMTP_HOST empty to turn reset off.
+  # Port 465 (implicit TLS): set SCROSYNC_SMTP_PROTOCOL=smtps.
+  mail:
+    host: ${SCROSYNC_SMTP_HOST:}
+    port: ${SCROSYNC_SMTP_PORT:587}
+    protocol: ${SCROSYNC_SMTP_PROTOCOL:smtp}
+    username: ${SCROSYNC_SMTP_USERNAME:}
+    password: ${SCROSYNC_SMTP_PASSWORD:}
+    properties:
+      mail.smtp.auth: ${SCROSYNC_SMTP_AUTH:true}
+      mail.smtp.starttls.enable: true
+      mail.smtp.starttls.required: ${SCROSYNC_SMTP_STARTTLS:true}
+      mail.smtp.connectiontimeout: 10000
+      mail.smtp.timeout: 10000
+      mail.smtp.writetimeout: 10000
 
 # Direct-port server: PaaS platforms set PORT (Cloud Run, Render, Railway, Koyeb).
 # Behind an existing reverse proxy, forward X-Forwarded-Proto/Host and keep it on localhost/private network.
@@ -33,7 +48,10 @@ logging:
 scrosync:
   # Hosted-only billing. Leave false for self-hosted deployments (all /api/v1/billing/* endpoints then 404).
   hosted: ${SCROSYNC_HOSTED:false}
+  # Public address of the app. Reset links point here, never at the Host header of the request.
   app-url: ${SCROSYNC_APP_URL:}
+  # Sender of password reset emails, e.g. "ScroSync <no-reply@example.com>".
+  mail-from: ${SCROSYNC_MAIL_FROM:}
   billing:
     trial-days: ${SCROSYNC_BILLING_TRIAL_DAYS:7}
     # Dodo Payments (web merchant of record)

@@ -2,23 +2,49 @@ import { useCallback, useEffect, useState } from 'react';
 import { Platform, View } from 'react-native';
 import { router } from 'expo-router';
 import * as z from 'zod';
-import { PROVIDERS, registry } from '@scrosync/adapters';
+import { PROVIDERS } from '@scrosync/adapters';
 import { transport } from '@/bridge/transport';
 import type { TransportStatus } from '@/bridge/protocol';
-import { Badge, Button, Card, Chip, ListRow, Row, Screen, Txt } from '@/components/ui';
+import { ExtensionCard } from '@/components/ExtensionCard';
+import { Badge, Button, Card, ListRow, Row, Screen, Txt } from '@/components/ui';
+import { errorText } from '@/lib/errors';
 import { confirm } from '@/lib/media';
+import { OUTCOME, STREAMING } from '@/lib/streaming';
 import { timeZone, useLive, useServices } from '@/storage/ServicesProvider';
-import { connectProvider, disconnectProvider, syncProvider, type SvodReport } from '@/svod/sync';
+import { connectProvider, connectedProviders, disconnectProvider, resumeProvider, syncProvider, type SvodReport } from '@/svod/sync';
 
 const Status = z.array(z.object({ provider: z.string(), status: z.string(), cooldownUntil: z.string().nullish(), lastSyncedAt: z.string().nullish() }));
 type ProviderStatus = z.infer<typeof Status>[number];
 
-const when = (iso?: string | null) => (iso ? new Date(iso).toLocaleString() : '—');
+const when = (iso: string) => new Date(iso).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+const count = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+
+function describe(name: string, connected: boolean, st?: ProviderStatus): { label: string; tone: 'muted' | 'danger' | 'good'; detail: string | null } {
+  if (st?.status === 'NEEDS_REAUTH') return { label: 'Signed out', tone: 'danger', detail: `${name} signed you out. Sign in again to keep syncing.` };
+  if (st?.status === 'SCHEMA_DRIFT_PAUSED')
+    return { label: 'Paused', tone: 'danger', detail: `${name} changed its page, so syncing stopped to keep your history correct. Update ScroSync, then resume.` };
+  if (st?.lastSyncedAt) {
+    const next = st.cooldownUntil && Date.parse(st.cooldownUntil) > Date.now() ? ` Next sync after ${when(st.cooldownUntil)}.` : '';
+    return { label: 'Synced', tone: 'good', detail: `Last sync ${when(st.lastSyncedAt)}.${next}` };
+  }
+  return connected ? { label: 'Connected', tone: 'good', detail: 'Not synced yet.' } : { label: 'Not connected', tone: 'muted', detail: null };
+}
+
+function reportText(r: SvodReport): string {
+  const parts = [OUTCOME[r.outcome] ?? r.outcome];
+  if (r.retryAt) parts.push(`next sync after ${when(r.retryAt)}`);
+  if (r.recorded) parts.push(`${count(r.recorded, 'play')} added`);
+  if (r.watchlisted) parts.push(`${count(r.watchlisted, 'title')} added to your watchlist`);
+  if (r.review) parts.push(`${count(r.review, 'title')} to match`);
+  if (r.unmatched) parts.push(`${count(r.unmatched, 'play')} kept with the original title`);
+  return `${PROVIDERS[r.provider]?.name}: ${parts.join(' · ')}`;
+}
 
 export default function Providers() {
   const s = useServices();
   const [statuses, setStatuses] = useState<Map<string, ProviderStatus>>(new Map());
   const [bridge, setBridge] = useState<TransportStatus | null>(null);
+  const [connected, setConnected] = useState<string[]>([]);
   const [busy, setBusy] = useState<string | null>(null);
   const [report, setReport] = useState<SvodReport | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -26,116 +52,97 @@ export default function Providers() {
 
   const refresh = useCallback(async () => {
     setBridge(await transport.status());
-    try {
-      const r = await s.api.request('GET', '/api/v1/providers/status', undefined, Status);
-      setStatuses(new Map(r.map((p) => [p.provider, p])));
-      setError(null);
-    } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
-    }
+    setConnected(await connectedProviders(s));
+    const r = await s.api.request('GET', '/api/v1/providers/status', undefined, Status);
+    setStatuses(new Map(r.map((p) => [p.provider, p])));
   }, [s]);
-  useEffect(() => void refresh(), [refresh]);
+  const run = useCallback(
+    async (f?: () => Promise<unknown>) => {
+      try {
+        setError(null);
+        await f?.();
+      } catch (e) {
+        setError(errorText(e));
+      }
+      await refresh().catch((e) => setError((prev) => prev ?? errorText(e)));
+    },
+    [refresh],
+  );
+  useEffect(() => void run(), [run]);
 
   const act = async (provider: string, f: () => Promise<unknown>) => {
     setBusy(provider);
-    try {
-      await f();
-    } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
-    } finally {
-      setBusy(null);
-      await refresh();
-    }
+    await run(f);
+    setBusy(null);
   };
-  const resume = (provider: string) => s.api.request('PUT', '/api/v1/providers/status', { provider, status: 'IDLE' });
+  const signIn = async (provider: string) => {
+    await connectProvider(s, provider);
+    if (statuses.get(provider)?.status === 'NEEDS_REAUTH') await resumeProvider(s, provider);
+  };
 
-  const badgeFor = (st?: ProviderStatus) =>
-    !st
-      ? ({ label: 'Never synced', tone: 'muted' } as const)
-      : st.status === 'NEEDS_REAUTH'
-        ? ({ label: 'Needs sign-in', tone: 'danger' } as const)
-        : st.status === 'SCHEMA_DRIFT_PAUSED'
-          ? ({ label: 'Paused', tone: 'danger' } as const)
-          : st.lastSyncedAt
-            ? ({ label: 'Synced', tone: 'good' } as const)
-            : ({ label: 'Connected', tone: 'good' } as const);
+  const noExtension = Platform.OS === 'web' && bridge != null && !bridge.available;
+  // Without the extension this browser cannot sync, but it still shows what another device synced.
+  const shown = STREAMING.filter((id) => !noExtension || statuses.has(id));
 
   return (
-    <Screen back="You" title="Streaming services" onRefresh={() => void refresh()}>
+    <Screen back="You" title="Streaming services" onRefresh={() => void run()}>
       <Txt tone="muted" className="text-[14px]">
-        Syncs run only while ScroSync is open and in front, one service at a time, read-only, at most every 6–12 hours.
-        {Platform.OS === 'web' ? ' On the web they run in your own signed-in browser tabs through the ScroSync extension.' : ' Sign-ins stay inside the app’s browser; ScroSync never sees your password.'}
+        ScroSync reads your watch history while it is open, every 6 to 12 hours, and never changes anything on the service.
+        {Platform.OS === 'web' ? ' It uses the browser tabs you are signed in to.' : ' You sign in inside the app’s browser, so ScroSync never sees your password.'}
       </Txt>
-      {Platform.OS === 'web' && bridge && !bridge.available ? (
-        <Card>
-          <Txt variant="headline">Install the ScroSync extension</Txt>
-          <Txt variant="sub" tone="muted">Load the ScroSync Companion extension for Chrome, Firefox or Safari (see docs/svod.md), then reload this page. ({bridge.detail})</Txt>
-        </Card>
-      ) : null}
+      {noExtension ? <ExtensionCard /> : null}
       {review ? (
         <Card padded={false}>
-          <ListRow icon="sparkles" title={`${review} title(s) need a match review`} right="chevron" onPress={() => router.push('/review')} />
+          <ListRow icon="sparkles" title={`${count(review, 'title')} to match`} right="chevron" onPress={() => router.push('/review')} />
         </Card>
       ) : null}
       {error ? <Txt variant="sub" tone="danger">{error}</Txt> : null}
       {report ? (
         <Card>
-          <Txt>
-            {PROVIDERS[report.provider]?.name}: {report.outcome}
-            {report.retryAt ? ` until ${when(report.retryAt)}` : ''} · {report.recorded} plays · {report.review} to review · {report.unmatched} unmatched · {report.requests} requests
-          </Txt>
-          {report.error ? <Txt variant="sub" tone="muted">{report.error}</Txt> : null}
+          <Txt>{reportText(report)}</Txt>
+          {report.outcome === 'FAILED' && report.error ? <Txt variant="sub" tone="muted">{report.error}</Txt> : null}
         </Card>
       ) : null}
-      {[...registry.keys()].map((id) => {
-        const config = PROVIDERS[id]!;
+      {shown.map((id) => {
+        const { name } = PROVIDERS[id]!;
         const st = statuses.get(id);
-        const granted = bridge?.granted.includes(id) ?? false;
-        const paused = st?.status === 'NEEDS_REAUTH' || st?.status === 'SCHEMA_DRIFT_PAUSED';
-        const badge = badgeFor(st);
-        const details = st
-          ? `${st.status} · last sync ${when(st.lastSyncedAt)}${st.cooldownUntil ? ` · next after ${when(st.cooldownUntil)}` : ''}`
-          : 'Never synced';
+        const on = connected.includes(id);
+        const d = describe(name, on, st);
+        const action =
+          st?.status === 'NEEDS_REAUTH' ? (
+            <Button size="sm" label="Sign in again" disabled={busy != null} onPress={() => void act(id, () => signIn(id))} />
+          ) : st?.status === 'SCHEMA_DRIFT_PAUSED' ? (
+            <Button size="sm" label="Resume" disabled={busy != null} onPress={() => void act(id, () => resumeProvider(s, id))} />
+          ) : on ? (
+            <Button size="sm" label={busy === id ? 'Syncing…' : 'Sync now'} disabled={busy != null} onPress={() => void act(id, async () => setReport(await syncProvider(s, id, timeZone)))} />
+          ) : (
+            <Button size="sm" kind="secondary" label="Connect" accessibilityLabel={`Connect ${name}`} disabled={busy != null} onPress={() => void act(id, () => signIn(id))} />
+          );
         return (
           <Card key={id}>
             <Row className="flex-nowrap items-start justify-between gap-3">
               <View className="min-w-0 flex-1 gap-1.5">
-                <Txt variant="headline" className="text-[18px]" weight={800} numberOfLines={1}>{config.name}</Txt>
-                <Badge label={badge.label} tone={badge.tone} />
+                <Txt variant="headline" className="text-[18px]" weight={800} numberOfLines={1}>{name}</Txt>
+                <Badge label={d.label} tone={d.tone} />
               </View>
-              {st?.status === 'NEEDS_REAUTH' ? (
-                <Button size="sm" kind="primary" label="Sign in again" disabled={busy != null} onPress={() => void act(id, () => connectProvider(s, id))} />
-              ) : paused ? (
-                <Button size="sm" kind="primary" label="Resume" disabled={busy != null} onPress={() => void act(id, () => resume(id))} />
-              ) : granted ? (
-                <Button size="sm" kind="primary" label={busy === id ? 'Syncing…' : 'Sync now'} disabled={busy != null} onPress={() => void act(id, async () => setReport(await syncProvider(s, id, timeZone)))} />
-              ) : (
-                <Button size="sm" kind="secondary" label={Platform.OS === 'web' ? 'Grant access' : 'Sign in'} disabled={busy != null} onPress={() => void act(id, () => connectProvider(s, id))} />
-              )}
+              {noExtension ? null : action}
             </Row>
-            <Txt variant="sub" tone="muted">{details}</Txt>
-            {st?.status === 'NEEDS_REAUTH' ? <Txt variant="sub">Sign in again, then resume.</Txt> : null}
-            {st?.status === 'SCHEMA_DRIFT_PAUSED' ? <Txt variant="sub">{config.name} changed its data format. Syncing is paused; export a redacted report from Diagnostics, then resume.</Txt> : null}
-            <Row className="flex-nowrap justify-between gap-2">
-              <View>
-                {!config.verified ? <Chip label="Unverified" onPress={() => setError(`${config.name}: built from a synthetic fixture; no real capture has confirmed it yet.`)} /> : null}
-              </View>
-              <Row className="flex-nowrap gap-2">
-                {paused && st?.status !== 'NEEDS_REAUTH' ? (
-                  <Button size="sm" kind="outline" label="Resume" disabled={busy != null} onPress={() => void act(id, () => resume(id))} />
-                ) : null}
+            {d.detail ? <Txt variant="sub" tone="muted">{d.detail}</Txt> : null}
+            {on ? (
+              <Row className="flex-nowrap justify-end">
                 <Button
                   size="sm"
                   kind="ghost"
                   label="Disconnect"
+                  accessibilityLabel={`Disconnect ${name}`}
                   disabled={busy != null}
                   onPress={async () => {
-                    const msg = Platform.OS === 'web' ? `Remove the extension's access to ${config.name}?` : 'This signs the app’s browser out of every connected streaming service.';
+                    const msg = Platform.OS === 'web' ? `Remove the extension's access to ${name}?` : 'This signs the app’s browser out of every connected streaming service.';
                     if (await confirm('Disconnect', msg)) void act(id, () => disconnectProvider(s, id));
                   }}
                 />
               </Row>
-            </Row>
+            ) : null}
           </Card>
         );
       })}

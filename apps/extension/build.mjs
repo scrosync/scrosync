@@ -1,5 +1,6 @@
 import { build } from 'esbuild';
-import { copyFileSync, cpSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { copyFileSync, cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 
 const require = createRequire(import.meta.url);
@@ -10,19 +11,20 @@ const extraOrigins = (process.env.SCROSYNC_ORIGINS ?? '')
   .split(',')
   .map((o) => o.trim().replace(/\/+$/, ''))
   .filter(Boolean);
-const appOrigins = [...new Set(['http://localhost', 'http://127.0.0.1', ...extraOrigins])];
-const appMatches = appOrigins.map((o) => `${o}/*`);
-const providerHosts = [...new Set(Object.values(providers).flatMap((p) => p.hosts.map((h) => `https://${h}/*`)))];
+const LOCAL = ['http://localhost', 'http://127.0.0.1'];
+// Only services checked against the real site; src/providers.ts offers the same ones.
+const providerHosts = [...new Set(Object.values(providers).filter((p) => p.verified).flatMap((p) => p.hosts.map((h) => `https://${h}/*`)))];
 
 const BROWSERS = ['chrome', 'firefox', 'safari'];
 const OUT_DIRS = { chrome: 'dist', firefox: 'dist-firefox', safari: 'dist-safari' };
 
-export function manifest(browser = 'chrome') {
+export function manifest(browser = 'chrome', { origins = extraOrigins, store = false } = {}) {
+  const appMatches = [...new Set([...(store ? [] : LOCAL), ...origins])].map((o) => `${o}/*`);
   const base = {
     manifest_version: 3,
     name: 'ScroSync Companion',
     version: pkg.version,
-    description: "Runs ScroSync's read-only history adapters inside your own signed-in streaming tabs.",
+    description: 'Lets your ScroSync library read your watch history from streaming services you are signed in to. Read-only.',
     icons: {
       16: 'icons/icon-16.png',
       32: 'icons/icon-32.png',
@@ -52,7 +54,8 @@ export function manifest(browser = 'chrome') {
         gecko: {
           id: 'scrosync-companion@scrosync.dev',
           strict_min_version: '142.0',
-          data_collection_permissions: { required: ['none'] },
+          // It hands the watch history shown on provider pages to the ScroSync page, which may sync it to a server.
+          data_collection_permissions: { required: ['websiteContent'] },
         },
       },
       background: { scripts: ['background.js'] },
@@ -71,8 +74,9 @@ export function manifest(browser = 'chrome') {
   throw new Error(`unknown browser ${browser}; expected one of ${BROWSERS.join(', ')}`);
 }
 
-async function buildFor(browser) {
+async function buildFor(browser, options) {
   const outdir = OUT_DIRS[browser];
+  rmSync(outdir, { recursive: true, force: true });
   mkdirSync(outdir, { recursive: true });
   await build({
     entryPoints: {
@@ -91,14 +95,35 @@ async function buildFor(browser) {
   copyFileSync(require.resolve('@scrosync/adapters/dist/adapters.iife.js'), `${outdir}/adapters.iife.js`);
   copyFileSync('src/options.html', `${outdir}/options.html`);
   cpSync('icons', `${outdir}/icons`, { recursive: true });
-  writeFileSync(`${outdir}/manifest.json`, `${JSON.stringify(manifest(browser), null, 2)}\n`);
+  writeFileSync(`${outdir}/manifest.json`, `${JSON.stringify(manifest(browser, options), null, 2)}\n`);
   const where = { chrome: 'chrome://extensions', firefox: 'about:debugging#/runtime/this-firefox', safari: 'Safari Settings > Extensions' }[browser];
   console.log(`built ${outdir}/ (${browser}; load in ${where})`);
 }
 
+/** Zips for the Chrome Web Store and Firefox Add-ons: only the real app origin may talk to them, never localhost. */
+async function packageForStores() {
+  const bad = extraOrigins.filter((o) => !/^https:\/\/[^/]+$/.test(o));
+  if (!extraOrigins.length || bad.length) {
+    console.error('Set SCROSYNC_ORIGINS to the https address of the app, e.g. SCROSYNC_ORIGINS=https://app.example.com bun run package');
+    process.exit(1);
+  }
+  mkdirSync('release', { recursive: true });
+  for (const browser of ['chrome', 'firefox']) {
+    await buildFor(browser, { store: true });
+    const zip = `release/scrosync-companion-${pkg.version}-${browser}.zip`;
+    rmSync(zip, { force: true });
+    execFileSync('zip', ['-qrX', `../${zip}`, '.'], { cwd: OUT_DIRS[browser] });
+    console.log(`packaged ${zip}`);
+    // The zip is made; put back the unpacked dev build, which also allows the local app.
+    await buildFor(browser);
+  }
+}
+
 if (import.meta.url === `file://${process.argv[1]}`) {
   const arg = process.argv[2] ?? 'chrome';
-  if (arg === 'all') {
+  if (arg === 'package') {
+    await packageForStores();
+  } else if (arg === 'all') {
     for (const b of BROWSERS) await buildFor(b);
   } else {
     await buildFor(arg);

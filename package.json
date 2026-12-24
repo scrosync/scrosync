@@ -1,6 +1,7 @@
 {
   "name": "scrosync",
   "private": true,
+  "license": "AGPL-3.0-only",
   "type": "module",
   "packageManager": "bun@1.5.0",
   "workspaces": [

@@ -23,6 +23,8 @@ __pycache__/
 !.env.example
 
 
-# Nested Git repositories (separate repos kept as subfolders)
+# Private nested Git repositories (notes and design), kept as subfolders
 /docs/
 /design/
+# Local agent rules
+/.opencode/

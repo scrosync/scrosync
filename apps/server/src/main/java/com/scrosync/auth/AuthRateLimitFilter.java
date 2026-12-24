@@ -35,7 +35,8 @@ class AuthRateLimitFilter extends OncePerRequestFilter {
             throws ServletException, IOException {
         String path = request.getRequestURI();
         boolean limited = "POST".equalsIgnoreCase(request.getMethod())
-                && (path.equals("/api/v1/auth/login") || path.equals("/api/v1/auth/register") || path.equals("/api/v1/auth/refresh"));
+                && (path.equals("/api/v1/auth/login") || path.equals("/api/v1/auth/register") || path.equals("/api/v1/auth/refresh")
+                    || path.startsWith("/api/v1/auth/password/"));
         if (!limited || limitPerMinute <= 0) {
             chain.doFilter(request, response);
             return;

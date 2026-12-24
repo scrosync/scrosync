@@ -1,4 +1,5 @@
 import { MetadataSchema, type EpisodeMeta, type Metadata } from '@scrosync/core';
+import { MetadataUnavailableError, patiently, sleep } from '@/lib/metadataRetry';
 import { TMDB_TOKEN } from './metadataKeys';
 import { secrets } from './secrets';
 import type { Services } from './services';
@@ -23,7 +24,6 @@ const EPISODE_JOBS = new Set(['Director', 'Writer', 'Teleplay', 'Story', 'Screen
 
 type Json = any; // eslint-disable-line @typescript-eslint/no-explicit-any
 
-const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const text = (node: Json, field: string): string | null => {
   if (!node || node[field] == null) return null;
   const s = String(node[field]);
@@ -42,36 +42,37 @@ async function getJson(url: string, init?: RequestInit): Promise<Json | null> {
 async function tmdb(token: string, path: string, params: Record<string, string | number | null | undefined> = {}): Promise<Json | null> {
   const url = new URL(TMDB + path);
   for (const [k, v] of Object.entries(params)) if (v != null && v !== '') url.searchParams.set(k, String(v));
-  return getJson(url.toString(), { headers: { Authorization: `Bearer ${token}`, Accept: 'application/json' } });
+  return getJson(url.toString(), { headers: { Authorization: `Bearer ${token}`, Accept: 'application/json' } }).catch((e) => {
+    throw e instanceof Error && e.message === 'HTTP 401' ? new Error('TMDB no longer accepts your token. Check it in Settings.') : e;
+  });
 }
 
 // ---------------------------------------------------------------- keyless fallback (Wikidata + TVmaze + Wikipedia)
 
 let wikiTail: Promise<unknown> = Promise.resolve();
 let nextWikiSlot = 0;
+let wikiBusyUntil = 0;
 
+/** One Wikidata request at a time, at most one a second. A refusal stops every caller until the time the server named. */
 function wiki(params: Record<string, string>): Promise<Json> {
-  const call = async () => {
+  const url = new URL(WIKIDATA);
+  for (const [k, v] of Object.entries({ ...params, format: 'json', origin: '*' })) url.searchParams.set(k, v);
+  const run = async () => {
+    const busy = wikiBusyUntil - Date.now();
+    if (busy > 0) throw new MetadataUnavailableError(busy);
     const wait = nextWikiSlot - Date.now();
     if (wait > 0) await sleep(wait);
-    const run = () => {
-      const url = new URL(WIKIDATA);
-      for (const [k, v] of Object.entries(params)) url.searchParams.set(k, v);
-      url.searchParams.set('format', 'json');
-      url.searchParams.set('origin', '*');
-      return fetch(url.toString());
-    };
-    let res = await run();
-    if (res.status === 429) {
-      const retry = Number(res.headers.get('retry-after') ?? '5');
-      if (retry > 10) throw new Error('Metadata is busy. Try again later.');
-      await sleep(Math.max(1, retry) * 1000);
-      res = await run();
-    }
+    const res = await fetch(url.toString()).catch(() => null);
     nextWikiSlot = Date.now() + 1000;
+    if (!res || res.status === 429 || res.status >= 500) {
+      const ms = (Number(res?.headers.get('retry-after')) || 5) * 1000;
+      if (res) wikiBusyUntil = Date.now() + ms;
+      throw new MetadataUnavailableError(ms);
+    }
     if (!res.ok) throw new Error(`Wikidata ${res.status}`);
     return res.json();
   };
+  const call = () => patiently(run, { tries: 2, maxWaitMs: 10_000 });
   const p = wikiTail.then(call, call);
   wikiTail = p.catch(() => undefined);
   return p;
@@ -257,17 +258,23 @@ async function wikipediaSummary(entity: Json): Promise<{ extract: string | null;
   }
 }
 
+/** Null means TVmaze does not know it; a refusal or outage throws, so it is never mistaken for a show without episodes. */
+const tvmaze = (path: string) =>
+  getJson(TVMAZE + path).catch(() => {
+    throw new MetadataUnavailableError(5000);
+  });
+
 async function tvmazeShow(imdb: string | null, tvdb: number | null, tvmazeId?: string | null): Promise<Json | null> {
-  const byId = (id: number | string) => getJson(`${TVMAZE}/shows/${id}?embed[]=episodes&embed[]=nextepisode`);
+  const byId = (id: number | string) => tvmaze(`/shows/${id}?embed[]=episodes&embed[]=nextepisode`);
   if (tvmazeId && /^\d+$/.test(tvmazeId)) {
-    const show = await byId(tvmazeId).catch(() => null);
+    const show = await byId(tvmazeId);
     if (show) return show;
   }
   const lookups: [string, string][] = [];
   if (imdb) lookups.push(['imdb', imdb]);
   if (tvdb != null) lookups.push(['thetvdb', String(tvdb)]);
   for (const [k, v] of lookups) {
-    const show = await getJson(`${TVMAZE}/lookup/shows?${k}=${encodeURIComponent(v)}`).catch(() => null);
+    const show = await tvmaze(`/lookup/shows?${k}=${encodeURIComponent(v)}`);
     const id = integer(show, 'id');
     if (id != null) return byId(id);
   }
@@ -311,7 +318,7 @@ async function openMetadata(tmdbId: number, mediaType: 'movie' | 'tv'): Promise<
   }
   const tvdbId = numberString(claimText(e, TVDB));
   const premiered = firstNonNull(claimDate(e, STARTED, false), claimDate(e, PUBLISHED, false));
-  const show = await tvmazeShow(imdbId, tvdbId, claimText(e, TVMAZE_ID)).catch(() => null);
+  const show = await tvmazeShow(imdbId, tvdbId, claimText(e, TVMAZE_ID));
   if (!show) {
     return MetadataSchema.parse({
       tmdbId,
@@ -703,22 +710,26 @@ export async function findTitle(externalId: string, source: string, mediaType: '
   return openFindTitle(externalId, source, mediaType).catch(() => null);
 }
 
+/** Null means the title is unknown. A database that did not answer throws MetadataUnavailableError instead, so a sync can retry. */
 export async function fetchTitleMetadata(tmdbId: number, mediaType: 'movie' | 'tv'): Promise<Metadata | null> {
   const token = await secrets.get(TMDB_TOKEN);
   if (token) {
     const meta = await tmdbMetadata(token, tmdbId, mediaType).catch(() => null);
     if (meta) return meta;
   }
-  return openMetadata(tmdbId, mediaType).catch(() => null);
+  return openMetadata(tmdbId, mediaType).catch((e) => {
+    if (e instanceof MetadataUnavailableError) throw e;
+    return null;
+  });
 }
 
-/** Fetches title metadata on-device, caches it locally, and (Hybrid mode) syncs the public catalog metadata to the server. */
+/** Fetches title metadata on-device, caches it locally, and in Hybrid mode gives this account's own server views a copy. */
 export async function refreshMetadata(s: Services, key: string, type: 'movie' | 'tv', tmdbId: number): Promise<Metadata | null> {
   const meta = await fetchTitleMetadata(tmdbId, type);
   if (!meta) return null;
   await s.store.putDoc('media_metadata_cache', key, meta);
-  // Only sync TMDB-sourced metadata to the shared server cache; TVmaze/Wikidata fallback stays on device.
-  if ((await secrets.get(TMDB_TOKEN)) && (await s.store.getMeta('privacyMode')) !== 'E2EE') {
+  // The server keeps this copy for this user only: Stremio catalogs, stats and media-server matching read it.
+  if ((await s.store.getMeta('privacyMode')) !== 'E2EE') {
     void s.api.request('POST', '/api/v1/metadata/cache', meta).catch(() => undefined);
   }
   return meta;

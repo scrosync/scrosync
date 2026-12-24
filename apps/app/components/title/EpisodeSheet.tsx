@@ -1,6 +1,7 @@
 import { Linking, View } from 'react-native';
 import { router } from 'expo-router';
 import { Button, Chip, Row, Sheet, Still, Txt, useToast } from '@/components/ui';
+import { OpenInButton } from '@/components/title/OpenInButton';
 import { PeopleRow, useEpisodeDetails } from '@/components/title/details';
 import { idsOf, stremioUrl, titleOf } from '@/lib/media';
 import { today, useLibrary, useServices } from '@/storage/ServicesProvider';
@@ -90,6 +91,8 @@ export function EpisodeSheet({ showKey, season, episode, onClose, fromDetail }: 
           }
         }}
       />
+
+      <OpenInButton itemKey={epKey} events={data.events} />
 
       {season > 0 ? (
         <Button

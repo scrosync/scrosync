@@ -1,19 +1,18 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Platform, View } from 'react-native';
 import { useLocalSearchParams } from 'expo-router';
-import { ApiError, type BillingStatus } from '@scrosync/core';
+import type { BillingStatus } from '@scrosync/core';
 import { Badge, Button, Card, Loading, Row, Screen, Txt } from '@/components/ui';
 import { BillingIap } from '@/components/BillingIap';
 import { PlanCard } from '@/components/BillingPlanCard';
 import {
   fetchBillingStatus, formatDate, manageStoreUrl, openCustomerPortal, openUrl, planLabel, startCheckout,
 } from '@/lib/billing';
+import { errorText } from '@/lib/errors';
 import { useServices } from '@/storage/ServicesProvider';
 
 const isWeb = Platform.OS === 'web';
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
-
-const errText = (e: unknown) => (e instanceof ApiError ? e.code : e instanceof Error ? e.message : String(e));
 
 function statusTitle(st: BillingStatus): string {
   switch (st.state) {
@@ -72,7 +71,7 @@ export default function Billing() {
       setStatus(next);
       setError(null);
     } catch (e) {
-      setError(errText(e));
+      setError(errorText(e));
     } finally {
       setLoading(false);
     }
@@ -139,7 +138,7 @@ export default function Billing() {
       const url = await startCheckout({ api: s.api }, plan);
       await openUrl(url);
     } catch (e) {
-      setError(errText(e));
+      setError(errorText(e));
       setBusyPlan(null);
     }
   };
@@ -151,7 +150,7 @@ export default function Billing() {
       const url = await openCustomerPortal({ api: s.api });
       await openUrl(url);
     } catch (e) {
-      setError(errText(e));
+      setError(errorText(e));
     } finally {
       setBusyPlan(null);
     }

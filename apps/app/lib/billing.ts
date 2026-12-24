@@ -36,48 +36,6 @@ export async function fetchBillingStatus(s: BillingClient): Promise<BillingStatu
   }
 }
 
-const HOSTED_TIMEOUT_MS = 5000;
-
-/** Returns null when the deployment type is unknown (offline, slow, or unauthenticated). */
-export async function detectHosted(s: BillingClient): Promise<boolean | null> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  try {
-    const timeout = Symbol('timeout');
-    const result = await Promise.race([
-      fetchBillingStatus(s),
-      new Promise<typeof timeout>((resolve) => {
-        timer = setTimeout(() => resolve(timeout), HOSTED_TIMEOUT_MS);
-      }),
-    ]);
-    if (result === timeout) return null;
-    return result !== null;
-  } catch {
-    return null;
-  } finally {
-    if (timer) clearTimeout(timer);
-  }
-}
-
-const HOSTED_CHECK_TTL = 24 * 60 * 60 * 1000;
-
-/**
- * Persists whether this server is hosted; hosted accounts require a user-supplied TMDB token.
- * Checks are cached for a day unless forced, so normal syncs do not probe billing constantly.
- */
-export async function refreshHostedMeta(s: BillingClient & { store: Services['store'] }, force = false): Promise<boolean | null> {
-  const cached = await s.store.getMeta('hosted');
-  const checkedAt = await s.store.getMeta('hostedCheckedAt');
-  const checkedMs = checkedAt ? Date.parse(checkedAt) : NaN;
-  if (!force && cached != null && Number.isFinite(checkedMs) && Date.now() - checkedMs < HOSTED_CHECK_TTL) return cached === '1';
-  const hosted = await detectHosted(s);
-  if (hosted != null) {
-    await s.store.setMeta('hosted', hosted ? '1' : '0');
-    await s.store.setMeta('hostedCheckedAt', new Date().toISOString());
-    return hosted;
-  }
-  return cached == null ? null : cached === '1';
-}
-
 export async function openUrl(url: string): Promise<void> {
   if (isWeb && typeof globalThis.location !== 'undefined') {
     globalThis.location.assign(url);

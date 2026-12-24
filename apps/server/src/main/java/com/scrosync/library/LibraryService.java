@@ -57,7 +57,7 @@ public class LibraryService {
         List<UpNext> out = new ArrayList<>();
         for (var e : shows.entrySet()) {
             var p = CanonicalKeys.parse(e.getKey());
-            var meta = metadata.get(Integer.parseInt(p.id()), "tv");
+            var meta = metadata.get(user, Integer.parseInt(p.id()), "tv");
             if (meta.isEmpty()) continue;
             Set<String> watched = e.getValue().watched;
             List<Episode> aired = meta.get().episodes().stream()
@@ -82,7 +82,7 @@ public class LibraryService {
         String from = today.toString(), to = today.plusDays(days).toString();
         List<CalendarEntry> out = new ArrayList<>();
         for (String showKey : activeShows(user).keySet()) {
-            var meta = metadata.get(Integer.parseInt(CanonicalKeys.parse(showKey).id()), "tv");
+            var meta = metadata.get(user, Integer.parseInt(CanonicalKeys.parse(showKey).id()), "tv");
             if (meta.isEmpty()) continue;
             for (var ep : meta.get().episodes()) {
                 if (ep.season() == 0 || ep.airDate() == null || ep.airDate().compareTo(from) < 0 || ep.airDate().compareTo(to) > 0) continue;
@@ -105,7 +105,7 @@ public class LibraryService {
                 WHERE user_id = :user AND NOT deleted AND status = 'plan_to_watch' AND canonical_key LIKE :prefix AND canonical_key NOT LIKE '%:s%:e%'
                 ORDER BY updated_at DESC
                 """).param("user", user).param("prefix", kind + ":%").query(String.class).list();
-        return keys.stream().map(this::item).toList();
+        return keys.stream().map(k -> item(user, k)).toList();
     }
 
     /** In-progress titles (episodes folded into their show), most recently watched first. */
@@ -117,7 +117,7 @@ public class LibraryService {
                     GROUP BY 1) t
                 ORDER BY at DESC NULLS LAST
                 """).param("user", user).param("prefix", kind + ":%").query(String.class).list();
-        return keys.stream().map(this::item).toList();
+        return keys.stream().map(k -> item(user, k)).toList();
     }
 
     /** Items of a list the user exposed in Stremio, in rank order. Empty if the list is not exposed. */
@@ -127,7 +127,7 @@ public class LibraryService {
         if (!exposed) return Optional.empty();
         var keys = db.sql("SELECT canonical_key FROM list_items WHERE list_id = :id AND NOT deleted ORDER BY rank_order NULLS LAST, added_at")
                 .param("id", listId).query(String.class).list();
-        return Optional.of(keys.stream().map(this::item).toList());
+        return Optional.of(keys.stream().map(k -> item(user, k)).toList());
     }
 
     public Stats stats(UUID user, Integer year) {
@@ -137,7 +137,7 @@ public class LibraryService {
                        sum(COALESCE(m.runtime_mins, CASE WHEN e.canonical_key LIKE 'movie:%' THEN 110 ELSE 45 END)) AS minutes
                 FROM watch_events e
                 LEFT JOIN media_metadata_cache m
-                    ON split_part(e.canonical_key, ':', 2) = 'tmdb'
+                    ON m.user_id = e.user_id AND split_part(e.canonical_key, ':', 2) = 'tmdb'
                    AND m.tmdb_id = CASE WHEN split_part(e.canonical_key, ':', 2) = 'tmdb' THEN split_part(e.canonical_key, ':', 3)::int END
                    AND m.media_type = CASE WHEN e.canonical_key LIKE 'movie:%' THEN 'movie' ELSE 'tv' END
                 WHERE e.user_id = :user AND NOT e.deleted AND e.status = 'completed'
@@ -157,12 +157,12 @@ public class LibraryService {
         return new Stats(plays, movies, plays - movies, minutes, byProvider);
     }
 
-    public Item item(String key) {
+    public Item item(UUID user, String key) {
         var p = CanonicalKeys.parse(key);
-        Optional<Metadata> meta = p != null && p.scheme().equals("tmdb") ? metadata.get(Integer.parseInt(p.id()), p.kind().equals("movie") ? "movie" : "tv") : Optional.empty();
+        Optional<Metadata> meta = p != null && p.scheme().equals("tmdb") ? metadata.get(user, Integer.parseInt(p.id()), p.kind().equals("movie") ? "movie" : "tv") : Optional.empty();
         String kind = p == null ? "movie" : p.kind();
         return meta.map(m -> new Item(key, kind, m.tmdbId(), m.imdbId(), m.title(), m.posterPath(), m.releaseDate(), m.genres()))
-                // No TMDB metadata (server without a TMDB key): the ids in the key still give Stremio a usable id.
+                // This user has not synced metadata for the title: the ids in the key still give Stremio a usable id.
                 .orElseGet(() -> new Item(key, kind, p != null && p.scheme().equals("tmdb") ? Integer.valueOf(p.id()) : null,
                         p != null && p.scheme().equals("imdb") ? p.id() : null, null, null, null, List.of()));
     }

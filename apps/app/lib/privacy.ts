@@ -1,4 +1,4 @@
-import { deriveMaster, fromBase64, keysFromMaster, newSalt, toBase64, type Account } from '@scrosync/core';
+import { deriveMaster, fromBase64, keysFromMaster, newSalt, toBase64, type Account, type Metadata } from '@scrosync/core';
 import { syncMetadataKeys } from '@/storage/metadataKeys';
 import { syncSecrets } from '@/storage/secretsSync';
 import type { useServices } from '@/storage/ServicesProvider';
@@ -28,4 +28,10 @@ export async function setPrivacyMode(s: S, mode: 'HYBRID' | 'E2EE', e2eeSalt: st
   await s.engine.sync();
   await s.api.request('PUT', '/api/v1/account/privacy', { privacyMode: mode, e2eeSalt });
   await s.engine.sync();
+  if (mode !== 'HYBRID') return;
+  // Strict E2EE removed the server's copy of this account's titles; Stremio, stats and media servers read it again now.
+  const docs = await s.store.allDocs<Metadata>('media_metadata_cache');
+  void (async () => {
+    for (const d of docs) await s.api.request('POST', '/api/v1/metadata/cache', d.data).catch(() => undefined);
+  })();
 }

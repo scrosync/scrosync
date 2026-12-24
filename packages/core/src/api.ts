@@ -59,6 +59,21 @@ export class ApiClient {
     await this.accept(res);
   }
 
+  /** Emails a reset link when the account exists. The server answers the same either way. */
+  requestPasswordReset(email: string): Promise<void> {
+    return this.signedOut('/api/v1/auth/password/forgot', { email });
+  }
+
+  /** Sets a new password from an emailed link. Every device must sign in again. */
+  resetPassword(token: string, password: string): Promise<void> {
+    return this.signedOut('/api/v1/auth/password/reset', { token, password });
+  }
+
+  private async signedOut(path: string, body: unknown): Promise<void> {
+    const res = await this.http(`${this.opts.baseUrl}${path}`, { method: 'POST', headers: this.headers(true), body: JSON.stringify(body) });
+    if (!res.ok) throw new ApiError(res.status, await errorCode(res));
+  }
+
   /** Single-flight; on web also serialized across tabs, since two tabs replaying one cookie would trip reuse detection. */
   refresh(): Promise<boolean> {
     this.refreshing ??= withCrossTabLock(() => this.doRefresh()).finally(() => (this.refreshing = null));

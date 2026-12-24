@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Report a security problem
+    url: https://github.com/scrosync/scrosync/security/advisories/new
+    about: Report vulnerabilities privately, never in a public issue.
+  - name: Documentation
+    url: https://github.com/scrosync/scrosync/tree/main/apps/docs/content/docs
+    about: Setup, self-hosting and integration guides.

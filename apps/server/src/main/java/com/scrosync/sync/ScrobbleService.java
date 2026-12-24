@@ -46,6 +46,11 @@ public class ScrobbleService {
     /** status: RECORDED, DEDUPED, THROTTLED, IGNORED_ECHO, IGNORED_E2EE. */
     public record Result(String status, String canonicalKey) {}
 
+    /** Strict E2EE: plays are dropped before anything looks up what they were. */
+    public boolean ignores(UUID user) {
+        return "E2EE".equals(revisions.privacyMode(user));
+    }
+
     private record Outcome(String status, boolean wrote) {}
 
     private record Session(String clientEventId, Double progressPct) {}
@@ -70,7 +75,7 @@ public class ScrobbleService {
     public List<Result> apply(UUID user, List<Scrobble> batch) {
         long rev = revisions.next(user);
         // Strict E2EE: the server must not learn what was watched.
-        if ("E2EE".equals(revisions.privacyMode(user))) return batch.stream().map(s -> new Result("IGNORED_E2EE", s.key())).toList();
+        if (ignores(user)) return batch.stream().map(s -> new Result("IGNORED_E2EE", s.key())).toList();
         Set<String> touched = new LinkedHashSet<>();
         List<Result> results = new ArrayList<>();
         for (var s : batch) {
@@ -87,7 +92,7 @@ public class ScrobbleService {
     @Transactional
     public Result rate(UUID user, String key, Integer rating) {
         long rev = revisions.next(user);
-        if ("E2EE".equals(revisions.privacyMode(user))) return new Result("IGNORED_E2EE", key);
+        if (ignores(user)) return new Result("IGNORED_E2EE", key);
         var cur = state(user, key);
         var p = CanonicalKeys.parse(key);
         var next = new MediaState(key, mediaType(p), tmdb(p), imdb(p), tvdb(p), p.season(), p.episode(),
@@ -104,7 +109,7 @@ public class ScrobbleService {
     @Transactional
     public Result watchlist(UUID user, String key, boolean add) {
         long rev = revisions.next(user);
-        if ("E2EE".equals(revisions.privacyMode(user))) return new Result("IGNORED_E2EE", key);
+        if (ignores(user)) return new Result("IGNORED_E2EE", key);
         var cur = state(user, key);
         if (!add && (cur == null || !"plan_to_watch".equals(cur.status()))) return new Result("UNCHANGED", key);
         if (add && cur != null && cur.status() != null && !cur.deleted()) return new Result("UNCHANGED", key);

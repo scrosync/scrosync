@@ -91,7 +91,7 @@ class MediaServerConnector {
         for (var item : items) {
             boolean episode = "Episode".equals(item.path("Type").asString());
             var provider = (episode ? series.getOrDefault(item.path("SeriesId").asString(), item) : item).path("ProviderIds");
-            var keyOpt = resolver.resolve(new Ids(episode ? "episode" : "movie", Webhooks.integer(Webhooks.ci(provider, "Tmdb")),
+            var keyOpt = resolver.resolve(user, new Ids(episode ? "episode" : "movie", Webhooks.integer(Webhooks.ci(provider, "Tmdb")),
                     Webhooks.str(Webhooks.ci(provider, "Imdb")), Webhooks.integer(Webhooks.ci(provider, "Tvdb")),
                     Webhooks.integer(item.path("ParentIndexNumber")), Webhooks.integer(item.path("IndexNumber")), false, null));
             if (keyOpt.isEmpty()) {

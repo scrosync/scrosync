@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { exportScroSync } from '@scrosync/resolver';
 import { Button, Card, Icon, Row, Screen, Txt, useTheme } from '@/components/ui';
+import { errorText } from '@/lib/errors';
 import { importFromFile } from '@/lib/importer';
 import { saveTextFile } from '@/storage/files';
 import { useServices } from '@/storage/ServicesProvider';
@@ -20,7 +21,7 @@ export default function ImportExport() {
       setMsg(await f());
     } catch (e) {
       setFailed(true);
-      setMsg(e instanceof Error ? e.message : String(e));
+      setMsg(errorText(e));
     } finally {
       setBusy(false);
     }
@@ -41,7 +42,7 @@ export default function ImportExport() {
         <Txt variant="section">Import</Txt>
         <Txt variant="sub" tone="muted">
           Trakt JSON (history, watched, ratings, watchlist), Letterboxd CSV (diary, watched, ratings, watchlist), IMDb CSV (ratings,
-          watchlist) or a ScroSync backup. One file at a time; importing the same file twice changes nothing.
+          watchlist), MyDramaList CSV or a ScroSync backup. One file at a time; importing the same file twice changes nothing.
         </Txt>
         <Button icon="upload" label={busy ? 'Working…' : 'Choose a file'} disabled={busy} onPress={() => void importFile()} />
       </Card>

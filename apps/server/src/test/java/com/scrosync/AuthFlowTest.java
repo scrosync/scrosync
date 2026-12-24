@@ -64,6 +64,13 @@ class AuthFlowTest extends ApiTest {
     }
 
     @Test
+    void passwordResetIsOffWithoutSmtp() throws Exception {
+        var r = call("POST", "/api/v1/auth/password/forgot", null, Map.of("email", email()));
+        assertThat(r.status()).isEqualTo(404);
+        assertThat(r.body().get("error").asString()).isEqualTo("PASSWORD_RESET_UNAVAILABLE");
+    }
+
+    @Test
     void wrongPasswordAndMissingBearerAreRejected() throws Exception {
         String email = email();
         register(email);

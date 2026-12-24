@@ -2,13 +2,16 @@ import { useEffect, useState } from 'react';
 import { router } from 'expo-router';
 import { Linking } from 'react-native';
 import { Image } from 'expo-image';
-import { ApiError, type Account } from '@scrosync/core';
+import { rematch } from '@scrosync/resolver';
+import type { Account } from '@scrosync/core';
 import { Button, Card, Field, Icon, Loading, Row, Screen, Section, Segmented, Txt, useTheme } from '@/components/ui';
+import { errorText } from '@/lib/errors';
 import { confirm } from '@/lib/media';
-import { SPONSORS_URL } from '@/lib/links';
+import { SOURCE_URL, SPONSORS_URL } from '@/lib/links';
 import { setPassphrase, setPrivacyMode } from '@/lib/privacy';
 import { localApiKeys, saveTmdbToken } from '@/storage/metadataKeys';
-import { useLive, useServices } from '@/storage/ServicesProvider';
+import { timeZone, useLive, useServices } from '@/storage/ServicesProvider';
+import { makeResolver } from '@/svod/sources';
 
 export default function Settings() {
   const s = useServices();
@@ -22,7 +25,6 @@ export default function Settings() {
   const [hasTmdb, setHasTmdb] = useState(false);
   const [deletePass, setDeletePass] = useState('');
   const themePref = useLive((x) => x.store.getMeta('themePreference'));
-  const hosted = useLive((x) => x.store.getMeta('hosted'));
   const themeIndex = themePref === 'light' ? 1 : themePref === 'dark' ? 2 : 0;
   const loadKeys = () =>
     void localApiKeys().then((k) => {
@@ -30,7 +32,7 @@ export default function Settings() {
     });
   useEffect(() => loadKeys(), []);
 
-  const load = () => s.engine.account().then(setAccount, (e) => setMsg(e instanceof ApiError ? e.code : 'Server unreachable'));
+  const load = () => s.engine.account().then(setAccount, (e) => setMsg(errorText(e)));
   useEffect(() => void load(), []); // eslint-disable-line react-hooks/exhaustive-deps
 
   const run = async (fn: () => Promise<void>) => {
@@ -39,7 +41,7 @@ export default function Settings() {
     try {
       await fn();
     } catch (e) {
-      setMsg(e instanceof ApiError ? e.code : e instanceof Error ? e.message : String(e));
+      setMsg(errorText(e));
     } finally {
       setBusy(false);
       rerender((n) => n + 1);
@@ -117,28 +119,35 @@ export default function Settings() {
         </>
       ) : null}
 
-      <Section title="Metadata & API keys" />
+      <Section title="Titles and artwork" />
       <Card>
-        {hosted === '1' && !hasTmdb ? (
-          <Txt variant="sub" tone="danger">
-            Hosted ScroSync requires your own TMDB read access token. Add it to unlock the app.
+        <Txt variant="sub" tone="muted">
+          ScroSync finds titles through Wikidata, TVmaze and Wikipedia. A free TMDB token is optional: it adds movie posters, cast, trailers and better matches. This device asks these databases directly, never your server.
+        </Txt>
+        {account?.privacyMode === 'E2EE' && !hasTmdb ? (
+          <Txt variant="sub" tone="danger">In Strict E2EE, plays from streaming services keep their raw titles until you add a token.</Txt>
+        ) : null}
+        {!hasTmdb ? (
+          <Txt variant="sub" tone="link" weight={600} onPress={() => void Linking.openURL('https://www.themoviedb.org/settings/api')}>
+            Get a free token at themoviedb.org
           </Txt>
         ) : null}
-        <Txt variant="sub" tone="muted">
-          Metadata is fetched on this device, never by your server. With a TMDB read access token, search, matching and details come from TMDB. Hosted accounts must add their own token; self-hosted deployments without one fall back to Wikidata, TVmaze and Wikipedia.
-        </Txt>
-        <Field icon="key-round" label={hasTmdb ? 'TMDB token (saved)' : 'TMDB read access token'} value={tmdb} onChangeText={setTmdb} secureTextEntry autoCapitalize="none" />
+        <Field icon="key-round" label={hasTmdb ? 'TMDB token (saved)' : 'TMDB API Read Access Token (optional)'} value={tmdb} onChangeText={setTmdb} secureTextEntry autoCapitalize="none" />
         <Row>
           <Button
             size="sm"
-            label="Save token"
+            label={busy ? 'Checking…' : 'Save token'}
             disabled={!tmdb.trim() || busy}
             onPress={() =>
               void run(async () => {
                 await saveTmdbToken(s, tmdb.trim());
                 setTmdb('');
                 loadKeys();
-                setMsg(s.keys() ? 'TMDB token saved and synced.' : 'TMDB token saved on this device. Set an encryption passphrase above to sync keys across devices.');
+                setMsg('TMDB token saved. Matching your earlier plays…');
+                const saved = `TMDB token saved${s.keys() ? ' and synced' : ' on this device. Set an encryption passphrase above to use it on your other devices'}.`;
+                // The token is saved either way: a failed rematch must not read as a failed save.
+                const matched = await rematch(await makeResolver(s), s.library, s.store, timeZone).catch(() => null);
+                setMsg(`${saved}${matched == null ? ' Earlier plays could not be matched now; the next sync tries again.' : matched ? ` ${matched} earlier play${matched === 1 ? '' : 's'} matched.` : ''}`);
               })
             }
           />
@@ -159,7 +168,7 @@ export default function Settings() {
           ) : null}
         </Row>
         <Txt variant="sub" tone="muted">
-          Keys sync across devices encrypted with your passphrase; the server stores only ciphertext. Without an unlocked passphrase they stay on this device.
+          The token syncs to your other devices encrypted with your passphrase, so the server cannot read it. Without a passphrase it stays on this device.
         </Txt>
       </Card>
 
@@ -199,6 +208,14 @@ export default function Settings() {
         </Txt>
       </Card>
 
+      <Section title="About" />
+      <Card>
+        <Txt variant="sub" tone="muted">ScroSync is free software under the GNU AGPL v3.</Txt>
+        <Txt variant="sub" tone="link" onPress={() => void Linking.openURL(SOURCE_URL)}>
+          Source code
+        </Txt>
+      </Card>
+
       <Section title="Appearance" />
       <Card>
         <Txt variant="sub" tone="muted">Follow the system theme, or keep the app light or dark.</Txt>
@@ -209,19 +226,17 @@ export default function Settings() {
         />
       </Card>
 
-      <Section title="Support ScroSync" />
-      <Card>
-        <Txt variant="sub" tone="muted">
-          ScroSync is free to self-host. If it saves you time, support development with GitHub Sponsors.
-        </Txt>
-        <Button
-          kind="outline"
-          icon="external-link"
-          label="Sponsor on GitHub"
-          className="self-stretch"
-          onPress={() => void Linking.openURL(SPONSORS_URL)}
-        />
-      </Card>
+      {SPONSORS_URL ? (
+        <>
+          <Section title="Support ScroSync" />
+          <Card>
+            <Txt variant="sub" tone="muted">
+              ScroSync is free to self-host. If it saves you time, support development with GitHub Sponsors.
+            </Txt>
+            <Button kind="outline" icon="external-link" label="Sponsor on GitHub" className="self-stretch" onPress={() => void Linking.openURL(SPONSORS_URL!)} />
+          </Card>
+        </>
+      ) : null}
 
       <Section title="Account" />
       <Card>

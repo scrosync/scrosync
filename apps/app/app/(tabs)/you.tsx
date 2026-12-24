@@ -96,15 +96,12 @@ export default function You() {
             />
           </>
         ) : null}
-        <Divider inset={58} />
-        <ListRow
-          title="Support ScroSync"
-          sub="Sponsor on GitHub"
-          icon="star"
-          tile="accent"
-          right="chevron"
-          onPress={() => void Linking.openURL(SPONSORS_URL)}
-        />
+        {SPONSORS_URL ? (
+          <>
+            <Divider inset={58} />
+            <ListRow title="Support ScroSync" sub="Sponsor on GitHub" icon="star" tile="accent" right="chevron" onPress={() => void Linking.openURL(SPONSORS_URL!)} />
+          </>
+        ) : null}
       </Card>
     </Screen>
   );

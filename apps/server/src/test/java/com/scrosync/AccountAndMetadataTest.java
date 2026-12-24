@@ -7,6 +7,7 @@ import java.time.Instant;
 import java.util.Base64;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 
@@ -55,8 +56,7 @@ class AccountAndMetadataTest extends ApiTest {
         String access = accessToken();
         cacheMetadata(access, metadata(1399, "tv", "Game of Thrones", "tt0944947", 121361, "/got.jpg", 60, "2011-04-17",
                 List.of("Drama"), List.of(episode(1, 1, "Winter Is Coming", "2011-04-17")), null));
-        assertThat(db.sql("SELECT title FROM media_metadata_cache WHERE tmdb_id = 1399 AND media_type = 'tv'").query(String.class).single())
-                .isEqualTo("Game of Thrones");
+        assertThat(metadataService.get(user(access), 1399, "tv").orElseThrow().title()).isEqualTo("Game of Thrones");
         assertThat(call("POST", "/api/v1/metadata/cache", access, Map.of("tmdbId", 0, "mediaType", "tv")).status()).isEqualTo(400);
         assertThat(call("GET", "/api/v1/metadata/tv/1399", access, null).status()).isEqualTo(404);
     }
@@ -68,9 +68,9 @@ class AccountAndMetadataTest extends ApiTest {
                 List.of(), List.of(), null));
         db.sql("UPDATE media_metadata_cache SET refreshed_at = now() - interval '181 days' WHERE tmdb_id = 9999").update();
 
-        assertThat(metadataService.get(9999, "movie")).isEmpty();
-        assertThat(metadataService.findTitle("tt9999999", "imdb_id", "movie")).isEmpty();
-        assertThat(metadataService.search("Expired Cache Movie", "movie", null, null).orElseThrow().get("results").size()).isZero();
+        assertThat(metadataService.get(user(access), 9999, "movie")).isEmpty();
+        assertThat(metadataService.findTitle(user(access), "tt9999999", "imdb_id", "movie")).isEmpty();
+        assertThat(metadataService.search(user(access), "Expired Cache Movie", "movie", null, null).orElseThrow().get("results").size()).isZero();
         assertThat(metadataService.purgeExpired()).isGreaterThanOrEqualTo(1);
         assertThat(db.sql("SELECT count(*) FROM media_metadata_cache WHERE tmdb_id = 9999").query(Integer.class).single()).isZero();
     }
@@ -80,11 +80,39 @@ class AccountAndMetadataTest extends ApiTest {
         String access = accessToken();
         cacheMetadata(access, metadata(9997, "movie", "Fresh Cache", null, null, "/fresh.jpg", 90, "2001-01-01",
                 List.of(), List.of(), null));
-        assertThat(metadataService.get(9997, "movie").orElseThrow().title()).isEqualTo("Fresh Cache");
+        assertThat(metadataService.get(user(access), 9997, "movie").orElseThrow().title()).isEqualTo("Fresh Cache");
 
         cacheMetadata(access, metadata(9997, "movie", "Refreshed Cache", null, null, "/fresh.jpg", 90, "2001-01-01",
                 List.of(), List.of(), null));
-        assertThat(metadataService.get(9997, "movie").orElseThrow().title()).isEqualTo("Refreshed Cache");
+        assertThat(metadataService.get(user(access), 9997, "movie").orElseThrow().title()).isEqualTo("Refreshed Cache");
+    }
+
+    @Test
+    void metadataNeverReachesAnotherUserAndIsDroppedInE2ee() throws Exception {
+        String owner = accessToken();
+        String other = accessToken();
+        cacheMetadata(owner, metadata(9996, "movie", "Owner Title", "tt9999996", null, "/owner.jpg", 90, "2001-01-01",
+                List.of(), List.of(), null));
+        assertThat(metadataService.get(user(other), 9996, "movie")).isEmpty();
+        assertThat(metadataService.findTitle(user(other), "tt9999996", "imdb_id", "movie")).isEmpty();
+        assertThat(metadataService.search(user(other), "Owner Title", "movie", null, null).orElseThrow().get("results").size()).isZero();
+
+        cacheMetadata(other, metadata(9996, "movie", "Other Title", "tt9999996", null, "https://static.tvmaze.com/x.jpg", 90, "2001-01-01",
+                List.of(), List.of(), null));
+        assertThat(metadataService.get(user(owner), 9996, "movie").orElseThrow().title()).isEqualTo("Owner Title");
+
+        String salt = Base64.getEncoder().encodeToString(new byte[16]);
+        assertThat(call("PUT", "/api/v1/account/privacy", owner, Map.of("privacyMode", "E2EE", "e2eeSalt", salt)).status()).isEqualTo(204);
+        assertThat(metadataService.get(user(owner), 9996, "movie")).isEmpty();
+        assertThat(metadataService.get(user(other), 9996, "movie")).isPresent();
+        // A device that has not seen the switch yet still pushes: refused, nothing stored.
+        var late = call("POST", "/api/v1/metadata/cache", owner, Map.of("tmdbId", 9996, "mediaType", "movie", "title", "Owner Title"));
+        assertThat(late.status()).isEqualTo(409);
+        assertThat(metadataService.get(user(owner), 9996, "movie")).isEmpty();
+    }
+
+    private UUID user(String access) throws Exception {
+        return UUID.fromString(accessUserId(access));
     }
 
     @Test

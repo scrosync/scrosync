@@ -3,6 +3,9 @@ import { LeaseResultSchema, type LeaseRelease } from '@scrosync/core';
 import { ingest } from '@scrosync/resolver';
 import { transport } from '@/bridge/transport';
 import { TransportError } from '@/bridge/protocol';
+import { errorText } from '@/lib/errors';
+import { MetadataUnavailableError } from '@/lib/metadataRetry';
+import { STREAMING } from '@/lib/streaming';
 import type { Services } from '@/storage/services';
 import { makeResolver } from './sources';
 
@@ -26,28 +29,32 @@ function failed(provider: string, e: unknown, checkpointJson: string | null): Le
   const kind = e instanceof TransportError ? e.kind : 'page';
   if (kind === 'signed_out') return { provider, status: 'NEEDS_REAUTH', cooldownUntil: null, checkpointJson };
   if (kind === 'security') return { provider, status: 'SCHEMA_DRIFT_PAUSED', cooldownUntil: null, checkpointJson };
-  return { provider, status: 'COOLDOWN', cooldownUntil: new Date(Date.now() + successCooldownMs(Math.random)).toISOString(), checkpointJson };
+  // The service itself was fine, only the title lookup was refused: come back soon instead of in the next 6–12 h window.
+  const ms = e instanceof MetadataUnavailableError ? 30 * 60_000 : successCooldownMs(Math.random);
+  return { provider, status: 'COOLDOWN', cooldownUntil: new Date(Date.now() + ms).toISOString(), checkpointJson };
 }
 
 const CONNECTED = (provider: string) => `svod-connected:${provider}`;
 
 /**
- * Services this device should sync. Web: the extension's host permissions. Native: every adapter can run in the
- * shared WebView, so only services the user signed in to here, or that synced successfully before.
+ * Services this device should sync, of those the app offers. Web: the extension's host permissions. Native: every
+ * adapter can run in the shared WebView, so only services the user signed in to here, or that synced successfully before.
  */
 export async function connectedProviders(s: Services): Promise<string[]> {
   const st = await transport.status();
   if (!st.available) return [];
-  if (transport.kind !== 'native') return st.granted;
+  const granted = st.granted.filter((id) => STREAMING.includes(id));
+  if (transport.kind !== 'native') return granted;
   const out: string[] = [];
-  for (const id of st.granted) if (await s.store.getMeta(CONNECTED(id))) out.push(id);
+  for (const id of granted) if (await s.store.getMeta(CONNECTED(id))) out.push(id);
   return out;
 }
 
 /** Connected services whose last sync found them signed out: the user must sign in again. */
 export async function signedOutProviders(s: Services): Promise<string[]> {
   const out: string[] = [];
-  for (const id of registry.keys()) {
+  // Only services the user can still reach in Streaming services to sign in again.
+  for (const id of STREAMING) {
     if (!(await s.store.getMeta(CONNECTED(id)))) continue;
     try {
       if (JSON.parse((await s.store.getMeta(`svod:${id}`)) ?? '{}').status === 'NEEDS_REAUTH') out.push(id);
@@ -62,6 +69,12 @@ export async function signedOutProviders(s: Services): Promise<string[]> {
 export async function connectProvider(s: Services, provider: string): Promise<void> {
   await transport.connect(provider);
   await s.store.setMeta(CONNECTED(provider), '1');
+}
+
+/** Lifts a "signed out" or "paused" stop on every device, and forgets it here so Home and the automatic sync go on. */
+export async function resumeProvider(s: Services, provider: string): Promise<void> {
+  await s.api.request('PUT', '/api/v1/providers/status', { provider, status: 'IDLE' });
+  await s.store.setMeta(`svod:${provider}`, null);
 }
 
 /** Native sign-out clears the one shared cookie store, so every service stops counting as connected. */
@@ -117,7 +130,7 @@ export async function syncProvider(s: Services, provider: string, timeZone: stri
     if (result.drift) await s.store.setMeta(`drift:${provider}`, JSON.stringify({ at: new Date().toISOString(), ...result.drift }));
   } catch (e) {
     await chain.catch(() => undefined);
-    error = e instanceof Error ? e.message : String(e);
+    error = errorText(e);
     release = failed(provider, e, checkpointJson);
   }
   await s.engine.sync(release);

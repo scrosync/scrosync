@@ -523,12 +523,12 @@ class TrackerBridge {
                 JsonNode title = object(media, "title");
                 String english = text(title, "english");
                 String romaji = text(title, "romaji");
-                Integer tmdb = findExactAnimeTmdb(english, romaji);
+                Integer tmdb = findExactAnimeTmdb(user, english, romaji);
                 if (tmdb == null) {
                     skipped[0]++;
                     continue;
                 }
-                var epMeta = metadata.get(tmdb, "tv").orElse(null);
+                var epMeta = metadata.get(user, tmdb, "tv").orElse(null);
                 if (epMeta == null || epMeta.episodes().isEmpty()) {
                     skipped[0]++;
                     continue;
@@ -551,10 +551,10 @@ class TrackerBridge {
         }
     }
 
-    private Integer findExactAnimeTmdb(String english, String romaji) {
+    private Integer findExactAnimeTmdb(UUID user, String english, String romaji) {
         for (String title : new String[] {english, romaji}) {
             if (title == null || title.isBlank()) continue;
-            JsonNode results = metadata.search(title, "tv", null, null).map(r -> r.path("results")).orElse(null);
+            JsonNode results = metadata.search(user, title, "tv", null, null).map(r -> r.path("results")).orElse(null);
             if (results == null || !results.isArray()) continue;
             for (var result : results) {
                 String name = text(result, "name");
@@ -584,7 +584,7 @@ class TrackerBridge {
                 .map(p -> Integer.parseInt(p.id())).distinct().toList();
         int exported = 0, skipped = 0;
         for (int show : touched) {
-            String title = metadata.get(show, "tv").map(MetadataService.Metadata::title).orElse(null);
+            String title = metadata.get(user, show, "tv").map(MetadataService.Metadata::title).orElse(null);
             var hit = title == null ? null : http.post().body(Map.of("query", SEARCH, "variables", Map.of("q", title))).retrieve().body(JsonNode.class).path("data").path("Media");
             boolean same = hit != null && (title.equalsIgnoreCase(hit.path("title").path("english").asString("")) || title.equalsIgnoreCase(hit.path("title").path("romaji").asString("")));
             if (!same) {

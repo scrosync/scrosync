@@ -4,8 +4,10 @@ import { router } from 'expo-router';
 import { z } from 'zod';
 import { showKeyOf } from '@scrosync/core';
 import { Avatar, Badge, Button, Card, Divider, Empty, Field, Icon, Poster, Screen, Section, Segmented, Txt, useTheme, useToast } from '@/components/ui';
+import { errorText } from '@/lib/errors';
 import { idsOf, libraryEntries } from '@/lib/media';
 import { searchPeople, searchTitles, trending as fetchTrending } from '@/storage/metadata';
+import { localApiKeys } from '@/storage/metadataKeys';
 import { today, useLibrary, useLive, useServices } from '@/storage/ServicesProvider';
 
 const Results = z.object({
@@ -84,6 +86,7 @@ export default function Search() {
   const [trending, setTrending] = useState<TrendingResult[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [searched, setSearched] = useState<string | null>(null);
+  const [hasToken, setHasToken] = useState(true);
 
   const recent = parseRecent(useLive((x) => x.store.getMeta('recentSearches')));
   const keysVersion = useLive((x) => x.store.getMeta('metadataKeysVersion'));
@@ -91,6 +94,7 @@ export default function Search() {
   // Trending needs the user's own TMDB token; an empty list hides the whole section.
   useEffect(() => {
     let alive = true;
+    void localApiKeys().then((k) => alive && setHasToken(!!k.tmdbToken));
     void fetchTrending()
       .then((raw) => {
         const parsed = Trending.safeParse(raw);
@@ -121,7 +125,7 @@ export default function Search() {
       setSearched(text);
       void saveRecent(text);
     } else {
-      setError('Search failed. Check your connection and metadata API keys.');
+      setError(`Search failed. ${errorText(titles.reason)}`);
     }
     // People failures (offline or blocked) just mean no people.
     const peopleParsed = found.status === 'fulfilled' ? People.safeParse(found.value) : null;
@@ -332,6 +336,11 @@ export default function Search() {
         </>
       ) : null}
       {q && kind !== 3 && results.length > 0 && shown.length === 0 ? <Empty>No titles match this filter.</Empty> : null}
+      {q && searched && !hasToken ? (
+        <Txt variant="sub" tone="link" onPress={() => router.push('/settings')} accessibilityRole="link">
+          Add a free TMDB token for movie posters and better results
+        </Txt>
+      ) : null}
     </Screen>
   );
 }

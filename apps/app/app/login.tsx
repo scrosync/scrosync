@@ -1,8 +1,8 @@
 import { useState } from 'react';
 import { Pressable, View } from 'react-native';
-import { Redirect } from 'expo-router';
-import { ApiError } from '@scrosync/core';
+import { Link, Redirect } from 'expo-router';
 import { Button, Field, Icon, Illustration, Screen, Segmented, Txt, useTheme } from '@/components/ui';
+import { errorText } from '@/lib/errors';
 import { useServices } from '@/storage/ServicesProvider';
 
 export default function Login() {
@@ -29,7 +29,7 @@ export default function Login() {
       if (register) setCreated(true);
       await s.markSignedIn(email.trim());
     } catch (e) {
-      setError(e instanceof ApiError ? e.code : e instanceof Error ? e.message : String(e));
+      setError(errorText(e));
     } finally {
       setBusy(false);
     }
@@ -80,6 +80,11 @@ export default function Login() {
         <Txt variant="sub" tone="muted">{isDefaultServer ? 'Server: default' : server}</Txt>
       </Pressable>
       {advanced ? <Field testID="login-server-url" label="Server URL" icon="server" value={server} onChangeText={setServer} autoCapitalize="none" autoCorrect={false} keyboardType="url" selectTextOnFocus /> : null}
+      {mode === 1 ? (
+        <Link href="/reset-password" testID="login-forgot" accessibilityRole="link">
+          <Txt tone="link" weight={600}>Forgot password?</Txt>
+        </Link>
+      ) : null}
       {error ? <Txt tone="danger">{error}</Txt> : null}
       <Button
         testID="login-submit"
