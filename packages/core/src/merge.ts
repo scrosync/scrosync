@@ -42,11 +42,11 @@ export function mergeWatchEvent(cur: WatchEvent | undefined, inc: WatchEvent): W
 }
 
 /**
- * 1: incoming carries the newer manual edit and wins outright; -1: the stored one does; 0: merge normally, because
- * the other row has activity from after that edit. Same as ss_override() in V20__override_before_newer_play.sql.
+ * 1: incoming carries a newer manual edit and wins outright; -1: the stored manual edit is newer than any
+ * activity in the incoming row; 0: merge normally. Same as ss_override() in V1__schema.sql.
  */
 export function overrideOwner(inc: MediaState, cur: MediaState): 1 | -1 | 0 {
-  if (inc.manualOverrideAt != null && time(inc.manualOverrideAt) > time(cur.manualOverrideAt)) return time(cur.lastWatchedAt) > time(inc.manualOverrideAt) ? 0 : 1;
+  if (inc.manualOverrideAt != null && time(inc.manualOverrideAt) > time(cur.manualOverrideAt)) return 1;
   if (cur.manualOverrideAt != null && time(inc.lastWatchedAt) <= time(cur.manualOverrideAt)) return -1;
   return 0;
 }

@@ -316,15 +316,15 @@ public class SyncService {
                 tvdb_id = COALESCE(EXCLUDED.tvdb_id, c.tvdb_id),
                 season = COALESCE(EXCLUDED.season, c.season),
                 episode = COALESCE(EXCLUDED.episode, c.episode),
-                status = CASE ss_override(EXCLUDED.manual_override_at, EXCLUDED.last_watched_at, c.manual_override_at, c.last_watched_at)
+                status = CASE ss_override(EXCLUDED.manual_override_at, EXCLUDED.last_watched_at, c.manual_override_at)
                     WHEN 1 THEN EXCLUDED.status
                     WHEN -1 THEN c.status
                     ELSE CASE WHEN ss_status_rank(EXCLUDED.status) > ss_status_rank(c.status) THEN EXCLUDED.status ELSE c.status END END,
-                play_count = CASE ss_override(EXCLUDED.manual_override_at, EXCLUDED.last_watched_at, c.manual_override_at, c.last_watched_at)
+                play_count = CASE ss_override(EXCLUDED.manual_override_at, EXCLUDED.last_watched_at, c.manual_override_at)
                     WHEN 1 THEN EXCLUDED.play_count
                     WHEN -1 THEN c.play_count
                     ELSE GREATEST(c.play_count, EXCLUDED.play_count) END,
-                max_progress_pct = CASE ss_override(EXCLUDED.manual_override_at, EXCLUDED.last_watched_at, c.manual_override_at, c.last_watched_at)
+                max_progress_pct = CASE ss_override(EXCLUDED.manual_override_at, EXCLUDED.last_watched_at, c.manual_override_at)
                     WHEN 1 THEN EXCLUDED.max_progress_pct
                     WHEN -1 THEN c.max_progress_pct
                     ELSE GREATEST(c.max_progress_pct, EXCLUDED.max_progress_pct) END,

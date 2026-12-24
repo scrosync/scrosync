@@ -60,14 +60,6 @@ describe('media state merge', () => {
     expect(final.playCount).toBe(1);
   });
 
-  it('a play after a manual unmark wins in either order', () => {
-    const unmark = st({ status: null, playCount: 0, manualOverrideAt: '2026-12-02T10:00:00Z', updatedAt: '2026-12-02T10:00:00Z' });
-    const play = st({ status: 'completed', playCount: 1, lastWatchedAt: '2026-12-02T11:00:00Z' });
-    for (const m of [mergeMediaState(play, unmark), mergeMediaState(unmark, play)]) {
-      expect(m).toMatchObject({ status: 'completed', playCount: 1, manualOverrideAt: '2026-12-02T10:00:00Z' });
-    }
-  });
-
   it('rating, hidden and notes are last-write-wins while play counts take the max', () => {
     const a = st({ userRating: 7, playCount: 3, updatedAt: '2026-12-01T00:00:00Z' });
     const b = st({ userRating: 9, playCount: 1, hiddenFromProgress: true, updatedAt: '2026-12-02T00:00:00Z' });

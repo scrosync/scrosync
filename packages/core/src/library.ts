@@ -3,9 +3,6 @@ import { MAX_LIST_NAME, type CustomList, type MediaState, type StateStatus, type
 import { canonicalKey, scrobbleEventId, uuid, type Ids } from './ids';
 import { deriveState, isDuplicatePlay } from './aggregate';
 
-/** A manual choice counts from after the last play, which can be dated tomorrow in UTC when only its day is known. */
-const overrideTime = (store: LocalStore, cur: MediaState | undefined) => store.now(cur?.updatedAt, cur?.manualOverrideAt, cur?.lastWatchedAt);
-
 /** User-facing actions. Each one is a local, offline write that the outbox pushes later. */
 export class Library {
   constructor(private store: LocalStore) {}
@@ -89,7 +86,7 @@ export class Library {
       // When the play count differs from before, another tap or a sync changed the plays: go by the ones that are left.
       const { status, playCount, maxProgressPct } = before?.playCount === left.playCount ? before : left;
       const cur = (await this.store.get('canonical_media_state', key))!;
-      await this.store.write('canonical_media_state', [{ ...cur, status, playCount, maxProgressPct, manualOverrideAt: this.store.now(cur.manualOverrideAt, cur.lastWatchedAt, play.watchedAt) }]);
+      await this.store.write('canonical_media_state', [{ ...cur, status, playCount, maxProgressPct, manualOverrideAt: this.store.now(cur.manualOverrideAt, play.watchedAt) }]);
     };
   }
 
@@ -98,7 +95,7 @@ export class Library {
     const plays = (await this.store.eventsFor(key)).filter((e) => !e.deleted);
     await this.store.write('watch_events', plays.map((e) => ({ ...e, deleted: true, updatedAt: this.store.now(e.updatedAt) })));
     const cur = await this.store.get('canonical_media_state', key);
-    const now = overrideTime(this.store, cur);
+    const now = this.store.now(cur?.updatedAt, cur?.manualOverrideAt);
     await this.store.write('canonical_media_state', [{ ...(cur ?? { canonicalKey: key, playCount: 0, hiddenFromProgress: false, deleted: false }), status: null, playCount: 0, maxProgressPct: 0, manualOverrideAt: now, updatedAt: now } as MediaState]);
   }
 
@@ -107,7 +104,7 @@ export class Library {
     const key = canonicalKey(ids);
     if (!key) return null;
     const cur = await this.store.get('canonical_media_state', key);
-    const now = overrideTime(this.store, cur);
+    const now = this.store.now(cur?.updatedAt, cur?.manualOverrideAt);
     await this.store.write('canonical_media_state', [{
       ...(cur ?? { canonicalKey: key, playCount: 0, hiddenFromProgress: false, deleted: false }),
       mediaType: ids.mediaType === 'show' ? 'series' : (ids.mediaType ?? cur?.mediaType ?? null),
@@ -116,7 +113,8 @@ export class Library {
       tvdbId: ids.tvdbId ?? cur?.tvdbId ?? null,
       title: ids.title ?? cur?.title ?? null,
       status,
-      manualOverrideAt: now,
+      // After the last play, which can be dated tomorrow in UTC when only its day is known: a newer play would decide.
+      manualOverrideAt: this.store.now(now, cur?.lastWatchedAt),
       deleted: false,
       updatedAt: now,
     } as MediaState]);

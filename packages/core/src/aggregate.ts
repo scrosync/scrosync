@@ -23,8 +23,8 @@ export function isDuplicatePlay(existing: WatchEvent[], candidate: WatchEvent): 
 
 /**
  * The plays decide what is watched and how often, once one of them is newer than the last manual choice: merging two rows
- * cannot count plays that each device saw alone, or leave out removed ones. Null when the row stays as merged. Same as
- * SETTLE in SyncService.java.
+ * cannot count plays that each device saw alone, leave out removed ones, or tell a play from before a choice made
+ * elsewhere from one after it. Null when the row stays as merged. Same as SETTLE in SyncService.java.
  */
 export function settle(state: MediaState, events: WatchEvent[]): MediaState | null {
   const mine = events.filter((e) => live(e) && e.canonicalKey === state.canonicalKey);

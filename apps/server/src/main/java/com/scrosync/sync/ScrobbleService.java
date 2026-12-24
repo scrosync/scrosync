@@ -199,7 +199,7 @@ public class ScrobbleService {
         if (!add && (cur == null || !"plan_to_watch".equals(cur.status()))) return new Result("UNCHANGED", key);
         if (add && cur != null && cur.status() != null && !cur.deleted()) return new Result("UNCHANGED", key);
         var p = CanonicalKeys.parse(key);
-        var now = overrideTime(cur);
+        var now = OffsetDateTime.now();
         var next = new MediaState(key, mediaType(p), tmdb(p), imdb(p), tvdb(p), p.season(), p.episode(), add ? "plan_to_watch" : null,
                 cur == null ? 0 : cur.playCount(), cur == null ? null : cur.maxProgressPct(), cur == null ? null : cur.firstWatchedAt(),
                 cur == null ? null : cur.lastWatchedAt(), cur == null ? null : cur.userRating(), cur != null && cur.hiddenFromProgress(), now,
@@ -358,7 +358,7 @@ public class ScrobbleService {
                 .param("rev", rev).param("user", user).param("key", key).update();
         var cur = state(user, key);
         var p = CanonicalKeys.parse(key);
-        var now = overrideTime(cur);
+        var now = OffsetDateTime.now();
         var next = new MediaState(key, mediaType(p), tmdb(p), imdb(p), tvdb(p), p.season(), p.episode(), null, 0, 0.0,
                 cur == null ? null : cur.firstWatchedAt(), cur == null ? null : cur.lastWatchedAt(), cur == null ? null : cur.userRating(),
                 cur != null && cur.hiddenFromProgress(), now, cur == null ? null : cur.encryptedNotes(), null, false, now, null);
@@ -394,12 +394,6 @@ public class ScrobbleService {
             db.sql(SyncService.UPSERT_STATE).paramSource(SyncService.params(next, user, rev)).update();
         }
         SyncService.settle(db, user, rev, touched.stream());
-    }
-
-    /** A manual choice counts from after the last play, which can be dated tomorrow in UTC when only its day is known. */
-    private static OffsetDateTime overrideTime(MediaState cur) {
-        var now = OffsetDateTime.now();
-        return cur == null || cur.lastWatchedAt() == null || cur.lastWatchedAt().isBefore(now) ? now : cur.lastWatchedAt().plusNanos(1_000_000);
     }
 
     private MediaState state(UUID user, String key) {

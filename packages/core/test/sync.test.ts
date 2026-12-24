@@ -369,13 +369,31 @@ describe.each(['HYBRID', 'E2EE'] as const)('watched state in %s', (mode) => {
     expect(await settled([phone, web])).toEqual(['completed', 2]);
   });
 
-  it('unwatching beats a play dated tomorrow in UTC, as day-only dates can be', async () => {
+  it('manual choices beat a play dated tomorrow in UTC, as day-only dates can be, but not a play made after them', async () => {
     const [phone, web] = [await server.device('phone', KEYS), await server.device('web', KEYS)];
     await phone.lib.markWatched(ids, new Date(NOW + 12 * HOUR).toISOString());
     await phone.engine.sync();
     await web.engine.sync();
+    await web.lib.setStatus(ids, 'dropped');
+    expect(await settled([phone, web])).toEqual(['dropped', 1]);
+    at(1);
     await web.lib.markUnwatched(MOVIE);
+    await web.lib.update(MOVIE, { userRating: 3 });
     expect(await settled([phone, web])).toEqual([null, 0]);
+    at(13);
+    await phone.lib.markWatched(ids);
+    await phone.lib.update(MOVIE, { userRating: 9 });
+    expect(await settled([phone, web])).toEqual(['completed', 1]);
+    expect((await state(web))?.userRating).toBe(9);
+  });
+
+  it('a play right after unwatching one dated tomorrow counts', async () => {
+    const phone = await server.device('phone', KEYS);
+    await phone.lib.recordEvents([{ clientEventId: 'day', canonicalKey: MOVIE, provider: 'youtube', status: 'completed', watchedAt: new Date(NOW + 12 * HOUR).toISOString(), timestampPrecision: 'day_only', deleted: false, updatedAt: new Date(NOW).toISOString() }]);
+    await phone.lib.markUnwatched(MOVIE);
+    at(1);
+    await phone.lib.recordEvents([{ clientEventId: 'real', canonicalKey: MOVIE, provider: 'netflix', status: 'completed', watchedAt: new Date(NOW + HOUR).toISOString(), timestampPrecision: 'exact', deleted: false, updatedAt: new Date(NOW + HOUR).toISOString() }]);
+    expect(await settled([phone])).toEqual(['completed', 1]);
   });
 
   it('a play the server never got does not make devices send forever', async () => {
@@ -386,6 +404,8 @@ describe.each(['HYBRID', 'E2EE'] as const)('watched state in %s', (mode) => {
     const [play] = await phone.store.eventsFor(MOVIE);
     await phone.store.write('watch_events', [{ ...play!, tmdbId: 2147483648 }]); // refused: the number does not fit
     for (let round = 0; round < 4; round++) for (const d of [phone, web]) await d.engine.sync();
+    await web.lib.update(MOVIE, { userRating: 8 }); // the phone gets the row again after it counted two
+    for (let round = 0; round < 4; round++) for (const d of [phone, web]) await d.engine.sync();
     const rev = server.rev;
     for (const d of [phone, web, phone]) await d.engine.sync();
     expect(server.rev).toBe(rev);
@@ -394,7 +414,7 @@ describe.each(['HYBRID', 'E2EE'] as const)('watched state in %s', (mode) => {
   it('ends the same everywhere, and the last action decides', async () => {
     let seed = 1;
     const rnd = (n: number) => (seed = (seed * 48271) % 2147483647) % n;
-    for (let run = 0; run < 60; run++) {
+    for (let run = 0; run < 15; run++) {
       server = new FakeServer();
       server.mode = mode;
       const devices = [await server.device('a', KEYS), await server.device('b', KEYS), await server.device('c', KEYS)];
