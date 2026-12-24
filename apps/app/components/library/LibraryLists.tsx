@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { View } from 'react-native';
 import { router } from 'expo-router';
+import { MAX_LIST_NAME } from '@scrosync/core';
 import { Button, Card, Chip, Divider, Empty, Field, ListRow, Loading, Row } from '@/components/ui';
 import { useLibrary, useServices } from '@/storage/ServicesProvider';
 
@@ -18,7 +19,7 @@ export function LibraryLists() {
   return (
     <View className="gap-4">
       <Card>
-        <Field label="New list" value={name} onChangeText={setName} placeholder="Weekend movies" />
+        <Field label="New list" value={name} onChangeText={setName} placeholder="Weekend movies" maxLength={MAX_LIST_NAME} />
         <Row>
           <Chip label="Manual" active={!smart} onPress={() => setSmart(false)} />
           <Chip label="Smart (rules)" active={smart} onPress={() => setSmart(true)} />

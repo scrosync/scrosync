@@ -13,6 +13,7 @@ export default function Diagnostics() {
       counts,
       metadata: (await store.allDocs('media_metadata_cache')).length,
       outbox: await store.outboxSize(),
+      setAside: (await store.allDocs('sync_set_aside')).length,
       sinceRev: await store.getMeta('sinceRev'),
       privacyMode: await store.getMeta('privacyMode'),
       lastSyncAt: await store.getMeta('lastSyncAt'),
@@ -34,6 +35,7 @@ export default function Diagnostics() {
     ['Last error', s.lastError?.code ?? info.lastSyncError],
     ['Revision', info.sinceRev],
     ['Pending changes', info.outbox],
+    ['Changes that cannot sync', info.setAside],
     ['Metadata cached', info.metadata],
     ...info.counts.map(([e, n]) => [e, n] as [string, number]),
   ];

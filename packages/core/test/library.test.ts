@@ -117,6 +117,16 @@ describe('rewatch play counts', () => {
   });
 });
 
+describe('text the server cannot store', () => {
+  it('list names are cut to 200 characters and NUL characters are removed', async () => {
+    const { store, lib } = await fresh();
+    const long = await lib.saveList({ name: `${'x'.repeat(199)}🎬` });
+    expect((await store.get('custom_lists', long))?.name).toBe('x'.repeat(199));
+    const nul = await lib.saveList({ name: 'a\0b' });
+    expect((await store.get('custom_lists', nul))?.name).toBe('ab');
+  });
+});
+
 describe('canonical keys', () => {
   it('episodes key on the show id plus S/E, preferring tmdb', () => {
     expect(canonicalKey({ mediaType: 'episode', tmdbId: 1399, imdbId: 'tt0944947', season: 1, episode: 3 })).toBe('show:tmdb:1399:s1:e3');

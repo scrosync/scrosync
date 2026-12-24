@@ -131,7 +131,7 @@ You → Import and export, on the device:
   watchlist; ratings attach to the show. Live MDL API sync needs an approved MyDramaList developer key and OAuth
   redirect (their API access requests are generally declined), so file import is the supported route; Trakt/SIMKL
   already cover many Asian dramas live.
-- ScroSync JSON (round trip of the local library)
+- ScroSync JSON (round trip of the local library; damaged rows are left out and counted)
 
 Titles are matched with the same resolver as streaming services; weak matches go to the Match Review inbox.
 `GET /api/v1/export/json` returns the server copy (Hybrid mode only).

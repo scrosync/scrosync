@@ -1,5 +1,5 @@
 import type { LocalStore } from './store';
-import type { CustomList, MediaState, StateStatus, WatchEvent } from './schemas';
+import { MAX_LIST_NAME, type CustomList, type MediaState, type StateStatus, type WatchEvent } from './schemas';
 import { canonicalKey, scrobbleEventId, uuid, type Ids } from './ids';
 import { deriveState, isDuplicatePlay } from './aggregate';
 
@@ -128,6 +128,7 @@ export class Library {
 
   async saveList(list: Partial<CustomList> & { name: string }): Promise<string> {
     const id = list.id ?? uuid();
+    const name = list.name.slice(0, MAX_LIST_NAME).replace(/[\uD800-\uDBFF]$/, ''); // never half an emoji
     const cur = list.id ? await this.store.get('custom_lists', list.id) : undefined;
     await this.store.write('custom_lists', [{
       isSmart: false,
@@ -136,7 +137,8 @@ export class Library {
       ...cur,
       ...list,
       id,
-      slug: list.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 100),
+      name,
+      slug: name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 100),
       updatedAt: nowIso(),
     }]);
     return id;

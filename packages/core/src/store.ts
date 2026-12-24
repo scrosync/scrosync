@@ -57,11 +57,12 @@ CREATE TABLE IF NOT EXISTS media_metadata_cache (key TEXT PRIMARY KEY, data TEXT
 CREATE TABLE IF NOT EXISTS catalog_mappings (key TEXT PRIMARY KEY, data TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS rail_snapshots (key TEXT PRIMARY KEY, data TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS match_review (key TEXT PRIMARY KEY, data TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS sync_set_aside (key TEXT PRIMARY KEY, data TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS sync_outbox (seq INTEGER PRIMARY KEY AUTOINCREMENT, entity TEXT NOT NULL, key TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v TEXT);
 `;
 
-export type DocTable = 'media_metadata_cache' | 'catalog_mappings' | 'rail_snapshots' | 'match_review';
+export type DocTable = 'media_metadata_cache' | 'catalog_mappings' | 'rail_snapshots' | 'match_review' | 'sync_set_aside';
 
 export const ENTITIES: Entity[] = ['watch_events', 'canonical_media_state', 'custom_lists', 'list_items'];
 
@@ -84,9 +85,10 @@ const NOTIFY_MS = 100;
 
 const TIMESTAMPS = ['watchedAt', 'updatedAt', 'firstWatchedAt', 'lastWatchedAt', 'manualOverrideAt', 'addedAt'] as const;
 
-/** One timestamp spelling everywhere, so local and server copies of a row compare equal. */
+/** One timestamp spelling everywhere, so local and server copies of a row compare equal. Postgres text cannot hold NUL. */
 function normalize<T extends object>(row: T): T {
   const out = { ...row } as Record<string, unknown>;
+  for (const [k, v] of Object.entries(out)) if (typeof v === 'string' && v.includes('\0')) out[k] = v.replaceAll('\0', '');
   for (const k of TIMESTAMPS) if (typeof out[k] === 'string') out[k] = new Date(out[k] as string).toISOString();
   return out as T;
 }
@@ -95,6 +97,13 @@ function normalize<T extends object>(row: T): T {
 const NOT_COMPARED = new Set(['syncRev', 'notes', 'title', 'encryptedNotes', 'encryptedPayload']);
 const comparable = (row: object) =>
   JSON.stringify(Object.entries(row).filter(([k, v]) => v != null && !NOT_COMPARED.has(k)).sort(([a], [b]) => a.localeCompare(b)));
+
+/** A row the server would refuse, kept here and shown in Diagnostics until it is edited. */
+export interface SetAside {
+  entity: Entity;
+  key: string;
+  reason: string;
+}
 
 export interface OutboxEntry {
   seq: number;
@@ -288,7 +297,7 @@ export class LocalStore {
   /** Sign-out: another account may sign in on this device next. */
   async clear(): Promise<void> {
     await this.db.tx(async (db) => {
-      for (const t of [...ENTITIES, 'media_metadata_cache', 'catalog_mappings', 'rail_snapshots', 'match_review', 'sync_outbox', 'meta']) await db.run(`DELETE FROM ${t}`);
+      for (const t of [...ENTITIES, 'media_metadata_cache', 'catalog_mappings', 'rail_snapshots', 'match_review', 'sync_set_aside', 'sync_outbox', 'meta']) await db.run(`DELETE FROM ${t}`);
     });
     this.notify(); // at once, and nothing follows after sign-out
   }

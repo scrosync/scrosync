@@ -1,8 +1,11 @@
 import type { SvodItem } from '@scrosync/adapters';
 import {
+  ROW_SCHEMAS,
   canonicalKey,
   scrobbleEventId,
   type CustomList,
+  type Entity,
+  type EntityRow,
   type Library,
   type ListItem,
   type LocalStore,
@@ -178,11 +181,33 @@ export function parseMyDramaList(text: string): ImportRow[] {
   return rows;
 }
 
+/** Keeps the backup rows that can be stored and synced, and counts the others. */
+function parseBackup(json: ScroSyncExport): { backup: ScroSyncExport; skipped: number } {
+  let skipped = 0;
+  const valid = <E extends Entity>(entity: E, rows: unknown): EntityRow[E][] =>
+    (Array.isArray(rows) ? rows : []).flatMap((row) => {
+      const r = ROW_SCHEMAS[entity].safeParse(row);
+      if (!r.success) skipped++;
+      return r.success ? [r.data as EntityRow[E]] : [];
+    });
+  const backup = {
+    ...json,
+    watchEvents: valid('watch_events', json.watchEvents),
+    mediaStates: valid('canonical_media_state', json.mediaStates),
+    lists: valid('custom_lists', json.lists),
+    listItems: valid('list_items', json.listItems),
+  };
+  return { backup, skipped };
+}
+
 /** Picks the parser from the file name and content. */
-export function parseImportFile(fileName: string, text: string): { source: ImportSource; rows: ImportRow[] } | { source: 'scrosync'; backup: ScroSyncExport } {
+export function parseImportFile(
+  fileName: string,
+  text: string,
+): { source: ImportSource; rows: ImportRow[] } | { source: 'scrosync'; backup: ScroSyncExport; skipped: number } {
   if (fileName.toLowerCase().endsWith('.json')) {
     const json = JSON.parse(text);
-    if (json?.format === 'scrosync') return { source: 'scrosync', backup: json as ScroSyncExport };
+    if (json?.format === 'scrosync') return { source: 'scrosync', ...parseBackup(json) };
     return { source: 'trakt', rows: parseTrakt(json) };
   }
   const head = text.slice(0, 500);

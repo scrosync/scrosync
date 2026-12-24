@@ -105,3 +105,52 @@ describe('passphrase check', () => {
     expect(await verdicts(t)).toEqual([true, false]);
   });
 });
+
+describe('rows the server cannot store', () => {
+  const legacy = (d: Device, name: string) =>
+    d.store.db.run('INSERT INTO custom_lists (key, data) VALUES (?, ?)', [LIST, JSON.stringify({ id: LIST, name, isSmart: false, exposeInStremio: false, deleted: false, updatedAt: '2026-12-01T00:00:00.000Z' })]);
+  const LIST = '00000000-0000-4000-8000-000000000001';
+
+  it('are set aside and shown while everything else syncs, and go out once fixed', async () => {
+    const server = new FakeServer();
+    const [phone, web] = [await server.device('phone'), await server.device('web')];
+    await legacy(phone, 'x'.repeat(201));
+    await phone.store.requeueAll();
+    await phone.lib.addToList(LIST, MOVIE);
+    await phone.lib.markWatched({ mediaType: 'movie', tmdbId: 603 });
+    await phone.lib.update('movie:tmdb:1', { userRating: 5 });
+    await phone.store.write('canonical_media_state', [{ canonicalKey: 'movie:imdb:tt1', tmdbId: 2 ** 31, playCount: 0, hiddenFromProgress: false, deleted: false, updatedAt: '2026-12-01T00:00:00Z' }]);
+    await phone.engine.sync();
+    expect(await phone.store.outboxSize()).toBe(0);
+    expect((await phone.store.allDocs<{ reason: string }>('sync_set_aside')).map((d) => [d.key, d.data.reason.split(':')[0]])).toEqual([
+      [`custom_lists|${LIST}`, 'name'],
+      ['canonical_media_state|movie:imdb:tt1', 'tmdbId'],
+    ]);
+    await web.engine.sync();
+    expect((await state(web))?.status).toBe('completed');
+    expect(await web.store.all('custom_lists')).toEqual([]);
+
+    await phone.lib.saveList({ id: LIST, name: 'Short enough' });
+    await phone.engine.sync();
+    await web.engine.sync();
+    expect((await web.store.get('custom_lists', LIST))?.name).toBe('Short enough');
+    expect((await web.store.itemsOf(LIST)).map((i) => i.canonicalKey)).toEqual([MOVIE]);
+    expect(await phone.store.allDocs('sync_set_aside')).toHaveLength(1);
+  });
+
+  it('never reach other devices in Strict E2EE either', async () => {
+    const server = new FakeServer();
+    server.mode = 'E2EE';
+    const [phone, web] = [await server.device('phone', KEYS), await server.device('web', KEYS)];
+    const id = await phone.lib.saveList({ name: 'Weekend' });
+    await phone.lib.addToList(id, MOVIE);
+    await phone.lib.addToList(id, 'movie:tmdb:1'.padEnd(200, '0'));
+    await legacy(phone, 'x'.repeat(201));
+    await phone.store.requeueAll();
+    for (let i = 0; i < 2; i++) for (const d of [phone, web]) await d.engine.sync();
+    expect((await web.store.all('custom_lists')).map((l) => l.name)).toEqual(['Weekend']);
+    expect((await web.store.itemsOf(id)).map((i) => i.canonicalKey)).toEqual([MOVIE]);
+    expect(await phone.store.allDocs('sync_set_aside')).toHaveLength(2);
+    expect(await phone.store.outboxSize()).toBe(0);
+  });
+});

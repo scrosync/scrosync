@@ -1,12 +1,13 @@
 import { z } from 'zod';
 import type { ApiClient } from './api';
 import { blind, open, openSecret, seal, type Keys } from './e2ee';
-import { ENTITIES, type LocalStore } from './store';
+import { ENTITIES, keyOf, type LocalStore, type SetAside } from './store';
 import {
   CustomListSchema,
   ListItemSchema,
   MediaStateSchema,
   PullResponseSchema,
+  ROW_SCHEMAS,
   WatchEventSchema,
   type CustomList,
   type Entity,
@@ -69,6 +70,7 @@ export class SyncEngine {
 
   async push(mode: 'HYBRID' | 'E2EE', keys: Keys | null, releaseLease?: LeaseRelease): Promise<number> {
     let pushed = 0;
+    await this.retrySetAside();
     for (;;) {
       const entries = await this.store.outbox(BATCH);
       if (entries.length === 0) break;
@@ -80,7 +82,7 @@ export class SyncEngine {
       }
       const body: PushRequest = { deviceId: this.opts.deviceId };
       for (const [entity, keySet] of byEntity) {
-        const rows = (await Promise.all([...keySet].map((k) => this.store.get(entity, k)))).filter((r) => r != null);
+        const rows = await this.sendable(entity, (await Promise.all([...keySet].map((k) => this.store.get(entity, k)))).filter((r) => r != null));
         const wire = await Promise.all(rows.map((r) => this.toWire(entity, r as never, mode, keys)));
         if (entity === 'watch_events') body.watchEvents = wire as WatchEvent[];
         if (entity === 'canonical_media_state') body.mediaStates = wire as MediaState[];
@@ -96,6 +98,29 @@ export class SyncEngine {
     }
     if (releaseLease) await this.api.request('POST', '/api/v1/sync/push', { deviceId: this.opts.deviceId, releaseLease });
     return pushed;
+  }
+
+  /** Leaves out rows the server or the other devices would refuse, and sets them aside so the rest still syncs. */
+  private async sendable<E extends Entity>(entity: E, rows: EntityRow[E][]): Promise<EntityRow[E][]> {
+    const ok: EntityRow[E][] = [];
+    for (const row of rows) {
+      const reason = problem(entity, row);
+      if (!reason) ok.push(row);
+      else await this.store.putDoc('sync_set_aside', `${entity}|${keyOf[entity](row)}`, { entity, key: keyOf[entity](row), reason } satisfies SetAside);
+    }
+    return ok;
+  }
+
+  /** A row set aside earlier goes out once it was edited, or once this version accepts it. */
+  private async retrySetAside(): Promise<void> {
+    for (const { key: id, data } of await this.store.allDocs<SetAside>('sync_set_aside')) {
+      const row = await this.store.get(data.entity, data.key);
+      if (!row || problem(data.entity, row)) continue;
+      await this.store.write(data.entity, [row]);
+      // The server ignored the items while it did not know their list.
+      if (data.entity === 'custom_lists') await this.store.write('list_items', await this.store.itemsOf(data.key));
+      await this.store.deleteDoc('sync_set_aside', id);
+    }
   }
 
   async pull(mode: 'HYBRID' | 'E2EE', keys: Keys | null): Promise<{ pulled: number; rev: number }> {
@@ -145,7 +170,7 @@ export class SyncEngine {
       default: {
         // custom_lists has no payload column: the sealed list and its items travel in description.
         const l = row as CustomList;
-        const items = await this.store.itemsOf(l.id);
+        const items = await this.sendable('list_items', await this.store.itemsOf(l.id));
         return { id: l.id, deleted: l.deleted, updatedAt: l.updatedAt, description: E2EE_LIST_PREFIX + seal(k, JSON.stringify({ list: l, items })) };
       }
     }
@@ -207,6 +232,12 @@ export class SyncEngine {
       since = page.toRev;
     }
   }
+}
+
+/** Why the server would refuse this row, or null when it would not. */
+function problem(entity: Entity, row: EntityRow[Entity]): string | null {
+  const issue = ROW_SCHEMAS[entity].safeParse(row).error?.issues[0];
+  return issue ? `${issue.path.join('.')}: ${issue.message}` : null;
 }
 
 const tryOpen = (keys: Keys, sealed: string) => attempt(() => open(keys, sealed));

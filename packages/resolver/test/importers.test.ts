@@ -93,6 +93,20 @@ describe('parsers', () => {
 });
 
 describe('applying imports', () => {
+  it('a damaged backup row is left out and counted; the rest is restored', async () => {
+    const a = await fresh();
+    await a.library.markWatched({ mediaType: 'movie', tmdbId: 1 });
+    const good = await exportScroSync(a.store);
+    const bad = { ...good.mediaStates[0], canonicalKey: 'movie:tmdb:2', userRating: 55 };
+    const damaged = { ...good, mediaStates: [...good.mediaStates, bad], lists: [{ id: 'not-a-uuid' }], listItems: undefined };
+    const parsed = parseImportFile('b.json', JSON.stringify(damaged));
+    if (parsed.source !== 'scrosync') throw new Error('not read as a backup');
+    expect(parsed.skipped).toBe(2);
+    const b = await fresh();
+    expect(await importScroSync(b.store, parsed.backup)).toBe(2);
+    expect((await b.store.states()).map((s) => s.canonicalKey)).toEqual(['movie:tmdb:1']);
+  });
+
   it('Trakt: plays, ratings and watchlist land locally and a re-import changes nothing', async () => {
     const { store, library } = await fresh();
     const rows = parseTrakt([...TRAKT_HISTORY, ...TRAKT_RATINGS, ...TRAKT_WATCHLIST]);
