@@ -21,8 +21,9 @@ You need Bun 1.5+, Java 25 for the server, and Docker for the server tests and s
 
 ```bash
 bun install
+bun run lint
 bun run typecheck
-bun run test                            # Vitest, type checks and Gradle tests (needs Docker)
+bun run test                            # Vitest and Gradle tests (needs Docker)
 bun run --filter @scrosync/app start    # app (Expo)
 bun run --filter @scrosync/web dev      # landing page
 bun run --filter @scrosync/docs dev     # docs site
@@ -75,7 +76,7 @@ Design tokens are in [DESIGN.md](DESIGN.md).
 ## Pull requests
 
 - Keep each pull request to one change, with tests for new behaviour.
-- Run `bun run typecheck` and `bun run test` before you push. Server changes also need the Gradle tests to pass.
+- Run `bun run lint`, `bun run typecheck` and `bun run test` before you push. Server changes also need the Gradle tests to pass.
 - Write commit messages as `type: what changed`, at most 72 characters, for example
   `fix: keep show-level library entries`. Types used here: `feat`, `fix`, `ui`, `test`, `docs`, `refactor`, `chore`.
 - Give the pull request a title in the same format. Pull requests are squash merged, so the title becomes the commit

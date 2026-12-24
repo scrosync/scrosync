@@ -32,7 +32,7 @@ export function replay(fixture: { entries: { method: string; url: string; status
   const fetchImpl = (async (url: string, init?: RequestInit) => {
     calls.push(url);
     const u = new URL(url);
-    const hit = fixture.entries.find((e) => e.method === (init?.method ?? 'GET') && new URL(e.url).pathname === u.pathname && new URL(e.url).search === u.search && (e.requestBody === undefined || cursor(e.requestBody) === cursor(JSON.parse(String(init?.body)))));
+    const hit = fixture.entries.find((e) => e.method === (init?.method ?? 'GET') && new URL(e.url).pathname === u.pathname && new URL(e.url).search === u.search && (e.requestBody === undefined || cursor(e.requestBody) === cursor(JSON.parse(init?.body as string))));
     return hit ? json(hit.body, hit.status) : json({ error: 'not in fixture' }, 404);
   }) as unknown as typeof fetch;
   return { fetch: fetchImpl, calls };

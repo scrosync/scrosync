@@ -161,7 +161,7 @@ describe('MV3 service worker', () => {
 
   it('runs a provider from an app content-script port after checking its origin', async () => {
     const f = fakeChrome({ tabs: [{ id: 7, url: 'https://www.netflix.com/browse', status: 'complete' }], page: async () => ok });
-    const w = createWorker(f.chrome, { uuid: () => 'n5' });
+    createWorker(f.chrome, { uuid: () => 'n5' });
     const onMessage = event();
     const port = { name: 'app-run', sender: { id: 'ext', url: 'http://localhost:8081/' }, postMessage: vi.fn(), disconnect: vi.fn(), onMessage, onDisconnect: event() };
     f.ev.onConnect.fire(port);

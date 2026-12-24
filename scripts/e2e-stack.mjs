@@ -16,7 +16,7 @@ import { spawnSync } from 'node:child_process';
 import { randomBytes, createHmac } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync } from 'node:fs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const args = new Set(process.argv.slice(2));
@@ -68,7 +68,7 @@ async function waitFor(name, url, timeoutMs = 180_000, check = (r) => r.ok) {
   while (Date.now() - start < timeoutMs) {
     try {
       const res = await fetch(url);
-      if (check(res)) return res;
+      if (await check(res)) return res;
       last = `${res.status}`;
     } catch (e) {
       last = String(e);

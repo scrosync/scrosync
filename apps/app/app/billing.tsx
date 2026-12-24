@@ -77,20 +77,6 @@ export default function Billing() {
     }
   }, [s.api]);
 
-  const waitForActive = useCallback(async () => {
-    for (let i = 0; i < 6; i++) {
-      await sleep(1500);
-      try {
-        const next = await fetchBillingStatus({ api: s.api });
-        setStatus(next);
-        if (next && (next.state === 'ACTIVE' || next.state === 'LIFETIME')) return next;
-      } catch {
-        // keep polling; webhook may still be in flight
-      }
-    }
-    return null;
-  }, [s.api]);
-
   useEffect(() => {
     void load();
   }, [load]);

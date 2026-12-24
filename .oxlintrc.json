@@ -1,0 +1,22 @@
+{
+  "$schema": "./node_modules/oxlint/configuration_schema.json",
+  "plugins": ["typescript", "react", "oxc"],
+  "categories": { "correctness": "error" },
+  "options": { "typeAware": true },
+  "rules": {
+    // Not in the correctness group, but both find real bugs here.
+    "react/exhaustive-deps": "error",
+    "typescript/no-misused-promises": ["error", { "checksVoidReturn": false }],
+
+    // Off because every hit was read and none was a bug. The number is the hit count on 2026-12-24.
+    "no-unused-expressions": "off", // 5: comma expressions in the CSV parser
+    "react/set-state-in-effect": "off", // 9: loading from storage or the network in an effect
+    "react/refs": "off", // 6: refs read during render on purpose
+    "react/purity": "off", // 3: Date.now() for "today"
+    "typescript/no-redundant-type-constituents": "off", // 12: string | 'literal' types that help the editor
+    "typescript/no-meaningless-void-operator": "off", // 10: void callbacks
+    "typescript/require-array-sort-compare": "off", // 3: sorts of ISO dates and keys
+    "typescript/unbound-method": "off" // 2: functions that do not use this
+  },
+  "ignorePatterns": ["**/dist/**", "**/dist-*/**", "**/.next/**", "apps/server", "apps/app/ios", "apps/app/android", "apps/extension/safari", "docs", "design"]
+}

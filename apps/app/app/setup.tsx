@@ -70,6 +70,7 @@ export default function Setup() {
   useEffect(() => {
     void connectedProviders(s).then(setGranted);
     if (Platform.OS === 'web') void transport.status().then((b) => setNeedsExtension(!b.available));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   // Step 4 runs the first sync once; leaving the screen does not cancel it, `alive` only stops state updates.
