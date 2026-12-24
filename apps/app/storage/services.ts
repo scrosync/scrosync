@@ -132,11 +132,11 @@ export async function defaultServerUrl(): Promise<string> {
 }
 
 /** Headless-safe: used by the React tree and by the native background task alike. */
-export async function createServices(onSignedOut?: () => void): Promise<Services> {
+export async function createServices(onSignedOut?: () => void, server?: string): Promise<Services> {
   const db = await openDatabase();
   const own = (session ??= newSession(db));
   const { store } = own;
-  const serverUrl = await defaultServerUrl();
+  const serverUrl = server?.replace(/\/+$/, '') || (await defaultServerUrl());
   let deviceId = await secrets.get('deviceId');
   if (!deviceId) {
     deviceId = `${Platform.OS}-${Crypto.randomUUID()}`;

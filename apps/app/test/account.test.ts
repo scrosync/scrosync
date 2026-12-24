@@ -108,12 +108,18 @@ it('also asks when the server refused a change', async () => {
   expect(await unsentChanges(a)).toBe(1);
 });
 
-it('a failed sign-in on a mistyped server leaves the library with its own server', async () => {
+it('another server is kept only once a sign-in there succeeds', async () => {
   await signedInAsA();
   server.intercept = (url) => (url.startsWith('https://typo.test') ? new Response('<html>', { status: 404 }) : undefined);
-  const s = await openSession(signedOut, 'https://typo.test');
-  await expect(signInTo(s, A)).rejects.toThrow();
-  expect(device.keychain.get('serverUrl')).toBe('http://localhost:8080');
+  const typo = await openSession(signedOut, 'https://typo.test');
+  expect(typo.serverUrl).toBe('https://typo.test');
+  expect((await createServices()).serverUrl).toBe('http://localhost:8080'); // a start while the sign-in still hangs
+  await expect(signInTo(typo, A)).rejects.toThrow();
+  expect((await createServices()).serverUrl).toBe('http://localhost:8080');
+
+  const other = await openSession(signedOut, 'https://other.test/');
+  await signInTo(other, B);
+  expect((await createServices()).serverUrl).toBe('https://other.test');
 });
 
 it.each([

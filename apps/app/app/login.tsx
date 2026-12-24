@@ -8,7 +8,8 @@ import { useServices } from '@/storage/ServicesProvider';
 export default function Login() {
   const s = useServices();
   const t = useTheme();
-  const [server, setServer] = useState(s.serverUrl);
+  const [initialServer] = useState(s.serverUrl); // s.serverUrl is the typed one after a failed sign-in
+  const [server, setServer] = useState(initialServer);
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [invite, setInvite] = useState('');
@@ -21,6 +22,7 @@ export default function Login() {
   if (s.signedIn) return <Redirect href={created ? '/setup' : '/'} />;
 
   const submit = async (register: boolean) => {
+    if (busy) return; // the keyboard's Enter does not know the disabled button
     setBusy(true);
     setError(null);
     try {
@@ -33,7 +35,7 @@ export default function Login() {
     }
   };
 
-  const isDefaultServer = server.trim() === s.serverUrl;
+  const isDefaultServer = server.trim() === initialServer;
 
   return (
     <Screen hero={<Illustration name="welcome" />}>

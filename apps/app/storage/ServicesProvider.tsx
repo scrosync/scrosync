@@ -7,7 +7,7 @@ import { openServices, openSession, signInTo, signOutOf, type Credentials } from
 import { maintainLocalCache } from './compliance';
 import { AlreadyOpenError } from './driver';
 import { syncMetadataKeys } from './metadataKeys';
-import { defaultServerUrl, ensureMetadata, isWeb, type Services } from './services';
+import { ensureMetadata, isWeb, type Services } from './services';
 import { syncSecrets } from './secretsSync';
 import { registerBackgroundSync } from './background';
 import { createSyncQueue } from './syncQueue';
@@ -27,6 +27,7 @@ async function syncAll(s: Services): Promise<void> {
   await maintainLocalCache(s).catch(() => undefined);
   await syncMetadataKeys(s).catch(() => undefined);
   await syncSecrets(s).catch(() => undefined);
+  if ((await s.store.outboxSize()) > 0) return; // changed meanwhile: the queue sends that first and then comes back here
   await ensureMetadata(s);
 }
 
@@ -126,7 +127,7 @@ export function ServicesProvider({ children }: { children: ReactNode }) {
     lastError,
     sync,
     signIn: async (server, credentials) => {
-      const s = await openSession(() => setSignedIn(false), server === (await defaultServerUrl()) ? undefined : server);
+      const s = await openSession(() => setSignedIn(false), server);
       setLastError(null);
       setServices(s); // also when signing in fails: the earlier services no longer work
       await signInTo(s, credentials);
