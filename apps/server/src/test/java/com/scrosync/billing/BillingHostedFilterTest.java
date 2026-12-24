@@ -12,7 +12,7 @@ class BillingHostedFilterTest {
     @Test
     void selfHostedReturnsNotFoundForTheWholeBillingSurfaceAndAllowsEverythingElse() throws Exception {
         var filter = new BillingHostedFilter(settings(false));
-        var request = new MockHttpServletRequest("GET", "/api/v1/billing/status");
+        var request = request("GET", "/api/v1/billing/status");
         var response = new MockHttpServletResponse();
         var chain = new MockFilterChain();
         filter.doFilter(request, response, chain);
@@ -20,13 +20,13 @@ class BillingHostedFilterTest {
         assertThat(response.getContentAsString()).contains("NOT_FOUND");
         assertThat(chain.getRequest()).isNull();
 
-        request = new MockHttpServletRequest("POST", "/api/v1/billing/webhook/dodo");
+        request = request("POST", "/api/v1/billing/webhook/dodo");
         response = new MockHttpServletResponse();
         chain = new MockFilterChain();
         filter.doFilter(request, response, chain);
         assertThat(response.getStatus()).isEqualTo(404);
 
-        request = new MockHttpServletRequest("GET", "/api/v1/account");
+        request = request("GET", "/api/v1/account");
         response = new MockHttpServletResponse();
         chain = new MockFilterChain();
         filter.doFilter(request, response, chain);
@@ -36,11 +36,26 @@ class BillingHostedFilterTest {
     @Test
     void hostedLetsBillingRequestsThrough() throws Exception {
         var filter = new BillingHostedFilter(settings(true));
-        var request = new MockHttpServletRequest("GET", "/api/v1/billing/status");
+        var request = request("GET", "/api/v1/billing/status");
         var response = new MockHttpServletResponse();
         var chain = new MockFilterChain();
         filter.doFilter(request, response, chain);
         assertThat(chain.getRequest()).isNotNull();
+    }
+
+    @Test
+    void anEncodedPathIsTheSamePath() throws Exception {
+        var request = request("POST", "/api/v1/billing/webhook/dodo");
+        request.setRequestURI("/api/v1/%62illing/webhook/dodo");
+        var response = new MockHttpServletResponse();
+        new BillingHostedFilter(settings(false)).doFilter(request, response, new MockFilterChain());
+        assertThat(response.getStatus()).isEqualTo(404);
+    }
+
+    private static MockHttpServletRequest request(String method, String path) {
+        var request = new MockHttpServletRequest(method, path);
+        request.setServletPath(path);
+        return request;
     }
 
     private static BillingSettings settings(boolean hosted) {
