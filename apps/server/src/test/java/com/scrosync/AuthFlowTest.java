@@ -2,6 +2,7 @@ package com.scrosync;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.scrosync.auth.AuthService;
 import com.scrosync.auth.IntegrationTokenService;
 import com.scrosync.auth.IntegrationTokenService.Scope;
 import java.time.Instant;
@@ -17,6 +18,9 @@ class AuthFlowTest extends ApiTest {
 
     @Autowired
     IntegrationTokenService tokens;
+
+    @Autowired
+    AuthService auth;
 
     @Autowired
     JwtEncoder jwt;
@@ -69,6 +73,18 @@ class AuthFlowTest extends ApiTest {
         String next = refreshed.body().get("refreshToken").asString();
         assertThat(call("POST", "/api/v1/auth/logout", expired, Map.of("refreshToken", next)).status()).isEqualTo(204);
         assertThat(refresh(next).status()).isEqualTo(401);
+    }
+
+    @Test
+    void expiredRefreshTokensArePurged() throws Exception {
+        var session = register(email());
+        UUID user = UUID.fromString(session.get("userId").asString());
+        assertThat(refresh(session.get("refreshToken").asString()).status()).isEqualTo(200);
+        db.sql("UPDATE refresh_tokens SET expires_at = now() - interval '1 minute' WHERE user_id = :u AND revoked").param("u", user).update();
+
+        assertThat(auth.purgeExpired()).isPositive();
+        assertThat(db.sql("SELECT count(*) FILTER (WHERE revoked) || '/' || count(*) FROM refresh_tokens WHERE user_id = :u")
+                .param("u", user).query(String.class).single()).isEqualTo("0/1");
     }
 
     @Test

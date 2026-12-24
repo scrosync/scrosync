@@ -17,6 +17,7 @@ import java.util.stream.Collectors;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.oauth2.jwt.JwtClaimsSet;
 import org.springframework.security.oauth2.jwt.JwtEncoder;
@@ -175,6 +176,12 @@ public class AuthService {
     public void logout(String rawToken) {
         db.sql("UPDATE refresh_tokens SET revoked = true WHERE family_id = (SELECT family_id FROM refresh_tokens WHERE token_hash = :hash)")
                 .param("hash", Tokens.sha256(rawToken)).update();
+    }
+
+    /** Skips rows another request holds, so it never waits and cannot deadlock with a reset or sign-out. */
+    @Scheduled(fixedDelay = 3_600_000, initialDelay = 300_000)
+    public int purgeExpired() {
+        return db.sql("DELETE FROM refresh_tokens WHERE id IN (SELECT id FROM refresh_tokens WHERE expires_at < now() FOR UPDATE SKIP LOCKED)").update();
     }
 
     private Session issue(UUID userId, long passwordChanged, UUID familyId, UUID tokenId) {
