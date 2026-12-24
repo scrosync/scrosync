@@ -186,6 +186,34 @@ class ScrobbleAndWebhookTest extends ApiTest {
     }
 
     @Test
+    void episodeWebhooksNeverGuessTheShow() throws Exception {
+        String access = accessToken();
+        String jellyfin = "/api/v1/integrations/webhook/jellyfin/" + integrationToken(access, "WEBHOOK_JELLYFIN");
+        String mpv = integrationToken(access, "SCROBBLE_API");
+        var dark = Map.of("NotificationType", "PlaybackStop", "ItemType", "Episode", "SeriesName", "DARK", "Provider_tvdb", "334824",
+                "SeasonNumber", 1, "EpisodeNumber", 1, "PlayedToCompletion", true);
+        var file = Map.of("type", "episode", "title", "dark", "season", 1, "episode", 1, "progress", 100, "source", "mpv");
+
+        title(access, 62425, "Dark Matter");
+        assertThat(call("POST", jellyfin, null, dark).body().get("status").asString()).isEqualTo("UNRESOLVED");
+        // A file name is only a hint, so mpv still takes the best partial match.
+        assertThat(scrobble("stop", mpv, file).get("canonicalKey").asString()).isEqualTo("show:tmdb:62425:s1:e1");
+
+        title(access, 70523, "Dark");
+        for (int i = 0; i < 6; i++) title(access, 62426 + i, "Dark Matter " + i);
+        assertThat(call("POST", jellyfin, null, dark).body().get("canonicalKey").asString()).isEqualTo("show:tmdb:70523:s1:e1");
+        assertThat(scrobble("stop", mpv, file).get("canonicalKey").asString()).isEqualTo("show:tmdb:70523:s1:e1");
+
+        // Two shows with this title: nothing in the report says which one.
+        title(access, 99, "Dark");
+        assertThat(call("POST", jellyfin, null, dark).body().get("status").asString()).isEqualTo("UNRESOLVED");
+    }
+
+    private void title(String access, int tmdbId, String title) throws Exception {
+        cacheMetadata(access, metadata(tmdbId, "tv", title, null, null, null, null, null, List.of(), List.of(), null));
+    }
+
+    @Test
     void idsThatDoNotFitAreRefusedNotStored() throws Exception {
         String access = accessToken();
         String token = integrationToken(access, "SCROBBLE_API");

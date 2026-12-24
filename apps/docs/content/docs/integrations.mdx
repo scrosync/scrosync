@@ -16,6 +16,10 @@ Plays follow the same rules everywhere: a stop at ≥ 80 % counts as watched, re
 more than once within 12 hours still adds one play; starting again before the 80 % mark counts as a rewatch. Plays from
 before you marked a title unwatched do not come back when a connected service is synced again.
 
+Webhooks from media servers carry ids of the episode, not of the show. The show is found by its exact title among the
+titles in your library that your app has synced. Without exactly one match the play is not recorded; the server
+connector still imports it.
+
 ## Stremio addon
 
 Install `https://<server>/stremio/<STREMIO_ADDON token>/manifest.json` (or open

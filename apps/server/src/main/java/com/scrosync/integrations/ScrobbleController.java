@@ -70,7 +70,7 @@ class ScrobbleController {
         String key = b.canonicalKey() != null
                 ? Optional.ofNullable(CanonicalKeys.parse(b.canonicalKey())).map(p -> b.canonicalKey())
                         .orElseThrow(() -> new ApiException(HttpStatus.BAD_REQUEST, "INVALID_CANONICAL_KEY"))
-                : resolver.resolve(user, new Ids(b.type() == null ? "movie" : b.type(), b.tmdbId(), b.imdbId(), b.tvdbId(), b.season(), b.episode(), false, b.title()))
+                : resolver.resolveLoosely(user, new Ids(b.type() == null ? "movie" : b.type(), b.tmdbId(), b.imdbId(), b.tvdbId(), b.season(), b.episode(), false, b.title()))
                         .orElseThrow(() -> new ApiException(HttpStatus.UNPROCESSABLE_CONTENT, "UNRESOLVED"));
         var act = Action.valueOf(action.toUpperCase());
         return scrobbles.scrobble(user, Scrobble.live(b.source() == null ? "api" : b.source(), key, act, b.progress(), b.title()));

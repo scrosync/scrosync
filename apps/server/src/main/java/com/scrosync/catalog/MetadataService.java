@@ -103,24 +103,18 @@ public class MetadataService {
         return Optional.empty();
     }
 
-    /** No episode-level external-id map is stored in the metadata cache. */
-    public Optional<FoundEpisode> findEpisode(String externalId, String source) {
-        return Optional.empty();
-    }
-
-    public record FoundEpisode(int showTmdbId, int season, int episode) {}
-
-    /** Simple title lookup over client-synced metadata, used as a last resort by player imports. */
+    /** Simple title lookup over client-synced metadata, exact titles first; used as a last resort by player imports. */
     public Optional<JsonNode> search(UUID user, String query, String type, String language, Integer year) {
         if (query == null || query.isBlank()) return Optional.empty();
         var out = json.createObjectNode();
         var results = out.putArray("results");
+        String escaped = query.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_");
         db.sql("""
                 SELECT tmdb_id, media_type, title FROM media_metadata_cache
                 WHERE user_id = :user AND title ILIKE :q AND (:type = 'multi' OR media_type = :type)
                   AND refreshed_at > now() - CAST(:maxAge AS interval)
-                ORDER BY refreshed_at DESC LIMIT 5
-                """).param("user", user).param("q", "%" + query.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%")
+                ORDER BY title ILIKE :exact DESC, refreshed_at DESC LIMIT 5
+                """).param("user", user).param("q", "%" + escaped + "%").param("exact", escaped)
                 .param("type", type).param("maxAge", CACHE_MAX_AGE).query(rs -> {
                     int id = rs.getInt("tmdb_id");
                     String mediaType = rs.getString("media_type");
