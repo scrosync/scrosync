@@ -576,12 +576,14 @@ export async function fetchTitleDetails(tmdbId: number, mediaType: 'movie' | 'tv
       out.revenue = Number(m.revenue ?? 0) > 0 ? Number(m.revenue) : null;
     }
     for (const c of m[tv ? 'networks' : 'production_companies'] ?? []) if (out.companies.length < 3) out.companies.push(text(c, 'name'));
-    if (tv) for (const c of m.created_by ?? []) if (out.crew.length < 6) out.crew.push(creditPerson(c, 'Creator'));
-    else
+    if (tv) {
+      for (const c of m.created_by ?? []) if (out.crew.length < 6) out.crew.push(creditPerson(c, 'Creator'));
+    } else {
       for (const c of m.credits?.crew ?? []) {
         const job = text(c, 'job');
         if (job && ['Director', 'Screenplay', 'Writer'].includes(job) && out.crew.length < 6) out.crew.push(creditPerson(c, job));
       }
+    }
     for (const c of (tv ? m.aggregate_credits : m.credits)?.cast ?? []) {
       if (out.cast.length >= 20) break;
       const role = tv ? c.roles?.[0] : c;
@@ -711,11 +713,12 @@ export async function findTitle(externalId: string, source: string, mediaType: '
 }
 
 /** Null means the title is unknown. A database that did not answer throws MetadataUnavailableError instead, so a sync can retry. */
-export async function fetchTitleMetadata(tmdbId: number, mediaType: 'movie' | 'tv'): Promise<Metadata | null> {
+async function fetchTitleMetadata(tmdbId: number, mediaType: 'movie' | 'tv', haveCopy: boolean): Promise<Metadata | null> {
   const token = await secrets.get(TMDB_TOKEN);
   if (token) {
     const meta = await tmdbMetadata(token, tmdbId, mediaType).catch(() => null);
-    if (meta) return meta;
+    // The free databases know less: they fill a gap, but never replace a copy when TMDB fails.
+    if (meta || haveCopy) return meta;
   }
   return openMetadata(tmdbId, mediaType).catch((e) => {
     if (e instanceof MetadataUnavailableError) throw e;
@@ -723,10 +726,11 @@ export async function fetchTitleMetadata(tmdbId: number, mediaType: 'movie' | 't
   });
 }
 
-/** Fetches title metadata on-device, caches it locally, and in Hybrid mode gives this account's own server views a copy. */
+/** Fetches title metadata on-device, caches it locally, and in Hybrid mode gives this account's own server views a copy. Returns the cached copy when nothing better was found. */
 export async function refreshMetadata(s: Services, key: string, type: 'movie' | 'tv', tmdbId: number): Promise<Metadata | null> {
-  const meta = await fetchTitleMetadata(tmdbId, type);
-  if (!meta) return null;
+  const copy = await s.store.getDoc<Metadata>('media_metadata_cache', key);
+  const meta = await fetchTitleMetadata(tmdbId, type, copy != null);
+  if (!meta) return copy ?? null;
   await s.store.putDoc('media_metadata_cache', key, meta);
   // The server keeps this copy for this user only: Stremio catalogs, stats and media-server matching read it.
   if ((await s.store.getMeta('privacyMode')) !== 'E2EE') {

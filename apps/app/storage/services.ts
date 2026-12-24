@@ -184,8 +184,16 @@ export async function createServices(onSignedOut?: () => void): Promise<Services
 }
 
 const DAY = 86_400_000;
+const BUSY = 10 * 60_000;
+const WAITING = 'metadataWaiting';
 
-/** Fetches metadata on-device for library titles that lack it or are older than 24h. */
+/** Titles not to ask about yet, with the time they may be asked again. A new TMDB token knows more titles, so it starts over. */
+async function waitingTitles(s: Services, version: string | null): Promise<Record<string, number>> {
+  const saved = JSON.parse((await s.store.getMeta(WAITING)) ?? 'null') as { version: string | null; until: Record<string, number> } | null;
+  return saved?.version === version ? Object.fromEntries(Object.entries(saved.until).filter(([, until]) => until > Date.now())) : {};
+}
+
+/** Fetches metadata on-device for library titles that lack it or are older than 24h: missing ones first, then the oldest copies. */
 export async function ensureMetadata(s: Services, limit = 25): Promise<void> {
   await s.store.purgeMetadataCache(METADATA_MAX_AGE_MS);
   const wanted = new Set<string>();
@@ -194,22 +202,27 @@ export async function ensureMetadata(s: Services, limit = 25): Promise<void> {
     const key = showKeyOf(st.canonicalKey) ?? st.canonicalKey;
     if (parseCanonicalKey(key)?.scheme === 'tmdb') wanted.add(key);
   }
-  const cached = new Map((await s.store.allDocs<Metadata>('media_metadata_cache')).map((d) => [d.key, d.data]));
-  let fetched = 0;
+  const refreshedAt = new Map((await s.store.allDocs<Metadata>('media_metadata_cache')).map((d) => [d.key, d.data.refreshedAt ?? '']));
+  const at = (key: string) => refreshedAt.get(key) ?? '';
+  const version = await s.store.getMeta('metadataKeysVersion');
+  const waiting = await waitingTitles(s, version);
+  const due = [...wanted].filter((key) => !waiting[key] && !(Date.now() - Date.parse(at(key)) < DAY)).sort((a, b) => at(a).localeCompare(at(b)));
   let refused = 0;
-  for (const key of wanted) {
-    if (fetched >= limit) break;
-    const meta = cached.get(key);
-    if (meta?.refreshedAt && Date.now() - Date.parse(meta.refreshedAt) < DAY) continue;
-    const p = parseCanonicalKey(key)!;
-    try {
-      await refreshMetadata(s, key, p.kind === 'movie' ? 'movie' : 'tv', Number(p.id));
-    } catch (e) {
-      // One title the databases refuse must not hold back the rest; three refusals mean they are busy for everyone.
-      if (e instanceof MetadataUnavailableError && ++refused < 3) continue;
-      if (e instanceof MetadataUnavailableError) return; // the next sync carries on from here
-      throw e;
+  try {
+    for (const key of due.slice(0, limit)) {
+      const p = parseCanonicalKey(key)!;
+      try {
+        const meta = await refreshMetadata(s, key, p.kind === 'movie' ? 'movie' : 'tv', Number(p.id));
+        if (!meta) waiting[key] = Date.now() + DAY; // no database knows it
+        else if (meta.refreshedAt === at(key)) waiting[key] = Date.now() + BUSY; // TMDB failed and the old copy stayed
+      } catch (e) {
+        if (!(e instanceof MetadataUnavailableError)) throw e;
+        // One title the databases refuse must not hold back the rest; three refusals mean they are busy for everyone.
+        waiting[key] = Date.now() + BUSY;
+        if (++refused === 3) return; // the next sync carries on from here
+      }
     }
-    fetched++;
+  } finally {
+    await s.store.setMeta(WAITING, JSON.stringify({ version, until: waiting }));
   }
 }
