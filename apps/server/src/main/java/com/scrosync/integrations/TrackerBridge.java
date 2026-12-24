@@ -5,13 +5,18 @@ import com.scrosync.catalog.MetadataService;
 import com.scrosync.integrations.ConnectionService.CompletedKey;
 import com.scrosync.integrations.ConnectionService.Connection;
 import com.scrosync.integrations.ConnectionService.ProgressState;
+import com.scrosync.integrations.ConnectionService.Push;
 import com.scrosync.integrations.ConnectionService.SyncReport;
 import com.scrosync.sync.CanonicalKeys;
 import com.scrosync.sync.ScrobbleService;
 import com.scrosync.sync.ScrobbleService.Action;
 import com.scrosync.sync.ScrobbleService.Scrobble;
+import java.net.URI;
+import java.time.Duration;
+import java.time.Instant;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -25,13 +30,19 @@ import java.util.TreeMap;
 import java.util.UUID;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import java.util.stream.Collectors;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.stereotype.Component;
+import org.springframework.web.client.HttpClientErrorException;
 import org.springframework.web.client.RestClient;
 import org.springframework.web.client.RestClientResponseException;
+import org.springframework.web.util.UriBuilder;
 import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
+import tools.jackson.databind.node.MissingNode;
 
 /**
  * Trakt, SIMKL and AniList bridges (official OAuth APIs, allowed by invariant 1). Opt-in per account and only
@@ -45,15 +56,22 @@ class TrackerBridge {
     /** userCode is null for AniList, where the user pastes the token AniList shows after authorising. */
     record Start(String type, String userCode, String verificationUrl, String deviceCode, int interval, int expiresIn) {}
 
-    private static final Pattern EPISODE_MARKER = Pattern.compile("^S(\\d+)E(\\d+)$", Pattern.CASE_INSENSITIVE);
+    private static final Pattern EPISODE_MARKER = Pattern.compile("^S(\\d{1,9})E(\\d{1,9})$", Pattern.CASE_INSENSITIVE);
     private static final String TRAKT_PAGE_LIMIT = "100";
+    /** Trakt tokens live about a day; a sync takes minutes, so an hour left is always enough for one. */
+    private static final long REFRESH_BEFORE_SECONDS = 3600;
+    /** Plays per request. Each batch is recorded once sent, so a failure repeats one batch at most. */
+    private static final int HISTORY_BATCH = 500;
+    /** Same rule as ScrobbleService: reports of one title within 5 minutes are one play. */
+    private static final Duration SAME_PLAY = Duration.ofMinutes(5);
 
     private final ConnectionService connections;
     private final MetadataService metadata;
     private final ScrobbleService scrobbles;
+    private final JsonMapper json;
     private final String traktUrl, traktId, traktSecret, simklUrl, simklId, anilistUrl, anilistId;
 
-    TrackerBridge(ConnectionService connections, MetadataService metadata, ScrobbleService scrobbles,
+    TrackerBridge(ConnectionService connections, MetadataService metadata, ScrobbleService scrobbles, JsonMapper json,
                   @Value("${scrosync.trakt.url:https://api.trakt.tv}") String traktUrl,
                   @Value("${scrosync.trakt.client-id:}") String traktId,
                   @Value("${scrosync.trakt.client-secret:}") String traktSecret,
@@ -64,6 +82,7 @@ class TrackerBridge {
         this.connections = connections;
         this.metadata = metadata;
         this.scrobbles = scrobbles;
+        this.json = json;
         this.traktUrl = traktUrl;
         this.traktId = traktId;
         this.traktSecret = traktSecret;
@@ -94,8 +113,8 @@ class TrackerBridge {
         };
     }
 
-    /** The access token once the user approved the code; empty while pending. */
-    Optional<String> poll(String type, String deviceCode) {
+    /** The credentials to store once the user approved the code; empty while pending. */
+    Optional<Map<String, Object>> poll(String type, String deviceCode) {
         try {
             JsonNode r = switch (type) {
                 case "TRAKT" -> Http.client(traktUrl, Map.of()).post().uri("/oauth/device/token")
@@ -104,7 +123,7 @@ class TrackerBridge {
                         .uri(u -> u.path("/oauth/pin/{code}").queryParam("client_id", simklId).build(deviceCode)).retrieve().body(JsonNode.class);
                 default -> throw new ApiException(HttpStatus.BAD_REQUEST, "NO_DEVICE_FLOW");
             };
-            return Optional.ofNullable(Webhooks.str(r == null ? null : r.path("access_token")));
+            return credentials(r);
         } catch (RestClientResponseException e) {
             // Trakt answers 400 while the user has not approved yet, 429 if polled too fast.
             if (e.getStatusCode().value() == 400 || e.getStatusCode().value() == 429 || e.getStatusCode().value() == 404) return Optional.empty();
@@ -112,67 +131,89 @@ class TrackerBridge {
         }
     }
 
+    /** Only Trakt sends a refresh token. SIMKL tokens last until the user revokes them, AniList tokens a year. */
+    private static Optional<Map<String, Object>> credentials(JsonNode r) {
+        String token = text(r, "access_token");
+        if (token == null || token.isBlank()) return Optional.empty();
+        String refresh = text(r, "refresh_token");
+        if (refresh == null || refresh.isBlank()) return Optional.of(Map.of("token", token));
+        long expiresAt = Instant.now().getEpochSecond() + r.path("expires_in").asLong(86_400);
+        return Optional.of(Map.of("token", token, "refreshToken", refresh, "expiresAt", expiresAt));
+    }
+
+    /** Runs under the connection's claim, so two runs never use up the same refresh token. */
+    private String traktToken(UUID user, Connection c, JsonNode creds) {
+        String refresh = text(creds, "refreshToken");
+        // Signed in before refresh tokens were stored: works until Trakt refuses it.
+        if (refresh == null || creds.path("expiresAt").asLong(0) - Instant.now().getEpochSecond() > REFRESH_BEFORE_SECONDS) {
+            return creds.path("token").asString();
+        }
+        JsonNode r;
+        try {
+            r = Http.client(traktUrl, Map.of()).post().uri("/oauth/token").body(Map.of("refresh_token", refresh,
+                    "client_id", traktId, "client_secret", traktSecret, "redirect_uri", "urn:ietf:wg:oauth:2.0:oob",
+                    "grant_type", "refresh_token")).retrieve().body(JsonNode.class);
+        } catch (HttpClientErrorException.BadRequest e) {
+            throw signInAgain();
+        }
+        var fresh = credentials(r).orElseThrow(() -> new ApiException(HttpStatus.BAD_GATEWAY, "UPSTREAM_ERROR"));
+        // Trakt replaced the refresh token as well: store it before anything else can fail.
+        connections.saveCredentials(user, c.id(), json.valueToTree(fresh));
+        return (String) fresh.get("token");
+    }
+
+    /** What a tracker means when it refuses a sign-in with another status than 401. */
+    private static HttpClientErrorException signInAgain() {
+        return HttpClientErrorException.create(HttpStatus.UNAUTHORIZED, "sign in again", HttpHeaders.EMPTY, new byte[0], null);
+    }
+
     SyncReport sync(UUID user, Connection c, JsonNode creds) {
-        String token = creds.path("token").asString();
-        List<CompletedKey> fresh = connections.completedKeys(user).stream()
-                .filter(k -> k.lastWatchedAt() != null && (c.lastSyncedAt() == null || k.lastWatchedAt().isAfter(c.lastSyncedAt()))).toList();
+        String token = c.type().equals("TRAKT") ? traktToken(user, c, creds) : creds.path("token").asString();
+        RestClient http = switch (c.type()) {
+            case "TRAKT" -> Http.client(traktUrl, Map.of("Authorization", "Bearer " + token,
+                    "trakt-api-version", "2", "trakt-api-key", traktId));
+            case "SIMKL" -> Http.client(simklUrl, Map.of("Authorization", "Bearer " + token,
+                    "simkl-api-key", simklId, "User-Agent", "scrosync/1.0"));
+            default -> Http.client(anilistUrl, Map.of("Authorization", "Bearer " + token));
+        };
         Map<String, OffsetDateTime> importedLatest = new HashMap<>();
         Map<String, Double> pulledProgress = new HashMap<>();
         List<Scrobble> imports = new ArrayList<>();
         int[] skipped = {0};
-        return switch (c.type()) {
-            case "TRAKT" -> {
-                RestClient http = Http.client(traktUrl, Map.of("Authorization", "Bearer " + token,
-                        "trakt-api-version", "2", "trakt-api-key", traktId));
-                if (c.imports()) traktPull(http, user, imports, importedLatest, pulledProgress, skipped);
-                int imported = apply(user, c, imports);
-                int exported = 0;
-                if (c.exports()) {
-                    List<CompletedKey> pushKeys = freshWithoutImported(fresh, importedLatest);
-                    if (!pushKeys.isEmpty()) {
-                        var report = history(http, pushKeys);
-                        exported += report.exported();
-                        skipped[0] += report.skipped();
-                    }
-                    for (var p : freshProgress(user, c, pulledProgress)) {
-                        if (traktPause(http, p)) exported++;
-                    }
-                }
-                yield new SyncReport(imported, exported, skipped[0], "OK");
+        String cursor = null;
+        if (c.imports()) {
+            switch (c.type()) {
+                case "TRAKT" -> cursor = traktPull(http, c, user, imports, importedLatest, pulledProgress, skipped);
+                case "SIMKL" -> cursor = simklPull(http, c, user, imports, importedLatest, pulledProgress, skipped);
+                default -> anilistPull(http, user, imports, importedLatest, skipped);
             }
-            case "SIMKL" -> {
-                RestClient http = Http.client(simklUrl, Map.of("Authorization", "Bearer " + token,
-                        "simkl-api-key", simklId, "User-Agent", "scrosync/1.0"));
-                if (c.imports()) simklPull(http, c, user, imports, importedLatest, pulledProgress, skipped);
-                int imported = apply(user, c, imports);
-                int exported = 0;
-                if (c.exports()) {
-                    List<CompletedKey> pushKeys = freshWithoutImported(fresh, importedLatest);
-                    if (!pushKeys.isEmpty()) {
-                        var report = simklHistory(http, pushKeys);
-                        exported += report.exported();
-                        skipped[0] += report.skipped();
+        }
+        int imported = apply(user, c, imports);
+        connections.recordWatched(c.id(), importedLatest);
+        // Last: when the import fails, the next sync has to read the same plays again.
+        if (cursor != null) connections.updateCursor(c.id(), cursor);
+
+        int exported = 0;
+        if (c.exports()) {
+            Map<String, Push> known = connections.pushes(c.id());
+            List<CompletedKey> fresh = connections.completedKeys(user).stream()
+                    .filter(k -> k.lastWatchedAt() != null && isNewPlay(known.get(k.canonicalKey()), k)).toList();
+            if (c.type().equals("ANILIST")) {
+                exported = anilist(http, c, fresh, user, skipped);
+            } else {
+                exported = history(http, c, fresh, skipped);
+                for (var p : connections.inProgressEpisodes(user)) {
+                    if (!isNewProgress(known.get(p.canonicalKey()), p)) continue;
+                    Double pulled = pulledProgress.get(p.canonicalKey());
+                    if (pulled == null || Math.abs(pulled - p.progressPct()) >= 2.0) {
+                        if (pause(http, c, p)) exported++;
+                        else skipped[0]++;
                     }
-                    for (var p : freshProgress(user, c, pulledProgress)) {
-                        if (simklPause(http, p)) exported++;
-                    }
+                    connections.recordPush(c.id(), p.canonicalKey(), "PROGRESS", p.lastWatchedAt());
                 }
-                yield new SyncReport(imported, exported, skipped[0], "OK");
             }
-            default -> {
-                RestClient http = Http.client(anilistUrl, Map.of("Authorization", "Bearer " + token));
-                if (c.imports()) anilistPull(http, user, imports, importedLatest, skipped);
-                int imported = apply(user, c, imports);
-                int exported = 0;
-                List<CompletedKey> pushKeys = freshWithoutImported(fresh, importedLatest);
-                if (c.exports() && !pushKeys.isEmpty()) {
-                    var report = anilist(http, pushKeys, user);
-                    exported = report.exported();
-                    skipped[0] += report.skipped();
-                }
-                yield new SyncReport(imported, exported, skipped[0], "OK");
-            }
-        };
+        }
+        return new SyncReport(imported, exported, skipped[0], "OK");
     }
 
     private int apply(UUID user, Connection c, List<Scrobble> imports) {
@@ -180,38 +221,58 @@ class TrackerBridge {
         return (int) scrobbles.apply(user, imports).stream().filter(r -> r.status().equals("RECORDED")).count();
     }
 
-    private List<CompletedKey> freshWithoutImported(List<CompletedKey> fresh, Map<String, OffsetDateTime> importedLatest) {
-        return fresh.stream().filter(k -> {
-            OffsetDateTime pulled = importedLatest.get(k.canonicalKey());
-            return pulled == null || (k.lastWatchedAt() != null && k.lastWatchedAt().isAfter(pulled));
-        }).toList();
+    /**
+     * Whether the tracker lacks this play. Compared with what was sent or read before, not with the time of the last
+     * sync, because a play can reach ScroSync long after it was watched. A play without an exact time is only new when
+     * it cannot be the one the tracker has.
+     */
+    private static boolean isNewPlay(Push known, CompletedKey play) {
+        if (known == null || !known.action().equals("WATCHED") || known.watchedAt() == null) return true;
+        return switch (play.precision()) {
+            case "exact" -> play.lastWatchedAt().isAfter(known.watchedAt().plus(SAME_PLAY));
+            case "day_only" -> play.lastWatchedAt().isAfter(known.watchedAt().plusDays(1));
+            default -> false;
+        };
     }
 
-    private List<ProgressState> freshProgress(UUID user, Connection c, Map<String, Double> pulledProgress) {
-        return connections.inProgressEpisodes(user).stream().filter(p ->
-                c.lastSyncedAt() == null || (p.lastWatchedAt() != null && p.lastWatchedAt().isAfter(c.lastSyncedAt())))
-                .filter(p -> {
-                    Double pulled = pulledProgress.get(p.canonicalKey());
-                    return pulled == null || Math.abs(pulled - p.progressPct()) >= 2.0;
-                }).toList();
+    private static boolean isNewProgress(Push known, ProgressState progress) {
+        if (known == null || !known.action().equals("PROGRESS")) return true;
+        return progress.lastWatchedAt() != null && (known.watchedAt() == null || progress.lastWatchedAt().isAfter(known.watchedAt()));
+    }
+
+    /**
+     * Trakt and SIMKL share the /sync/history shape: movies by TMDB id, episodes nested under show -> season. Returns how
+     * many plays were sent.
+     */
+    private int history(RestClient http, Connection c, List<CompletedKey> fresh, int[] skipped) {
+        var plays = fresh.stream().filter(k -> {
+            var p = CanonicalKeys.parse(k.canonicalKey());
+            return p != null && p.scheme().equals("tmdb") && (p.kind().equals("movie") || p.season() != null);
+        }).toList();
+        skipped[0] += fresh.size() - plays.size();
+        for (int i = 0; i < plays.size(); i += HISTORY_BATCH) {
+            var batch = plays.subList(i, Math.min(i + HISTORY_BATCH, plays.size()));
+            var post = http.post();
+            (c.type().equals("TRAKT") ? post.uri("/sync/history") : post.uri(b -> simklUri(b, "/sync/history")))
+                    .body(historyBody(batch)).retrieve().toBodilessEntity();
+            connections.recordWatched(c.id(), batch.stream().collect(Collectors.toMap(CompletedKey::canonicalKey, CompletedKey::lastWatchedAt)));
+        }
+        return plays.size();
     }
 
     // ------------------------------------------------------------------ Trakt
 
-    private void traktPull(RestClient http, UUID user, List<Scrobble> imports, Map<String, OffsetDateTime> importedLatest,
-                           Map<String, Double> pulledProgress, int[] skipped) {
+    /** Reads the whole history, but only when it changed. Returns the new cursor. */
+    private String traktPull(RestClient http, Connection c, UUID user, List<Scrobble> imports, Map<String, OffsetDateTime> importedLatest,
+                             Map<String, Double> pulledProgress, int[] skipped) {
+        String cursor = traktCursor(http);
         Map<String, Scrobble> latest = new LinkedHashMap<>();
-        int pageCount = 1;
-        for (int page = 1; page <= Math.min(pageCount, 50); page++) {
+        int pageCount = cursor != null && cursor.equals(c.syncCursor()) ? 0 : 1;
+        for (int page = 1; page <= pageCount; page++) {
             int wanted = page;
-            ResponseEntity<JsonNode> response;
-            try {
-                response = http.get().uri(b -> b.path("/sync/history").queryParam("page", wanted).queryParam("limit", TRAKT_PAGE_LIMIT).build())
-                        .retrieve().toEntity(JsonNode.class);
-            } catch (RestClientResponseException e) {
-                skipped[0]++;
-                break;
-            }
+            ResponseEntity<JsonNode> response = http.get()
+                    .uri(b -> b.path("/sync/history").queryParam("page", wanted).queryParam("limit", TRAKT_PAGE_LIMIT).build())
+                    .retrieve().toEntity(JsonNode.class);
             String pages = response.getHeaders().getFirst("X-Pagination-Page-Count");
             if (pages != null) {
                 try {
@@ -274,14 +335,21 @@ class TrackerBridge {
         } catch (RestClientResponseException e) {
             skipped[0]++;
         }
+        return cursor;
     }
 
-    /** Trakt and SIMKL share the /sync/history shape: movies by TMDB id, episodes nested under show -> season. */
-    private SyncReport history(RestClient http, List<CompletedKey> keys) {
-        Map<String, Object> body = historyBody(keys);
-        http.post().uri("/sync/history").body(body).retrieve().toBodilessEntity();
-        int skipped = skippedInHistory(keys);
-        return new SyncReport(0, keys.size() - skipped, skipped, "OK");
+    /**
+     * When Trakt's watched history last changed, plus today's date for one full read a day in any case. Null when Trakt
+     * does not say.
+     */
+    private static String traktCursor(RestClient http) {
+        try {
+            JsonNode r = http.get().uri("/sync/last_activities").retrieve().body(JsonNode.class);
+            String movies = text(object(r, "movies"), "watched_at"), episodes = text(object(r, "episodes"), "watched_at");
+            return movies == null || episodes == null ? null : LocalDate.now(ZoneOffset.UTC) + "|" + movies + "|" + episodes;
+        } catch (RestClientResponseException e) {
+            return null;
+        }
     }
 
     private Map<String, Object> historyBody(List<CompletedKey> keys) {
@@ -307,116 +375,103 @@ class TrackerBridge {
         return body;
     }
 
-    private static int skippedInHistory(List<CompletedKey> keys) {
-        return (int) keys.stream().filter(k -> {
-            var p = CanonicalKeys.parse(k.canonicalKey());
-            return p == null || !p.scheme().equals("tmdb") || (p.kind().equals("show") && p.season() == null);
-        }).count();
-    }
-
-    private boolean traktPause(RestClient http, ProgressState p) {
+    /** False when the tracker does not take this title; it is not offered again until there is newer progress. */
+    private boolean pause(RestClient http, Connection c, ProgressState p) {
         var parsed = CanonicalKeys.parse(p.canonicalKey());
         if (parsed == null || parsed.season() == null) return false;
         Map<String, Object> ids = schemeIds(parsed.scheme(), parsed.id());
         if (ids.isEmpty()) return false;
+        boolean trakt = c.type().equals("TRAKT");
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("progress", p.progressPct());
-        body.put("app_version", "1.0.0");
+        body.put("app_version", trakt ? "1.0.0" : "1.0");
         body.put("app_date", LocalDate.now().toString());
         body.put("show", Map.of("ids", ids));
         body.put("episode", Map.of("season", parsed.season(), "number", parsed.episode()));
-        http.post().uri("/scrobble/pause").body(body).retrieve().toBodilessEntity();
-        return true;
+        try {
+            var post = http.post();
+            (trakt ? post.uri("/scrobble/pause") : post.uri(b -> simklUri(b, "/scrobble/pause"))).body(body).retrieve().toBodilessEntity();
+            return true;
+        } catch (HttpClientErrorException e) {
+            // 401 and 429 are about the account. Anything else is about this title, and would fail the same way every time.
+            if (e.getStatusCode().value() == 401 || e.getStatusCode().value() == 429) throw e;
+            return false;
+        }
     }
 
     // ------------------------------------------------------------------ SIMKL
 
-    private void simklPull(RestClient http, Connection c, UUID user, List<Scrobble> imports,
-                           Map<String, OffsetDateTime> importedLatest, Map<String, Double> pulledProgress, int[] skipped) {
-        String client = simklId == null ? "" : simklId;
-        String all;
-        try {
-            JsonNode activities = http.get().uri(b -> b.path("/sync/activities")
-                    .queryParam("client_id", client).queryParam("app-name", "scrosync").queryParam("app-version", "1.0").build())
-                    .retrieve().body(JsonNode.class);
-            all = text(activities, "all");
-        } catch (RestClientResponseException e) {
-            skipped[0]++;
-            return;
-        }
-        if (all == null || all.isBlank() || all.equals(c.syncCursor())) return;
+    private URI simklUri(UriBuilder b, String path) {
+        return b.path(path).queryParam("client_id", simklId).queryParam("app-name", "scrosync").queryParam("app-version", "1.0").build();
+    }
+
+    /** Returns the new cursor, or null when nothing changed. */
+    private String simklPull(RestClient http, Connection c, UUID user, List<Scrobble> imports,
+                             Map<String, OffsetDateTime> importedLatest, Map<String, Double> pulledProgress, int[] skipped) {
+        String all = text(http.get().uri(b -> simklUri(b, "/sync/activities")).retrieve().body(JsonNode.class), "all");
+        if (all == null || all.isBlank() || all.equals(c.syncCursor())) return null;
         Map<String, Scrobble> latest = new LinkedHashMap<>();
-        try {
-            JsonNode root = http.get().uri(b -> {
-                var spec = b.path("/sync/all-items").queryParam("client_id", client)
-                        .queryParam("app-name", "scrosync").queryParam("app-version", "1.0")
-                        .queryParam("extended", "full").queryParam("episode_watched_at", "yes")
-                        .queryParam("include_all_episodes", "original");
-                if (c.syncCursor() != null && !c.syncCursor().isBlank()) spec.queryParam("date_from", c.syncCursor());
-                return spec.build();
-            }).retrieve().body(JsonNode.class);
-            if (root != null) {
-                for (String bucket : List.of("movies", "shows", "anime")) {
-                    for (var item : flattenBucket(root.get(bucket))) {
-                        JsonNode movie = object(item, "movie");
-                        JsonNode show = object(item, "show");
-                        OffsetDateTime last = parseTime(firstNonBlank(text(item, "last_watched_at"), text(show, "last_watched_at")));
-                        if (movie != null || root.has(bucket) && bucket.equals("movies")) {
-                            JsonNode media = movie != null ? movie : item;
-                            String key = canonical("movie", ids(media), null, null);
-                            if (key != null && last != null) {
-                                addLatest(latest, new Scrobble("simkl", key, Action.WATCHED, 100.0, last,
-                                        text(media, "title"), "exact"));
-                            }
-                            continue;
+        JsonNode root = http.get().uri(b -> {
+            b.queryParam("extended", "full").queryParam("episode_watched_at", "yes").queryParam("include_all_episodes", "original");
+            if (c.syncCursor() != null && !c.syncCursor().isBlank()) b.queryParam("date_from", c.syncCursor());
+            return simklUri(b, "/sync/all-items");
+        }).retrieve().body(JsonNode.class);
+        if (root != null) {
+            for (String bucket : List.of("movies", "shows", "anime")) {
+                for (var item : flattenBucket(root.get(bucket))) {
+                    JsonNode movie = object(item, "movie");
+                    JsonNode show = object(item, "show");
+                    OffsetDateTime last = parseTime(firstNonBlank(text(item, "last_watched_at"), text(show, "last_watched_at")));
+                    if (movie != null || root.has(bucket) && bucket.equals("movies")) {
+                        JsonNode media = movie != null ? movie : item;
+                        String key = canonical("movie", ids(media), null, null);
+                        if (key != null && last != null) {
+                            addLatest(latest, new Scrobble("simkl", key, Action.WATCHED, 100.0, last,
+                                    text(media, "title"), "exact"));
                         }
-                        if (show == null) continue;
-                        boolean anyEpisode = false;
-                        JsonNode seasons = item.get("seasons");
-                        if (seasons != null && seasons.isArray()) {
-                            for (var season : seasons) {
-                                Integer seasonNo = intValue(season, "number");
-                                JsonNode episodes = season.get("episodes");
-                                if (seasonNo == null || episodes == null || !episodes.isArray()) continue;
-                                for (var ep : episodes) {
-                                    Integer epNo = intValue(ep, "number");
-                                    String key = canonical("episode", ids(show), seasonNo, epNo);
-                                    if (key == null) continue;
-                                    OffsetDateTime at = parseTime(text(ep, "watched_at"));
-                                    if (at == null) at = last;
-                                    if (at == null) at = OffsetDateTime.now();
-                                    addLatest(latest, new Scrobble("simkl", key, Action.WATCHED, 100.0, at,
-                                            text(show, "title"), text(ep, "watched_at") != null ? "exact" : "unknown"));
-                                    anyEpisode = true;
-                                }
+                        continue;
+                    }
+                    if (show == null) continue;
+                    boolean anyEpisode = false;
+                    JsonNode seasons = item.get("seasons");
+                    if (seasons != null && seasons.isArray()) {
+                        for (var season : seasons) {
+                            Integer seasonNo = intValue(season, "number");
+                            JsonNode episodes = season.get("episodes");
+                            if (seasonNo == null || episodes == null || !episodes.isArray()) continue;
+                            for (var ep : episodes) {
+                                Integer epNo = intValue(ep, "number");
+                                String key = canonical("episode", ids(show), seasonNo, epNo);
+                                if (key == null) continue;
+                                OffsetDateTime at = parseTime(text(ep, "watched_at"));
+                                if (at == null) at = last;
+                                if (at == null) at = OffsetDateTime.now();
+                                addLatest(latest, new Scrobble("simkl", key, Action.WATCHED, 100.0, at,
+                                        text(show, "title"), text(ep, "watched_at") != null ? "exact" : "unknown"));
+                                anyEpisode = true;
                             }
                         }
-                        if (!anyEpisode) {
-                            Matcher m = EPISODE_MARKER.matcher(text(item, "last_watched") == null ? "" : text(item, "last_watched").trim());
-                            if (m.matches()) {
-                                String key = canonical("episode", ids(show), Integer.parseInt(m.group(1)), Integer.parseInt(m.group(2)));
-                                if (key != null) {
-                                    addLatest(latest, new Scrobble("simkl", key, Action.WATCHED, 100.0,
-                                            last != null ? last : OffsetDateTime.now(), text(show, "title"),
-                                            last != null ? "exact" : "unknown"));
-                                }
+                    }
+                    if (!anyEpisode) {
+                        Matcher m = EPISODE_MARKER.matcher(text(item, "last_watched") == null ? "" : text(item, "last_watched").trim());
+                        if (m.matches()) {
+                            String key = canonical("episode", ids(show), Integer.parseInt(m.group(1)), Integer.parseInt(m.group(2)));
+                            if (key != null) {
+                                addLatest(latest, new Scrobble("simkl", key, Action.WATCHED, 100.0,
+                                        last != null ? last : OffsetDateTime.now(), text(show, "title"),
+                                        last != null ? "exact" : "unknown"));
                             }
                         }
                     }
                 }
             }
-        } catch (RestClientResponseException e) {
-            skipped[0]++;
-            return;
         }
         for (var e : latest.entrySet()) {
             imports.add(e.getValue());
             if (e.getValue().at() != null) importedLatest.put(e.getKey(), e.getValue().at());
         }
         try {
-            JsonNode playback = http.get().uri(b -> b.path("/sync/playback/episodes")
-                    .queryParam("client_id", client).queryParam("app-name", "scrosync").queryParam("app-version", "1.0").build())
-                    .retrieve().body(JsonNode.class);
+            JsonNode playback = http.get().uri(b -> simklUri(b, "/sync/playback/episodes")).retrieve().body(JsonNode.class);
             if (playback != null && playback.isArray()) {
                 for (var item : playback) {
                     JsonNode show = object(item, "show"), episode = object(item, "episode"), anime = object(item, "anime");
@@ -433,33 +488,7 @@ class TrackerBridge {
         } catch (RestClientResponseException e) {
             skipped[0]++;
         }
-        connections.updateCursor(c.id(), all);
-    }
-
-    private SyncReport simklHistory(RestClient http, List<CompletedKey> keys) {
-        Map<String, Object> body = historyBody(keys);
-        http.post().uri(b -> b.path("/sync/history").queryParam("client_id", simklId == null ? "" : simklId)
-                .queryParam("app-name", "scrosync").queryParam("app-version", "1.0").build())
-                .body(body).retrieve().toBodilessEntity();
-        int skipped = skippedInHistory(keys);
-        return new SyncReport(0, keys.size() - skipped, skipped, "OK");
-    }
-
-    private boolean simklPause(RestClient http, ProgressState p) {
-        var parsed = CanonicalKeys.parse(p.canonicalKey());
-        if (parsed == null || parsed.season() == null) return false;
-        Map<String, Object> ids = schemeIds(parsed.scheme(), parsed.id());
-        if (ids.isEmpty()) return false;
-        Map<String, Object> body = new LinkedHashMap<>();
-        body.put("progress", p.progressPct());
-        body.put("app_version", "1.0");
-        body.put("app_date", LocalDate.now().toString());
-        body.put("show", Map.of("ids", ids));
-        body.put("episode", Map.of("season", parsed.season(), "number", parsed.episode()));
-        http.post().uri(b -> b.path("/scrobble/pause").queryParam("client_id", simklId == null ? "" : simklId)
-                .queryParam("app-name", "scrosync").queryParam("app-version", "1.0").build())
-                .body(body).retrieve().toBodilessEntity();
-        return true;
+        return all;
     }
 
     /** Response buckets may be arrays or status-keyed objects of arrays. */
@@ -484,9 +513,9 @@ class TrackerBridge {
         try {
             JsonNode me = http.post().body(Map.of("query", "{ Viewer { id } }")).retrieve().body(JsonNode.class);
             viewer = intValue(object(object(me, "data"), "Viewer"), "id");
-        } catch (RestClientResponseException e) {
-            skipped[0]++;
-            return;
+        } catch (HttpClientErrorException.BadRequest e) {
+            // AniList answers 400 "Invalid token", not 401, once a token has expired or was revoked.
+            throw e.getResponseBodyAsString().contains("Invalid token") ? signInAgain() : e;
         }
         if (viewer == null) return;
         String query = """
@@ -494,24 +523,19 @@ class TrackerBridge {
                   MediaListCollection(userId: $userId, type: ANIME) {
                     lists {
                       entries {
-                        id status progress updatedAt completedAt
+                        id status progress updatedAt completedAt { year month day }
                         media { id title { english romaji } episodes }
                       }
                     }
                   }
                 }
                 """;
-        JsonNode data;
-        try {
-            data = http.post().body(Map.of("query", query, "variables", Map.of("userId", viewer))).retrieve().body(JsonNode.class);
-        } catch (RestClientResponseException e) {
-            skipped[0]++;
-            return;
-        }
+        JsonNode data = http.post().body(Map.of("query", query, "variables", Map.of("userId", viewer))).retrieve().body(JsonNode.class);
         JsonNode collection = object(object(data, "data"), "MediaListCollection");
         if (collection == null) return;
         JsonNode lists = collection.get("lists");
         if (lists == null || !lists.isArray()) return;
+        Map<Integer, Integer> watchedHere = episodeCounts(connections.completedKeys(user));
         Map<String, Scrobble> latest = new LinkedHashMap<>();
         for (var list : lists) {
             JsonNode entries = list.get("entries");
@@ -528,6 +552,8 @@ class TrackerBridge {
                     skipped[0]++;
                     continue;
                 }
+                // Not more than ScroSync has, so perhaps ScroSync's own count, which does not say which episodes it means.
+                if (progress <= watchedHere.getOrDefault(tmdb, 0)) continue;
                 var epMeta = metadata.get(user, tmdb, "tv").orElse(null);
                 if (epMeta == null || epMeta.episodes().isEmpty()) {
                     skipped[0]++;
@@ -536,7 +562,7 @@ class TrackerBridge {
                 List<MetadataService.Episode> regular = epMeta.episodes().stream()
                         .filter(e -> e.season() > 0).sorted(Comparator.comparingInt(MetadataService.Episode::season)
                                 .thenComparingInt(MetadataService.Episode::episode)).limit(progress).toList();
-                OffsetDateTime at = parseTime(firstNonBlank(text(entry, "completedAt"), text(entry, "updatedAt")));
+                OffsetDateTime at = anilistTime(entry);
                 for (var ep : regular) {
                     String key = CanonicalKeys.of("episode", tmdb, null, null, ep.season(), ep.episode());
                     if (key == null) continue;
@@ -549,6 +575,17 @@ class TrackerBridge {
             imports.add(e.getValue());
             if (e.getValue().at() != null) importedLatest.put(e.getKey(), e.getValue().at());
         }
+    }
+
+    /** The day the show was completed if AniList knows all of it, otherwise the entry's last change (epoch seconds). */
+    private static OffsetDateTime anilistTime(JsonNode entry) {
+        JsonNode day = object(entry, "completedAt");
+        Integer year = intValue(day, "year"), month = intValue(day, "month"), date = intValue(day, "day");
+        OffsetDateTime completed = year == null || month == null || date == null ? null
+                : parseTime("%04d-%02d-%02dT00:00:00Z".formatted(year, month, date));
+        long updated = entry.path("updatedAt").asLong(0);
+        if (completed != null || updated <= 0) return completed;
+        return OffsetDateTime.ofInstant(Instant.ofEpochSecond(updated), ZoneOffset.UTC);
     }
 
     private Integer findExactAnimeTmdb(UUID user, String english, String romaji) {
@@ -567,34 +604,67 @@ class TrackerBridge {
         return null;
     }
 
-    private static final String SEARCH = "query ($q: String) { Media(search: $q, type: ANIME) { id title { english romaji } } }";
+    private static final String SEARCH = "query ($q: String) { Media(search: $q, type: ANIME) { id episodes title { english romaji } mediaListEntry { progress } } }";
     private static final String SAVE = "mutation ($id: Int, $p: Int) { SaveMediaListEntry(mediaId: $id, progress: $p) { id } }";
+
+    /** Regular episodes watched per TMDB show; specials do not count towards AniList progress. */
+    private static Map<Integer, Integer> episodeCounts(List<CompletedKey> keys) {
+        Map<Integer, Integer> counts = new TreeMap<>();
+        for (var k : keys) {
+            Integer show = regularEpisodeOf(k);
+            if (show != null) counts.merge(show, 1, Integer::sum);
+        }
+        return counts;
+    }
+
+    /** The TMDB show id when the key is a regular episode with a TMDB id, otherwise null. */
+    private static Integer regularEpisodeOf(CompletedKey k) {
+        var p = CanonicalKeys.parse(k.canonicalKey());
+        return p != null && p.scheme().equals("tmdb") && p.season() != null && p.season() > 0 ? Integer.valueOf(p.id()) : null;
+    }
 
     /**
      * AniList is anime-only and has no TMDB ids: a show is pushed only when AniList's top search hit has exactly the
-     * same English or romaji title as TMDB. Progress is the number of episodes completed in ScroSync.
+     * same English or romaji title as TMDB. Progress is the number of episodes completed in ScroSync, and only ever
+     * raised: the user may have watched more elsewhere. Returns how many shows were changed.
      */
-    private SyncReport anilist(RestClient http, List<CompletedKey> fresh, UUID user) {
-        Map<Integer, Integer> progress = new TreeMap<>();
-        for (var k : connections.completedKeys(user)) {
-            var p = CanonicalKeys.parse(k.canonicalKey());
-            if (p != null && p.kind().equals("show") && p.season() != null && p.season() > 0) progress.merge(Integer.parseInt(p.id()), 1, Integer::sum);
+    private int anilist(RestClient http, Connection c, List<CompletedKey> fresh, UUID user, int[] skipped) {
+        Map<Integer, Integer> progress = episodeCounts(connections.completedKeys(user));
+        Map<Integer, Map<String, OffsetDateTime>> touched = new TreeMap<>();
+        for (var k : fresh) {
+            Integer show = regularEpisodeOf(k);
+            if (show != null) touched.computeIfAbsent(show, x -> new HashMap<>()).put(k.canonicalKey(), k.lastWatchedAt());
         }
-        var touched = fresh.stream().map(k -> CanonicalKeys.parse(k.canonicalKey())).filter(p -> p != null && p.kind().equals("show") && p.season() != null && p.scheme().equals("tmdb"))
-                .map(p -> Integer.parseInt(p.id())).distinct().toList();
-        int exported = 0, skipped = 0;
-        for (int show : touched) {
-            String title = metadata.get(user, show, "tv").map(MetadataService.Metadata::title).orElse(null);
-            var hit = title == null ? null : http.post().body(Map.of("query", SEARCH, "variables", Map.of("q", title))).retrieve().body(JsonNode.class).path("data").path("Media");
-            boolean same = hit != null && (title.equalsIgnoreCase(hit.path("title").path("english").asString("")) || title.equalsIgnoreCase(hit.path("title").path("romaji").asString("")));
-            if (!same) {
-                skipped++;
+        int exported = 0;
+        for (var e : touched.entrySet()) {
+            String title = metadata.get(user, e.getKey(), "tv").map(MetadataService.Metadata::title).orElse(null);
+            if (title == null) {
+                // The app may still send this show's details, so it stays open for the next sync.
+                skipped[0]++;
                 continue;
             }
-            http.post().body(Map.of("query", SAVE, "variables", Map.of("id", hit.path("id").asInt(), "p", progress.getOrDefault(show, 0)))).retrieve().toBodilessEntity();
-            exported++;
+            JsonNode hit = anilistSearch(http, title);
+            if (title.equalsIgnoreCase(hit.path("title").path("english").asString("")) || title.equalsIgnoreCase(hit.path("title").path("romaji").asString(""))) {
+                int watched = Math.min(progress.getOrDefault(e.getKey(), 0), hit.path("episodes").asInt(Integer.MAX_VALUE));
+                if (watched > hit.path("mediaListEntry").path("progress").asInt(0)) {
+                    http.post().body(Map.of("query", SAVE, "variables", Map.of("id", hit.path("id").asInt(), "p", watched))).retrieve().toBodilessEntity();
+                    exported++;
+                }
+            } else {
+                skipped[0]++;
+            }
+            connections.recordWatched(c.id(), e.getValue());
         }
-        return new SyncReport(0, exported, skipped, "OK");
+        return exported;
+    }
+
+    private static JsonNode anilistSearch(RestClient http, String title) {
+        try {
+            return http.post().body(Map.of("query", SEARCH, "variables", Map.of("q", title))).retrieve().body(JsonNode.class).path("data").path("Media");
+        } catch (HttpClientErrorException.NotFound e) {
+            // AniList answers 404 when nothing matches, which is normal for a show that is not anime.
+            return MissingNode.getInstance();
+        }
     }
 
     // ------------------------------------------------------------------ helpers
@@ -639,9 +709,10 @@ class TrackerBridge {
     private static String canonical(String type, JsonNode ids, Integer season, Integer episode) {
         if (ids == null) return null;
         Integer tmdb = intValue(ids, "tmdb");
-        String imdb = text(ids, "imdb");
+        String imdb = MediaServerConnector.imdb(text(ids, "imdb"));
         Integer tvdb = intValue(ids, "tvdb");
-        return CanonicalKeys.of(type, tmdb, imdb, tvdb, season, episode);
+        String key = CanonicalKeys.of(type, tmdb, imdb, tvdb, season, episode);
+        return CanonicalKeys.parse(key) == null ? null : key;
     }
 
     private static Map<String, Object> schemeIds(String scheme, String id) {

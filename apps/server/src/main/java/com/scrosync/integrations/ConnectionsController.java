@@ -11,6 +11,7 @@ import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -113,10 +114,11 @@ class ConnectionsController {
     @PostMapping("/trackers/{type:TRAKT|SIMKL|ANILIST}/complete")
     ResponseEntity<?> trackerComplete(@AuthenticationPrincipal Jwt jwt, @PathVariable String type, @Valid @RequestBody CompleteTracker r) {
         UUID user = connectable(jwt);
-        var token = type.equals("ANILIST") ? java.util.Optional.ofNullable(r.token()).filter(t -> !t.isBlank()).map(ConnectionsController::pasted)
+        Optional<Map<String, Object>> credentials = type.equals("ANILIST")
+                ? Optional.ofNullable(r.token()).filter(t -> !t.isBlank()).map(t -> Map.of("token", pasted(t)))
                 : trackers.poll(type, java.util.Objects.requireNonNull(r.deviceCode(), "deviceCode"));
-        return token.<ResponseEntity<?>>map(t -> ResponseEntity.status(HttpStatus.CREATED)
-                        .body(connections.create(user, type, null, json.valueToTree(Map.of("token", t)), null, "TWO_WAY")))
+        return credentials.<ResponseEntity<?>>map(c -> ResponseEntity.status(HttpStatus.CREATED)
+                        .body(connections.create(user, type, null, json.valueToTree(c), null, "TWO_WAY")))
                 .orElseGet(() -> ResponseEntity.accepted().body(Map.of("status", "PENDING")));
     }
 

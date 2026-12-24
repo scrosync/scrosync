@@ -35,8 +35,8 @@ public class ConnectionService {
     public record SyncReport(int imported, int exported, int skipped, String status) {}
 
     /**
-     * Last change ScroSync pushed to this media server, used to ignore the server's echo on the next pull. watchedAt is
-     * the time of the play or resume point itself.
+     * Last change ScroSync pushed to this media server, used to ignore the server's echo on the next pull. For trackers:
+     * the newest play they already have. watchedAt is the time of the play or resume point itself.
      */
     public record Push(String action, OffsetDateTime pushedAt, OffsetDateTime watchedAt) {}
 
@@ -137,10 +137,14 @@ public class ConnectionService {
                 .param("id", id).param("user", user).query(byte[].class).single();
         if (UserDataKeyService.isEnvelope(sealed)) return json.readTree(dataKeys.decrypt(user, sealed));
         // Legacy rows were encrypted with the single instance key: read once, then lazily re-encrypt with the user's DEK.
-        String plaintext = legacyCipher.decrypt(sealed);
+        var credentials = json.readTree(legacyCipher.decrypt(sealed));
+        saveCredentials(user, id, credentials);
+        return credentials;
+    }
+
+    public void saveCredentials(UUID user, UUID id, JsonNode credentials) {
         db.sql("UPDATE external_connections SET encrypted_credentials = :creds WHERE id = :id AND user_id = :user")
-                .param("creds", dataKeys.encrypt(user, plaintext)).param("id", id).param("user", user).update();
-        return json.readTree(plaintext);
+                .param("creds", dataKeys.encrypt(user, json.writeValueAsString(credentials))).param("id", id).param("user", user).update();
     }
 
     public void updateCursor(UUID id, String cursor) {
@@ -156,14 +160,19 @@ public class ConnectionService {
                 """).param("status", status).param("id", id).update();
     }
 
-    /** Completed movie/episode keys with their last play, for pushing "watched" outward. */
+    /** Completed movie/episode keys with their last play, for pushing "watched" outward. Resuming a watched title is not a play. */
     public List<CompletedKey> completedKeys(UUID user) {
         return db.sql("""
-                SELECT canonical_key, last_watched_at FROM canonical_media_state
-                WHERE user_id = :user AND NOT deleted AND status = 'completed'
+                SELECT canonical_key, COALESCE(p.watched_at, s.last_watched_at) AS last_watched_at,
+                       COALESCE(p.timestamp_precision, 'exact') AS precision
+                FROM canonical_media_state s
+                LEFT JOIN (SELECT DISTINCT ON (canonical_key) canonical_key, watched_at, timestamp_precision FROM watch_events
+                           WHERE user_id = :user AND status = 'completed' AND NOT deleted
+                           ORDER BY canonical_key, watched_at DESC) p USING (canonical_key)
+                WHERE s.user_id = :user AND NOT s.deleted AND s.status = 'completed'
                 """).param("user", user)
                 .query((rs, row) -> new CompletedKey(rs.getString("canonical_key"),
-                        rs.getObject("last_watched_at", OffsetDateTime.class))).list();
+                        rs.getObject("last_watched_at", OffsetDateTime.class), rs.getString("precision"))).list();
     }
 
     /** In-progress episode resume points for pushing progress to servers/trackers that support it. */
@@ -189,6 +198,17 @@ public class ConnectionService {
                 .param("watchedAt", watchedAt, Types.TIMESTAMP_WITH_TIMEZONE).update();
     }
 
+    /** Remember plays a tracker has, whether ScroSync sent them or read them there. The newest play per title stays. */
+    public void recordWatched(UUID connectionId, Map<String, OffsetDateTime> plays) {
+        if (plays.isEmpty()) return;
+        db.sql("""
+                INSERT INTO media_server_pushes AS p (connection_id, canonical_key, action, pushed_at, watched_at)
+                SELECT :connection, e.key, 'WATCHED', now(), CAST(e.value AS timestamptz) FROM jsonb_each_text(CAST(:plays AS jsonb)) e
+                ON CONFLICT (connection_id, canonical_key) DO UPDATE SET action = 'WATCHED', pushed_at = now(),
+                    watched_at = CASE WHEN p.action = 'WATCHED' THEN GREATEST(p.watched_at, EXCLUDED.watched_at) ELSE EXCLUDED.watched_at END
+                """).param("connection", connectionId).param("plays", json.writeValueAsString(plays)).update();
+    }
+
     /** All recent pushes for one connection, keyed by canonical key. */
     public Map<String, Push> pushes(UUID connectionId) {
         var out = new HashMap<String, Push>();
@@ -200,5 +220,6 @@ public class ConnectionService {
         return out;
     }
 
-    public record CompletedKey(String canonicalKey, OffsetDateTime lastWatchedAt) {}
+    /** precision of lastWatchedAt: exact, day_only or unknown. */
+    public record CompletedKey(String canonicalKey, OffsetDateTime lastWatchedAt, String precision) {}
 }
