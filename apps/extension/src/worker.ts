@@ -61,7 +61,7 @@ export function createWorker(chrome: typeof globalThis.chrome, deps: { uuid?: ()
 
   const originOfPattern = (pattern: string) => /^[a-z]+:\/\/[^/]+/i.exec(pattern)?.[0]?.toLowerCase() ?? null;
 
-  /** Origins whose pages may talk to this extension: externally_connectable (Chrome/Safari) or content_scripts matches. */
+  /** Origins whose pages may talk to this extension: externally_connectable (Chrome) or content_scripts matches (Firefox, Safari). */
   const appOrigins = () => {
     const m = chrome.runtime.getManifest() as {
       content_scripts?: { matches?: string[] }[];
@@ -173,17 +173,20 @@ export function createWorker(chrome: typeof globalThis.chrome, deps: { uuid?: ()
     }
   }
 
-  chrome.runtime.onMessageExternal?.addListener((msg, _sender, sendResponse) => {
-    // externally_connectable already limits callers to the ScroSync app origins (Chrome, Safari).
-    void appReply(msg).then(sendResponse);
-    return true;
-  });
-
-  chrome.runtime.onConnectExternal?.addListener((port) => {
-    port.onMessage.addListener((msg: RunMessage) => {
-      if (msg?.type === 'run') void run(port, msg);
+  // Without externally_connectable (Firefox, Safari) any installed extension could call these; the content-script bridge serves the app there.
+  if ('externally_connectable' in chrome.runtime.getManifest()) {
+    chrome.runtime.onMessageExternal?.addListener((msg, _sender, sendResponse) => {
+      // externally_connectable already limits callers to the ScroSync app origins.
+      void appReply(msg).then(sendResponse);
+      return true;
     });
-  });
+
+    chrome.runtime.onConnectExternal?.addListener((port) => {
+      port.onMessage.addListener((msg: RunMessage) => {
+        if (msg?.type === 'run') void run(port, msg);
+      });
+    });
+  }
 
   // App-page content-script bridge (Firefox, Safari): same request contract, internal port instead of external.
   chrome.runtime.onConnect?.addListener((port) => {

@@ -1,4 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+// @ts-expect-error plain build script without types
+import { manifest } from '../build.mjs';
 import { WATCHDOG_MS, createWorker, invokeInPage } from '../src/worker';
 
 type Listener = (...args: any[]) => unknown;
@@ -10,7 +12,7 @@ const event = () => {
 interface Tab { id: number; url: string; audible?: boolean; status: string; discarded?: boolean; muted?: boolean; active?: boolean }
 
 /** Just enough of chrome.* for the worker, recording every privileged call. */
-function fakeChrome(opts: { tabs?: Tab[]; granted?: boolean; page?: (args: unknown[]) => unknown }) {
+function fakeChrome(opts: { tabs?: Tab[]; granted?: boolean; page?: (args: unknown[]) => unknown; browser?: 'chrome' | 'firefox' | 'safari' }) {
   const session = new Map<string, unknown>();
   const tabs = new Map((opts.tabs ?? []).map((t) => [t.id, { ...t }]));
   const log: string[] = [];
@@ -19,7 +21,7 @@ function fakeChrome(opts: { tabs?: Tab[]; granted?: boolean; page?: (args: unkno
   const chrome = {
     runtime: {
       id: 'ext',
-      getManifest: () => ({ version: '0.1.0', externally_connectable: { matches: ['http://localhost/*', 'http://127.0.0.1/*'] } }),
+      getManifest: () => manifest(opts.browser ?? 'chrome', { origins: [] }),
       getURL: (p: string) => `chrome-extension://ext/${p}`,
       onMessageExternal: ev.onMessageExternal,
       onConnectExternal: ev.onConnectExternal,
@@ -148,8 +150,17 @@ describe('MV3 service worker', () => {
     expect(await ask({ type: 'grant', provider: 'nope' })).toEqual({ ok: false });
   });
 
-  it('answers app content-script requests only from configured app origins', async () => {
-    const f = fakeChrome({});
+  it('listens to outside callers only where the manifest limits who they are', () => {
+    const outside = (browser: 'chrome' | 'firefox' | 'safari') => {
+      const f = fakeChrome({ browser });
+      createWorker(f.chrome);
+      return f.ev.onMessageExternal.ls.length + f.ev.onConnectExternal.ls.length;
+    };
+    expect([outside('chrome'), outside('firefox'), outside('safari')]).toEqual([2, 0, 0]);
+  });
+
+  it.each(['chrome', 'firefox', 'safari'] as const)('answers app content-script requests only from configured app origins (%s)', async (browser) => {
+    const f = fakeChrome({ browser });
     createWorker(f.chrome);
     const sender = { id: 'ext', url: 'http://localhost:8081/' };
     const ask = (msg: unknown, from: unknown) => new Promise<any>((r) => f.ev.onMessage.fire(msg, from, r));
