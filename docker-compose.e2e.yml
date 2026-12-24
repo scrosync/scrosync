@@ -50,6 +50,8 @@ services:
       SCROSYNC_KMS_TRANSIT_KEY: scrosync-dek
       SCROSYNC_KMS_MOUNT: transit
       SCROSYNC_HOSTED: "true"
+      # The Jellyfin of this stack has a private address.
+      SCROSYNC_BLOCK_PRIVATE_ADDRESSES: "false"
       SCROSYNC_APP_URL: http://localhost:${E2E_API_PORT:-18090}
       SCROSYNC_BILLING_TRIAL_DAYS: 7
       DODO_PAYMENTS_WEBHOOK_KEY: ${DODO_PAYMENTS_WEBHOOK_KEY:?set in e2e script}

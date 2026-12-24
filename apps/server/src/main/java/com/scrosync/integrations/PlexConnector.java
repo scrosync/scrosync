@@ -45,14 +45,16 @@ class PlexConnector {
     private final KeyResolver resolver;
     private final ConnectionService connections;
     private final CredentialCipher cipher;
+    private final AddressGuard guard;
     private final String plexTv;
 
-    PlexConnector(ScrobbleService scrobbles, KeyResolver resolver, ConnectionService connections, CredentialCipher cipher,
+    PlexConnector(ScrobbleService scrobbles, KeyResolver resolver, ConnectionService connections, CredentialCipher cipher, AddressGuard guard,
                   @Value("${scrosync.plex.tv-url:https://plex.tv}") String plexTv) {
         this.scrobbles = scrobbles;
         this.resolver = resolver;
         this.connections = connections;
         this.cipher = cipher;
+        this.guard = guard;
         this.plexTv = plexTv;
     }
 
@@ -75,7 +77,7 @@ class PlexConnector {
     }
 
     SyncReport sync(UUID user, Connection c, JsonNode creds) {
-        RestClient http = Http.client(c.baseUrl(), Map.of("X-Plex-Token", creds.path("token").asString()));
+        RestClient http = Http.client(c.baseUrl(), Map.of("X-Plex-Token", creds.path("token").asString()), guard::check);
         Map<String, Push> pushes = connections.pushes(c.id());
         Map<String, ProgressState> progressHere = new HashMap<>();
         if (c.exports()) connections.inProgressEpisodes(user).forEach(p -> progressHere.put(p.canonicalKey(), p));

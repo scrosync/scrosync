@@ -43,11 +43,13 @@ class MediaServerConnector {
     private final ScrobbleService scrobbles;
     private final KeyResolver resolver;
     private final ConnectionService connections;
+    private final AddressGuard guard;
 
-    MediaServerConnector(ScrobbleService scrobbles, KeyResolver resolver, ConnectionService connections) {
+    MediaServerConnector(ScrobbleService scrobbles, KeyResolver resolver, ConnectionService connections, AddressGuard guard) {
         this.scrobbles = scrobbles;
         this.resolver = resolver;
         this.connections = connections;
+        this.guard = guard;
     }
 
     SyncReport sync(UUID user, Connection c, JsonNode creds) {
@@ -58,7 +60,7 @@ class MediaServerConnector {
         if (uid == null) throw new ApiException(HttpStatus.BAD_REQUEST, "EXTERNAL_USER_ID_REQUIRED");
         RestClient http = Http.client(c.baseUrl(), jellyfin
                 ? Map.of("Authorization", "MediaBrowser Token=\"" + token + "\"")
-                : Map.of("X-Emby-Token", token));
+                : Map.of("X-Emby-Token", token), guard::check);
         String itemsPath = jellyfin ? "/Items" : "/Users/" + uid + "/Items";
 
         List<JsonNode> items = new ArrayList<>();

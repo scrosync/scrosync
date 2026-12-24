@@ -105,3 +105,5 @@ scrosync:
     # Periodic two-way sync worker (milliseconds). 0 disables it; CORE-only processes skip it automatically.
     sync-interval-ms: ${SCROSYNC_INTEGRATION_SYNC_INTERVAL_MS:900000}
     sync-initial-delay-ms: ${SCROSYNC_INTEGRATION_SYNC_INITIAL_DELAY_MS:60000}
+    # Refuse media servers on private or local addresses. On by default only for the hosted service.
+    block-private-addresses: ${SCROSYNC_BLOCK_PRIVATE_ADDRESSES:${scrosync.hosted}}

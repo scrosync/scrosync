@@ -2,6 +2,7 @@ package com.scrosync.integrations;
 
 import com.scrosync.ApiException;
 import com.scrosync.crypto.UserDataKeyService;
+import java.net.URI;
 import java.sql.Types;
 import java.time.OffsetDateTime;
 import java.util.HashMap;
@@ -49,12 +50,14 @@ public class ConnectionService {
     private final JdbcClient db;
     private final UserDataKeyService dataKeys;
     private final CredentialCipher legacyCipher;
+    private final AddressGuard guard;
     private final JsonMapper json;
 
-    ConnectionService(JdbcClient db, UserDataKeyService dataKeys, CredentialCipher legacyCipher, JsonMapper json) {
+    ConnectionService(JdbcClient db, UserDataKeyService dataKeys, CredentialCipher legacyCipher, AddressGuard guard, JsonMapper json) {
         this.db = db;
         this.dataKeys = dataKeys;
         this.legacyCipher = legacyCipher;
+        this.guard = guard;
         this.json = json;
     }
 
@@ -63,7 +66,10 @@ public class ConnectionService {
      * sign-in and keeps the record of what was already sent.
      */
     public Connection create(UUID user, String type, String baseUrl, JsonNode credentials, String externalUserId, String direction) {
-        if (baseUrl != null && !baseUrl.matches("https?://.+")) throw new ApiException(HttpStatus.BAD_REQUEST, "INVALID_BASE_URL");
+        if (baseUrl != null) {
+            if (!baseUrl.matches("https?://.+")) throw new ApiException(HttpStatus.BAD_REQUEST, "INVALID_BASE_URL");
+            guard.check(uri(baseUrl));
+        }
         // FOR SHARE: a switch to Strict E2EE that runs right now must not leave a connection behind.
         UUID id = db.sql("""
                 INSERT INTO external_connections (id, user_id, type, base_url, encrypted_credentials, external_user_id, sync_direction, status)
@@ -77,6 +83,14 @@ public class ConnectionService {
                 .param("dir", direction == null ? "TWO_WAY" : direction).query(UUID.class).optional()
                 .orElseThrow(() -> new ApiException(HttpStatus.CONFLICT, "E2EE_ENABLED"));
         return get(user, id);
+    }
+
+    private static URI uri(String baseUrl) {
+        try {
+            return URI.create(baseUrl);
+        } catch (IllegalArgumentException e) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "INVALID_BASE_URL");
+        }
     }
 
     public List<Connection> list(UUID user) {

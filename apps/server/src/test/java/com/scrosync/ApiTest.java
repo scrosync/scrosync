@@ -22,9 +22,11 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
 /** Real HTTP against a random port and a Testcontainers Postgres shared by all test classes. */
-@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
+@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = {
         // The suite creates many accounts from one test IP in a few seconds.
-        properties = "scrosync.auth-rate-limit-per-minute=1000")
+        "scrosync.auth-rate-limit-per-minute=1000",
+        // The suite runs as hosted, but its fake media servers are on localhost, which hosted refuses (see HostedAddressTest).
+        "scrosync.integrations.block-private-addresses=false"})
 @Import(TestcontainersConfig.class)
 abstract class ApiTest {
 
