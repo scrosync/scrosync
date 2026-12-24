@@ -324,6 +324,100 @@ describe('a wrong device clock', () => {
   });
 });
 
+describe.each(['HYBRID', 'E2EE'] as const)('watched state in %s', (mode) => {
+  const ids = { mediaType: 'movie' as const, tmdbId: 603 };
+  const NOW = Date.parse('2026-12-01T12:00:00Z');
+  const HOUR = 3_600_000;
+  const at = (hours: number) => void vi.setSystemTime(NOW + hours * HOUR);
+  let server: FakeServer;
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'], now: NOW });
+    server = new FakeServer();
+    server.mode = mode;
+  });
+  afterEach(() => void vi.useRealTimers());
+  const settled = async (devices: Device[]) => {
+    for (let round = 0; round < 8; round++) for (const d of devices) await d.engine.sync();
+    for (const d of devices) expect(await d.store.outboxSize()).toBe(0);
+    const rev = server.rev;
+    for (const d of devices) await d.engine.sync();
+    expect(server.rev).toBe(rev); // nobody keeps sending
+    const seen = await Promise.all(devices.map(async (d) => [(await state(d))?.status ?? null, (await state(d))?.playCount ?? 0]));
+    for (const s of seen) expect(s).toEqual(seen[0]);
+    if (mode === 'HYBRID') expect([server.states.get(MOVIE)?.status ?? null, server.states.get(MOVIE)?.playCount ?? 0]).toEqual(seen[0]);
+    return seen[0];
+  };
+
+  it.each([[0, 1], [1, 0]])('a play after an unwatch on another device counts, whichever syncs first', async (...order) => {
+    const [phone, web] = [await server.device('phone', KEYS), await server.device('web', KEYS)];
+    await phone.lib.markWatched(ids);
+    await phone.engine.sync();
+    await web.engine.sync();
+    at(10);
+    await phone.lib.markUnwatched(MOVIE);
+    at(11);
+    await web.lib.markWatched(ids);
+    for (const i of order) await [phone, web][i]!.engine.sync();
+    expect(await settled([phone, web])).toEqual(['completed', 1]); // the unwatched play is gone
+  });
+
+  it('two plays made offline on two devices are two plays', async () => {
+    const [phone, web] = [await server.device('phone', KEYS), await server.device('web', KEYS)];
+    await phone.lib.markWatched(ids);
+    at(5);
+    await web.lib.markWatched(ids);
+    expect(await settled([phone, web])).toEqual(['completed', 2]);
+  });
+
+  it('unwatching beats a play dated tomorrow in UTC, as day-only dates can be', async () => {
+    const [phone, web] = [await server.device('phone', KEYS), await server.device('web', KEYS)];
+    await phone.lib.markWatched(ids, new Date(NOW + 12 * HOUR).toISOString());
+    await phone.engine.sync();
+    await web.engine.sync();
+    await web.lib.markUnwatched(MOVIE);
+    expect(await settled([phone, web])).toEqual([null, 0]);
+  });
+
+  it('a play the server never got does not make devices send forever', async () => {
+    const [phone, web] = [await server.device('phone', KEYS), await server.device('web', KEYS)];
+    await web.lib.markWatched(ids);
+    at(5);
+    await phone.lib.markWatched(ids);
+    const [play] = await phone.store.eventsFor(MOVIE);
+    await phone.store.write('watch_events', [{ ...play!, tmdbId: 2147483648 }]); // refused: the number does not fit
+    for (let round = 0; round < 4; round++) for (const d of [phone, web]) await d.engine.sync();
+    const rev = server.rev;
+    for (const d of [phone, web, phone]) await d.engine.sync();
+    expect(server.rev).toBe(rev);
+  });
+
+  it('ends the same everywhere, and the last action decides', async () => {
+    let seed = 1;
+    const rnd = (n: number) => (seed = (seed * 48271) % 2147483647) % n;
+    for (let run = 0; run < 60; run++) {
+      server = new FakeServer();
+      server.mode = mode;
+      const devices = [await server.device('a', KEYS), await server.device('b', KEYS), await server.device('c', KEYS)];
+      let last = '';
+      for (let hour = 1; hour <= 8; hour++) {
+        at(hour);
+        const d = devices[rnd(3)]!;
+        last = ['play', 'play', 'unwatch', 'drop', 'undo', 'sync', 'sync'][rnd(7)]!;
+        if (last === 'play') await d.lib.markWatched(ids);
+        if (last === 'unwatch') await d.lib.markUnwatched(MOVIE);
+        if (last === 'drop') await d.lib.setStatus(ids, 'dropped');
+        if (last === 'undo') await (await d.lib.markWatchedWithUndo(ids))();
+        if (last === 'sync') await d.engine.sync();
+      }
+      const [status, count] = (await settled(devices))!;
+      const plays = (await devices[0]!.store.eventsFor(MOVIE)).filter((e) => !e.deleted).length;
+      if (last === 'play') expect([run, status, count]).toEqual([run, 'completed', plays]);
+      if (last === 'unwatch') expect([run, status, count]).toEqual([run, null, 0]);
+      if (last === 'drop') expect([run, status]).toEqual([run, 'dropped']);
+    }
+  });
+});
+
 describe('Strict E2EE lists', () => {
   it('keep the items that two devices added at the same time', async () => {
     const server = new FakeServer();

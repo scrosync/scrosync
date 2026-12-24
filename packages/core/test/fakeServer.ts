@@ -1,3 +1,4 @@
+import { settle } from '../src/aggregate';
 import { ApiClient } from '../src/api';
 import type { Keys } from '../src/e2ee';
 import { Library } from '../src/library';
@@ -30,6 +31,11 @@ export class FakeServer {
     const put = <T extends object>(table: Map<string, T>, key: string, row: T) => (table.set(key, { ...row, syncRev: rev }), (this.rev = rev));
     for (const e of b.watchEvents ?? []) put(this.events, e.clientEventId, mergeWatchEvent(this.events.get(e.clientEventId), e));
     for (const s of b.mediaStates ?? []) put(this.states, s.canonicalKey, mergeMediaState(this.states.get(s.canonicalKey), s));
+    for (const key of new Set([...(b.watchEvents ?? []), ...(b.mediaStates ?? [])].map((r) => r.canonicalKey ?? ''))) {
+      const state = this.states.get(key);
+      const settled = state && settle(state, [...this.events.values()]);
+      if (settled && JSON.stringify(settled) !== JSON.stringify(state)) this.states.set(key, { ...settled, syncRev: rev });
+    }
     for (const l of b.lists ?? []) if (lww(this.lists.get(l.id), l).updatedAt === l.updatedAt) put(this.lists, l.id, l);
     for (const i of b.listItems ?? []) {
       const key = `${i.listId}|${i.canonicalKey}`;

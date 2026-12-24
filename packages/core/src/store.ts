@@ -1,4 +1,5 @@
 import type { CustomList, Entity, EntityRow, ListItem, MediaState, WatchEvent } from './schemas';
+import { settle } from './aggregate';
 import { lww, mergeMediaState, mergeWatchEvent } from './merge';
 
 export type SqlValue = string | number | null;
@@ -97,8 +98,10 @@ function normalize<T extends object>(row: T): T {
 
 /** Fields the server never stores in comparable form: revision, local-only plaintext, and randomly-nonced ciphertext. */
 const NOT_COMPARED = new Set(['syncRev', 'notes', 'title', 'encryptedNotes', 'encryptedPayload']);
-const comparable = (row: object) =>
-  JSON.stringify(Object.entries(row).filter(([k, v]) => v != null && !NOT_COMPARED.has(k)).sort(([a], [b]) => a.localeCompare(b)));
+/** What everybody works out from the plays, see settle(). Sending it back could go on forever when the server lacks a play. */
+const SETTLED = new Set(['status', 'playCount', 'maxProgressPct']);
+const comparable = (row: object, settled = false) =>
+  JSON.stringify(Object.entries(row).filter(([k, v]) => v != null && !NOT_COMPARED.has(k) && !(settled && SETTLED.has(k))).sort(([a], [b]) => a.localeCompare(b)));
 
 /** A row the server would refuse, kept here and shown in Diagnostics until it is edited. */
 export interface SetAside {
@@ -188,8 +191,8 @@ export class LocalStore {
     return rows[0] ? JSON.parse(rows[0].data) : undefined;
   }
 
-  async eventsFor(canonicalKey: string): Promise<WatchEvent[]> {
-    const rows = await this.db.all<{ data: string }>('SELECT data FROM watch_events WHERE canonical_key = ?', [canonicalKey]);
+  async eventsFor(canonicalKey: string, db: SqlDriver = this.db): Promise<WatchEvent[]> {
+    const rows = await db.all<{ data: string }>('SELECT data FROM watch_events WHERE canonical_key = ?', [canonicalKey]);
     return rows.map((r) => JSON.parse(r.data));
   }
 
@@ -213,6 +216,19 @@ export class LocalStore {
     return merged;
   }
 
+  /** Brings the stored states of these rows' titles in line with their plays. Returns the titles whose plays decide. */
+  private async settle(db: SqlDriver, rows: { canonicalKey?: string | null }[]): Promise<Set<string>> {
+    const decided = new Set<string>();
+    for (const key of new Set(rows.map((r) => r.canonicalKey))) {
+      const state = key ? await this.get('canonical_media_state', key, db) : undefined;
+      const settled = state && settle(state, await this.eventsFor(state.canonicalKey, db));
+      if (!settled) continue;
+      decided.add(state.canonicalKey);
+      if (comparable(settled) !== comparable(state)) await db.run('UPDATE canonical_media_state SET data = ? WHERE key = ?', [JSON.stringify(settled), state.canonicalKey]);
+    }
+    return decided;
+  }
+
   /** Local change: merge, persist and queue for push in one transaction. */
   async write<E extends Entity>(entity: E, rows: EntityRow[E][]): Promise<void> {
     if (rows.length === 0) return;
@@ -221,6 +237,7 @@ export class LocalStore {
         await this.upsert(db, entity, row);
         await db.run('INSERT INTO sync_outbox (entity, key) VALUES (?, ?)', [entity, keyOf[entity](row)]);
       }
+      if (entity === 'watch_events' || entity === 'canonical_media_state') await this.settle(db, rows as (WatchEvent | MediaState)[]);
     });
     this.emit();
   }
@@ -233,14 +250,16 @@ export class LocalStore {
   async applyRemote(batch: { [E in Entity]?: EntityRow[E][] }, sinceRev: number): Promise<number> {
     let diverged = 0;
     await this.db.tx(async (db) => {
+      const merged: { entity: Entity; row: EntityRow[Entity]; ours: EntityRow[Entity] }[] = [];
       for (const entity of ENTITIES) {
-        for (const row of batch[entity] ?? []) {
-          const merged = await this.upsert(db, entity, row as never);
-          if (comparable(merged) !== comparable(normalize(row))) {
-            await db.run('INSERT INTO sync_outbox (entity, key) VALUES (?, ?)', [entity, keyOf[entity](row as never)]);
-            diverged++;
-          }
-        }
+        for (const row of batch[entity] ?? []) merged.push({ entity, row, ours: await this.upsert(db, entity, row as never) });
+      }
+      const settled = await this.settle(db, [...(batch.watch_events ?? []), ...(batch.canonical_media_state ?? [])]);
+      for (const { entity, row, ours } of merged) {
+        const byPlays = entity === 'canonical_media_state' && settled.has((row as MediaState).canonicalKey);
+        if (comparable(ours, byPlays) === comparable(normalize(row), byPlays)) continue;
+        await db.run('INSERT INTO sync_outbox (entity, key) VALUES (?, ?)', [entity, keyOf[entity](row as never)]);
+        diverged++;
       }
       await this.setMetaRaw('sinceRev', String(sinceRev), db);
     });

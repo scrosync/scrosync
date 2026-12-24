@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { ApiClient } from '../src/api';
 import { Library } from '../src/library';
 import { LocalStore } from '../src/store';
@@ -24,12 +24,12 @@ function cookieJarFetch(): typeof fetch {
   };
 }
 
-async function device(web: boolean, email: string, register: boolean) {
+async function device(web: boolean, email: string, register: boolean, request?: typeof fetch) {
   let refresh: string | null = null;
   const api = new ApiClient({
     baseUrl: BASE!,
     web,
-    ...(web ? { fetch: cookieJarFetch() } : {}),
+    ...(web ? { fetch: cookieJarFetch() } : request ? { fetch: request } : {}),
     loadRefreshToken: async () => refresh,
     saveRefreshToken: async (t) => void (refresh = t),
   });
@@ -103,5 +103,46 @@ describe.skipIf(!BASE)('offline mobile writes reach web through the server', () 
     await fresh.engine.sync();
     expect(await fresh.store.get('canonical_media_state', movie)).toMatchObject({ playCount: 2, userRating: 10, notes: 'Rewatch the lobby scene' });
     expect((await fresh.store.itemsOf(listId)).map((i) => i.canonicalKey)).toEqual([movie]);
+  }, 60_000);
+
+  it('the server and three devices agree on what is watched, whatever happened offline', async () => {
+    const email = `${crypto.randomUUID()}@e2e.scrosync.dev`;
+    // Days pass on these devices only, so they must not learn the server's time.
+    const timeless: typeof fetch = async (input, init) => {
+      const res = await fetch(input, init);
+      const headers = new Headers(res.headers);
+      headers.delete('Date');
+      return new Response(res.status === 204 ? null : await res.text(), { status: res.status, headers });
+    };
+    const devices = [await device(false, email, true, timeless), await device(false, email, false, timeless), await device(false, email, false, timeless)];
+    const films = Array.from({ length: 40 }, (_, i) => ({ mediaType: 'movie' as const, tmdbId: 1000 + i }));
+    let seed = 7;
+    const rnd = (n: number) => (seed = (seed * 48271) % 2147483647) % n;
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      for (let hour = 0; hour < 200; hour++) {
+        vi.setSystemTime(Date.parse('2026-11-01T00:00:00Z') + hour * 3_600_000);
+        const { lib, engine } = devices[rnd(3)]!;
+        for (const film of films.filter(() => rnd(20) === 0)) {
+          const action = rnd(5);
+          if (action < 2) await lib.markWatched(film);
+          else if (action === 2) await lib.markUnwatched(`movie:tmdb:${film.tmdbId}`);
+          else if (action === 3) await lib.setStatus(film, 'dropped');
+          else await (await lib.markWatchedWithUndo(film))();
+        }
+        if (rnd(10) === 0) await engine.sync();
+      }
+      for (let round = 0; round < 3; round++) for (const d of devices) await d.engine.sync();
+    } finally {
+      vi.useRealTimers();
+    }
+    const raw = await devices[0]!.api.request<{ mediaStates: Row[] }>('GET', '/api/v1/sync/pull?sinceRev=0&limit=1000');
+    interface Row { canonicalKey: string; status?: string | null; playCount: number; maxProgressPct?: number | null }
+    const watched = (rows: Row[]) => rows.map((r) => `${r.canonicalKey} ${r.status ?? null} ${r.playCount} ${r.maxProgressPct ?? 0}`).sort();
+    expect(raw.mediaStates.length).toBe(films.length);
+    for (const d of devices) {
+      expect(await d.store.outboxSize()).toBe(0);
+      expect(watched(await d.store.states())).toEqual(watched(raw.mediaStates));
+    }
   }, 60_000);
 });

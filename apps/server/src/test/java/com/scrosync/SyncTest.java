@@ -116,6 +116,42 @@ class SyncTest extends ApiTest {
     }
 
     @Test
+    void aPlayAfterAnUnwatchCountsWhicheverDeviceSyncsFirst() throws Exception {
+        var play = Map.of("deviceId", "web",
+                "watchEvents", List.of(play("new", "2026-12-02T11:00:00Z", false), play("old", "2026-12-01T20:00:00Z", false)),
+                "mediaStates", List.of(state("movie:tmdb:603", "completed", 2, null, "2026-12-02T11:00:00Z")));
+        var pinned = state("movie:tmdb:603", "dropped", 0, "2026-12-02T10:00:00Z", "2026-12-01T20:00:00Z");
+        pinned.put("status", null);
+        var unwatch = Map.of("deviceId", "phone", "watchEvents", List.of(play("old", "2026-12-01T20:00:00Z", true)), "mediaStates", List.of(pinned));
+        for (var order : List.of(List.of(play, unwatch), List.of(unwatch, play))) {
+            String access = accessToken();
+            // Both devices know the old play; it is written first, so its removal is the later change.
+            push(access, Map.of("deviceId", "web", "watchEvents", List.of(play("old", "2026-12-01T20:00:00Z", false))));
+            for (var body : order) push(access, body);
+            var row = row(access, "movie:tmdb:603");
+            assertThat(row.get("status").asString()).isEqualTo("completed");
+            assertThat(row.get("playCount").asInt()).isEqualTo(1);
+        }
+    }
+
+    @Test
+    void playsMadeOfflineOnTwoDevicesAreAllCounted() throws Exception {
+        String access = accessToken();
+        for (var p : List.of(List.of("a", "2026-12-01T20:00:00Z"), List.of("b", "2026-12-05T20:00:00Z"))) {
+            push(access, Map.of("deviceId", p.getFirst(), "watchEvents", List.of(play(p.getFirst(), p.getLast(), false)),
+                    "mediaStates", List.of(state("movie:tmdb:603", "completed", 1, null, p.getLast()))));
+        }
+        assertThat(row(access, "movie:tmdb:603").get("playCount").asInt()).isEqualTo(2);
+        // The state changed with the plays, so a device that already has the first one gets it.
+        assertThat(row(access, "movie:tmdb:603").get("syncRev").asLong()).isEqualTo(2);
+    }
+
+    private static Map<String, Object> play(String id, String at, boolean deleted) {
+        return Map.of("clientEventId", id, "canonicalKey", "movie:tmdb:603", "provider", "manual", "status", "completed", "progressPct", 100,
+                "watchedAt", at, "deleted", deleted, "updatedAt", deleted ? "2026-12-02T10:00:00Z" : at);
+    }
+
+    @Test
     void listsSyncAndCannotBeWrittenByAnotherAccount() throws Exception {
         String access = accessToken();
         UUID listId = UUID.randomUUID();

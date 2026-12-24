@@ -19,6 +19,7 @@ import java.util.Comparator;
 import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
+import java.util.stream.Stream;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.namedparam.SimplePropertySqlParameterSource;
@@ -156,6 +157,7 @@ public class SyncService {
         int written = 0;
         for (var e : req.watchEvents()) written += db.sql(UPSERT_EVENT).paramSource(params(e, userId, rev)).update();
         for (var s : req.mediaStates()) written += db.sql(UPSERT_STATE).paramSource(params(s, userId, rev)).update();
+        settle(db, userId, rev, Stream.concat(req.watchEvents().stream().map(WatchEvent::canonicalKey), req.mediaStates().stream().map(MediaState::canonicalKey)));
         // Lists before items: items reference them.
         for (var l : req.lists()) written += db.sql(UPSERT_LIST).paramSource(params(l, userId, rev)).update();
         for (var i : req.listItems()) written += db.sql(UPSERT_ITEM).paramSource(params(i, userId, rev)).update();
@@ -165,6 +167,15 @@ public class SyncService {
         if (written == 0) return rev - 1;
         revisions.commit(userId, rev);
         return rev;
+    }
+
+    /**
+     * The plays decide what is watched and how often, once one of them is newer than the last manual choice: merging two
+     * rows cannot count plays that each device saw alone, or leave out removed ones. Same as settle() in aggregate.ts.
+     */
+    static void settle(JdbcClient db, UUID userId, long rev, Stream<String> titles) {
+        String[] keys = titles.filter(Objects::nonNull).distinct().toArray(String[]::new);
+        if (keys.length > 0) db.sql(SETTLE).param("user", userId).param("rev", rev).param("keys", keys).update();
     }
 
     /**
@@ -305,15 +316,15 @@ public class SyncService {
                 tvdb_id = COALESCE(EXCLUDED.tvdb_id, c.tvdb_id),
                 season = COALESCE(EXCLUDED.season, c.season),
                 episode = COALESCE(EXCLUDED.episode, c.episode),
-                status = CASE ss_override(EXCLUDED.manual_override_at, EXCLUDED.last_watched_at, c.manual_override_at)
+                status = CASE ss_override(EXCLUDED.manual_override_at, EXCLUDED.last_watched_at, c.manual_override_at, c.last_watched_at)
                     WHEN 1 THEN EXCLUDED.status
                     WHEN -1 THEN c.status
                     ELSE CASE WHEN ss_status_rank(EXCLUDED.status) > ss_status_rank(c.status) THEN EXCLUDED.status ELSE c.status END END,
-                play_count = CASE ss_override(EXCLUDED.manual_override_at, EXCLUDED.last_watched_at, c.manual_override_at)
+                play_count = CASE ss_override(EXCLUDED.manual_override_at, EXCLUDED.last_watched_at, c.manual_override_at, c.last_watched_at)
                     WHEN 1 THEN EXCLUDED.play_count
                     WHEN -1 THEN c.play_count
                     ELSE GREATEST(c.play_count, EXCLUDED.play_count) END,
-                max_progress_pct = CASE ss_override(EXCLUDED.manual_override_at, EXCLUDED.last_watched_at, c.manual_override_at)
+                max_progress_pct = CASE ss_override(EXCLUDED.manual_override_at, EXCLUDED.last_watched_at, c.manual_override_at, c.last_watched_at)
                     WHEN 1 THEN EXCLUDED.max_progress_pct
                     WHEN -1 THEN c.max_progress_pct
                     ELSE GREATEST(c.max_progress_pct, EXCLUDED.max_progress_pct) END,
@@ -327,6 +338,20 @@ public class SyncService {
                 deleted = CASE WHEN EXCLUDED.updated_at >= c.updated_at THEN EXCLUDED.deleted ELSE c.deleted END,
                 updated_at = GREATEST(c.updated_at, EXCLUDED.updated_at),
                 sync_rev = EXCLUDED.sync_rev
+            """;
+
+    private static final String SETTLE = """
+            UPDATE canonical_media_state c SET status = p.status, play_count = p.plays, max_progress_pct = p.progress, sync_rev = :rev
+            FROM (
+                SELECT canonical_key, max(watched_at) AS last_at, count(*) FILTER (WHERE status = 'completed') AS plays,
+                       CASE WHEN bool_or(status = 'completed') THEN 'completed' ELSE 'in_progress' END AS status,
+                       CASE WHEN bool_or(status = 'completed') THEN 100 ELSE max(progress_pct) END AS progress
+                FROM watch_events WHERE user_id = :user AND canonical_key = ANY(:keys) AND NOT deleted
+                GROUP BY canonical_key
+            ) p
+            WHERE c.user_id = :user AND c.canonical_key = p.canonical_key
+              AND (c.manual_override_at IS NULL OR p.last_at > c.manual_override_at)
+              AND (c.status, c.play_count, c.max_progress_pct) IS DISTINCT FROM (p.status, p.plays, p.progress)
             """;
 
     // The WHERE on user_id stops one account from rewriting another's list by reusing its id.
