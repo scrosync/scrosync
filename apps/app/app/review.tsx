@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useState } from 'react';
 import { Pressable, View } from 'react-native';
 import { PROVIDERS } from '@scrosync/adapters';
 import { resolveReview, type ReviewEntry } from '@scrosync/resolver';
@@ -16,8 +16,8 @@ export default function Review() {
   const [error, setError] = useState<string | null>(null);
   const [picked, setPicked] = useState<Record<string, number | null>>({});
   // Total is fixed at first load so the counter never shrinks; it only rises if new titles arrive mid-review.
-  const total = useRef(0);
-  if (entries && entries.length > total.current) total.current = entries.length;
+  const [total, setTotal] = useState(0);
+  if (entries && entries.length > total) setTotal(entries.length);
 
   const decide = async (key: string, tmdbId: number | null) => {
     setBusy(key);
@@ -43,16 +43,16 @@ export default function Review() {
   // One card at a time: only the first remaining entry is shown; the next one appears once this is decided.
   const all = entries ?? [];
   const list = all.slice(0, 1);
-  const done = total.current - all.length;
+  const done = total - all.length;
   return (
     <Screen back="You" title="Match review">
       <Txt tone="muted">These titles from your streaming services matched more than one entry or matched only loosely. Pick the right one; every play of it is updated.</Txt>
       {error ? <Txt tone="danger">{error}</Txt> : null}
       {list.length > 0 ? (
         <Row className="flex-nowrap">
-          <Txt variant="sub" tone="link" weight={700}>{`${done + 1} of ${total.current}`}</Txt>
+          <Txt variant="sub" tone="link" weight={700}>{`${done + 1} of ${total}`}</Txt>
           <View className="flex-1">
-            <Progress pct={(done / total.current) * 100} />
+            <Progress pct={(done / total) * 100} />
           </View>
         </Row>
       ) : null}

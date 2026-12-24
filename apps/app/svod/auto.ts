@@ -11,7 +11,9 @@ export function useAutoSvodSync(): void {
   const s = useServices();
   const running = useRef(false);
   const latest = useRef(s);
-  latest.current = s;
+  useEffect(() => {
+    latest.current = s;
+  });
   const signedIn = s.signedIn;
 
   useEffect(() => {
