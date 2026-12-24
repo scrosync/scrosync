@@ -6,6 +6,7 @@ import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.Base64;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -188,6 +189,24 @@ class SyncTest extends ApiTest {
                 "mediaStates", List.of(Map.of("canonicalKey", "blind-2", "updatedAt", now, "encryptedPayload", "c2VhbGVk")),
                 "lists", List.of(Map.of("id", list, "updatedAt", now, "description", "e2ee:c2VhbGVk"))));
         assertThat(pullAll(access).get("mediaStates").size()).isEqualTo(1);
+    }
+
+    @Test
+    void simultaneousMappingPushesInAnyOrderAllSucceed() throws Exception {
+        List<Map<String, ?>> mappings = new ArrayList<>();
+        String run = UUID.randomUUID().toString();
+        for (int i = 0; i < 400; i++) mappings.add(Map.of("provider", "netflix", "providerItemId", run + "-" + i, "tmdbId", i, "mediaType", "movie"));
+        List<String> users = List.of(accessToken(), accessToken(), accessToken());
+        try (var pool = Executors.newVirtualThreadPerTaskExecutor()) {
+            for (int round = 0; round < 3; round++) {
+                var pushes = users.stream().map(access -> {
+                    var mine = new ArrayList<>(mappings);
+                    Collections.shuffle(mine);
+                    return pool.submit(() -> call("POST", "/api/v1/sync/push", access, Map.of("deviceId", "d", "mappings", mine)).status());
+                }).toList();
+                for (var p : pushes) assertThat(p.get()).isEqualTo(200);
+            }
+        }
     }
 
     private JsonNode row(String access, String key) throws Exception {

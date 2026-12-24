@@ -15,6 +15,7 @@ import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.PositiveOrZero;
 import jakarta.validation.constraints.Size;
 import java.time.OffsetDateTime;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
@@ -158,7 +159,8 @@ public class SyncService {
         // Lists before items: items reference them.
         for (var l : req.lists()) written += db.sql(UPSERT_LIST).paramSource(params(l, userId, rev)).update();
         for (var i : req.listItems()) written += db.sql(UPSERT_ITEM).paramSource(params(i, userId, rev)).update();
-        req.mappings().forEach(catalog::upsert);
+        // One order for everybody: two pushes that lock the same shared rows in different orders would deadlock.
+        req.mappings().stream().sorted(Comparator.comparing(Mapping::provider).thenComparing(Mapping::providerItemId)).forEach(catalog::upsert);
         if (req.releaseLease() != null) leases.release(userId, req.deviceId(), req.releaseLease());
         if (written == 0) return rev - 1;
         revisions.commit(userId, rev);
