@@ -1,7 +1,6 @@
 package com.scrosync.catalog;
 
 import com.scrosync.ApiException;
-import com.scrosync.sync.Revisions;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.List;
@@ -43,12 +42,10 @@ public class MetadataService {
 
     private final JdbcClient db;
     private final JsonMapper json;
-    private final Revisions revisions;
 
-    MetadataService(JdbcClient db, JsonMapper json, Revisions revisions) {
+    MetadataService(JdbcClient db, JsonMapper json) {
         this.db = db;
         this.json = json;
-        this.revisions = revisions;
     }
 
     public Optional<Metadata> get(UUID user, int tmdbId, String mediaType) {
@@ -68,7 +65,6 @@ public class MetadataService {
 
     /** Stores metadata this user's client already fetched. Never for Strict E2EE: a device that missed the switch may still push. */
     public void cache(UUID user, JsonNode body) {
-        if ("E2EE".equals(revisions.privacyMode(user))) throw new ApiException(HttpStatus.CONFLICT, "E2EE_ENABLED");
         if (body == null || !body.isObject()) throw invalid();
         int tmdbId = requiredInt(body, "tmdbId");
         if (tmdbId <= 0) throw invalid();
@@ -174,11 +170,13 @@ public class MetadataService {
     }
 
     private void save(UUID user, Metadata m) {
-        db.sql("""
+        // Locking the user row makes this wait for a running privacy switch, which would otherwise miss this row.
+        int saved = db.sql("""
                 INSERT INTO media_metadata_cache (user_id, tmdb_id, media_type, imdb_id, tvdb_id, title, poster_path, runtime_mins, release_date,
                     genres_json, seasons_json, next_episode_json, refreshed_at)
-                VALUES (:user, :id, :type, :imdb, :tvdb, :title, :poster, :runtime, CAST(:release AS date),
-                    CAST(:genres AS jsonb), CAST(:seasons AS jsonb), CAST(:next AS jsonb), now())
+                SELECT :user, :id, :type, :imdb, :tvdb, :title, :poster, :runtime, CAST(:release AS date),
+                    CAST(:genres AS jsonb), CAST(:seasons AS jsonb), CAST(:next AS jsonb), now()
+                FROM users WHERE id = :user AND privacy_mode <> 'E2EE' FOR SHARE
                 ON CONFLICT (user_id, tmdb_id, media_type) DO UPDATE SET imdb_id = EXCLUDED.imdb_id, tvdb_id = EXCLUDED.tvdb_id,
                     title = EXCLUDED.title, poster_path = EXCLUDED.poster_path, runtime_mins = EXCLUDED.runtime_mins,
                     release_date = EXCLUDED.release_date, genres_json = EXCLUDED.genres_json, seasons_json = EXCLUDED.seasons_json,
@@ -190,6 +188,7 @@ public class MetadataService {
                 .param("seasons", json.writeValueAsString(m.episodes()))
                 .param("next", m.nextEpisode() == null ? null : json.writeValueAsString(m.nextEpisode()))
                 .update();
+        if (saved == 0) throw new ApiException(HttpStatus.CONFLICT, "E2EE_ENABLED");
     }
 
     private Metadata toMetadata(Row r) {

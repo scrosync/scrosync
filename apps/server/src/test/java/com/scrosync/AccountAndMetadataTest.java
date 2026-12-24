@@ -13,11 +13,15 @@ import java.util.concurrent.TimeUnit;
 import java.util.stream.IntStream;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.transaction.support.TransactionTemplate;
 
 class AccountAndMetadataTest extends ApiTest {
 
     @Autowired
     MetadataService metadataService;
+
+    @Autowired
+    TransactionTemplate tx;
 
     @Test
     void switchingToE2eeDropsPlaintextAndBumpsTheRevision() throws Exception {
@@ -126,6 +130,27 @@ class AccountAndMetadataTest extends ApiTest {
         var late = call("POST", "/api/v1/metadata/cache", owner, Map.of("tmdbId", 9996, "mediaType", "movie", "title", "Owner Title"));
         assertThat(late.status()).isEqualTo(409);
         assertThat(metadataService.get(user(owner), 9996, "movie")).isEmpty();
+    }
+
+    @Test
+    void metadataSentDuringTheSwitchToE2eeIsNotKept() throws Exception {
+        String access = accessToken();
+        UUID user = user(access);
+        try (var pool = Executors.newVirtualThreadPerTaskExecutor()) {
+            var late = tx.execute(t -> {
+                db.sql("UPDATE users SET privacy_mode = 'E2EE' WHERE id = :user").param("user", user).update();
+                var sent = pool.submit(() -> call("POST", "/api/v1/metadata/cache", access, Map.of("tmdbId", 1, "mediaType", "movie", "title", "Private Title")).status());
+                try {
+                    sent.get(1, TimeUnit.SECONDS);
+                } catch (Exception waiting) {
+                    // Expected: the write waits for the switch to finish.
+                }
+                db.sql("DELETE FROM media_metadata_cache WHERE user_id = :user").param("user", user).update();
+                return sent;
+            });
+            assertThat(late.get()).isEqualTo(409);
+        }
+        assertThat(metadataService.get(user, 1, "movie")).isEmpty();
     }
 
     private UUID user(String access) throws Exception {

@@ -1,5 +1,6 @@
 package com.scrosync.sync;
 
+import com.scrosync.ApiException;
 import com.scrosync.catalog.CatalogService;
 import com.scrosync.catalog.CatalogService.Mapping;
 import com.scrosync.sync.LeaseService.LeaseRelease;
@@ -17,6 +18,7 @@ import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
+import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.namedparam.SimplePropertySqlParameterSource;
 import org.springframework.jdbc.core.namedparam.SqlParameterSource;
@@ -114,6 +116,14 @@ public class SyncService {
             listItems = Objects.requireNonNullElse(listItems, List.of());
             mappings = Objects.requireNonNullElse(mappings, List.of());
         }
+
+        /** Rows a Strict E2EE client never sends: there, rows are sealed and list items travel inside their list. */
+        boolean hasPlaintext() {
+            return watchEvents.stream().anyMatch(e -> e.encryptedPayload() == null)
+                    || mediaStates.stream().anyMatch(s -> s.encryptedPayload() == null)
+                    || lists.stream().anyMatch(l -> l.description() == null || !l.description().startsWith("e2ee:"))
+                    || !listItems.isEmpty();
+        }
     }
 
     /** Apply rows with fromRev < syncRev <= toRev, then pull again from toRev while hasMore. */
@@ -139,6 +149,9 @@ public class SyncService {
     @Transactional
     public long push(UUID userId, PushRequest req) {
         long rev = revisions.next(userId);
+        // Read under the lock: a device in the middle of a long push may have missed the switch to Strict E2EE.
+        // It learns the new mode at the start of its next sync and sends everything again, sealed.
+        if (req.hasPlaintext() && "E2EE".equals(revisions.privacyMode(userId))) throw new ApiException(HttpStatus.CONFLICT, "PRIVACY_MODE_CHANGED");
         int written = 0;
         for (var e : req.watchEvents()) written += db.sql(UPSERT_EVENT).paramSource(params(e, userId, rev)).update();
         for (var s : req.mediaStates()) written += db.sql(UPSERT_STATE).paramSource(params(s, userId, rev)).update();

@@ -16,6 +16,7 @@ const BY_CODE: Record<string, string> = {
   REFRESH_TOKEN_EXPIRED: 'Your session ended. Sign in again.',
   TOKEN_REUSE_DETECTED: 'Your session ended for safety. Sign in again.',
   E2EE_LOCKED: 'Enter your passphrase in Settings to sync.',
+  PRIVACY_MODE_CHANGED: 'Strict E2EE was turned on from another device. Sync again to send your library encrypted.',
   BILLING_REQUIRED: 'Your hosted access has ended. Choose a plan to sync again.',
   BILLING_UNAVAILABLE: 'Payments are not set up on this server.',
   BILLING_PROVIDER_ERROR: 'The payment provider did not respond. Nothing was charged. Try again in a few minutes.',

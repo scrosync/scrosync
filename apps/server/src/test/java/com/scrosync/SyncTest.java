@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
+import java.util.Base64;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -156,6 +157,37 @@ class SyncTest extends ApiTest {
         assertThat(mappings.size()).isEqualTo(1);
         assertThat(mappings.get(0).get("tmdbId").asInt()).isEqualTo(66732);
         assertThat(mappings.get(0).get("imdbId").asString()).isEqualTo("tt4574334");
+    }
+
+    @Test
+    void plaintextIsRefusedAfterTheSwitchToStrictE2ee() throws Exception {
+        String access = accessToken();
+        String now = Instant.now().toString();
+        UUID list = UUID.randomUUID();
+        String salt = Base64.getEncoder().encodeToString(new byte[16]);
+        assertThat(call("PUT", "/api/v1/account/privacy", access, Map.of("privacyMode", "E2EE", "e2eeSalt", salt)).status()).isEqualTo(204);
+
+        // A device in the middle of a long push has not seen the switch yet.
+        for (var rows : List.of(
+                Map.of("watchEvents", List.of(event("plain", "completed", 100, "exact", now))),
+                Map.of("mediaStates", List.of(state("movie:tmdb:603", "completed", 1, null, now))),
+                Map.of("lists", List.of(Map.of("id", list, "name", "Weekend", "updatedAt", now))),
+                Map.of("listItems", List.of(Map.of("listId", list, "canonicalKey", "movie:tmdb:603", "updatedAt", now))))) {
+            var body = new HashMap<String, Object>(rows);
+            body.put("deviceId", "d");
+            var refused = call("POST", "/api/v1/sync/push", access, body);
+            assertThat(refused.status()).as(rows.toString()).isEqualTo(409);
+            assertThat(refused.body().get("error").asString()).isEqualTo("PRIVACY_MODE_CHANGED");
+        }
+        var stored = pullAll(access);
+        assertThat(stored.get("watchEvents").size() + stored.get("mediaStates").size() + stored.get("lists").size()).isZero();
+
+        // Sealed rows, as every client sends them in this mode, still land.
+        push(access, Map.of("deviceId", "d",
+                "watchEvents", List.of(Map.of("clientEventId", "blind-1", "watchedAt", now, "updatedAt", now, "encryptedPayload", "c2VhbGVk")),
+                "mediaStates", List.of(Map.of("canonicalKey", "blind-2", "updatedAt", now, "encryptedPayload", "c2VhbGVk")),
+                "lists", List.of(Map.of("id", list, "updatedAt", now, "description", "e2ee:c2VhbGVk"))));
+        assertThat(pullAll(access).get("mediaStates").size()).isEqualTo(1);
     }
 
     private JsonNode row(String access, String key) throws Exception {
