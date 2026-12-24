@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import type { ApiClient } from './api';
-import { blind, open, seal, type Keys } from './e2ee';
+import { blind, open, openSecret, seal, type Keys } from './e2ee';
 import { ENTITIES, type LocalStore } from './store';
 import {
   CustomListSchema,
@@ -25,6 +25,8 @@ const E2EE_LIST_PREFIX = 'e2ee:';
 
 const AccountSchema = z.object({ id: z.string(), email: z.string(), privacyMode: z.enum(['HYBRID', 'E2EE']), e2eeSalt: z.string().nullish() });
 export type Account = z.infer<typeof AccountSchema>;
+
+const SealedSchema = z.object({ sealed: z.string().nullish() });
 
 export interface SyncReport {
   pushed: number;
@@ -190,19 +192,28 @@ export class SyncEngine {
    * false = they do not open it; null = nothing sealed yet (any passphrase becomes the account's).
    */
   async checkKeys(keys: Keys): Promise<boolean | null> {
-    const page = await this.api.request('GET', '/api/v1/sync/pull?sinceRev=0&limit=200', undefined, PullResponseSchema);
-    const sealed =
-      page.mediaStates.map((s) => s.encryptedPayload ?? s.encryptedNotes).find((x) => x) ??
-      page.watchEvents.map((e) => e.encryptedPayload).find((x) => x) ??
-      page.lists.map((l) => (l.description?.startsWith(E2EE_LIST_PREFIX) ? l.description.slice(E2EE_LIST_PREFIX.length) : null)).find((x) => x);
-    return sealed ? tryOpen(keys, sealed) != null : null;
+    const metadata = await this.api.request('GET', '/api/v1/account/metadata-keys', undefined, SealedSchema);
+    if (metadata.sealed) return tryOpen(keys, metadata.sealed) != null;
+    const secret = (await this.api.request('GET', '/api/v1/account/secrets', undefined, z.array(SealedSchema.extend({ name: z.string() })))).find((x) => x.sealed);
+    if (secret) return attempt(() => openSecret(keys, secret.name, secret.sealed!)) != null;
+    for (let since = 0; ; ) {
+      const page = await this.api.request('GET', `/api/v1/sync/pull?sinceRev=${since}&limit=1000`, undefined, PullResponseSchema);
+      const sealed =
+        page.mediaStates.map((s) => s.encryptedPayload ?? s.encryptedNotes).find((x) => x) ??
+        page.watchEvents.map((e) => e.encryptedPayload).find((x) => x) ??
+        page.lists.map((l) => (l.description?.startsWith(E2EE_LIST_PREFIX) ? l.description.slice(E2EE_LIST_PREFIX.length) : null)).find((x) => x);
+      if (sealed) return tryOpen(keys, sealed) != null;
+      if (!page.hasMore) return null;
+      since = page.toRev;
+    }
   }
-
 }
 
-function tryOpen(keys: Keys, sealed: string): string | null {
+const tryOpen = (keys: Keys, sealed: string) => attempt(() => open(keys, sealed));
+
+function attempt(unseal: () => string): string | null {
   try {
-    return open(keys, sealed);
+    return unseal();
   } catch {
     return null;
   }

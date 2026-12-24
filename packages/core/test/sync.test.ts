@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { keysFromMaster } from '../src/e2ee';
+import { keysFromMaster, seal, sealSecret } from '../src/e2ee';
 import { FakeServer } from './fakeServer';
 
 const KEYS = keysFromMaster(new Uint8Array(32).fill(1));
@@ -80,5 +80,28 @@ describe('private notes', () => {
       await web.engine.sync();
       expect((await state(web))?.notes).toBe(notes);
     }
+  });
+});
+
+describe('passphrase check', () => {
+  const WRONG = keysFromMaster(new Uint8Array(32).fill(2));
+  const verdicts = async (d: Device) => [await d.engine.checkKeys(KEYS), await d.engine.checkKeys(WRONG)];
+
+  it('finds the first sealed value however far back it is, or in the saved tokens', async () => {
+    const server = new FakeServer();
+    const d = await server.device('phone', KEYS);
+    for (let i = 1; i <= 1100; i++) server.states.set(`movie:tmdb:${i}`, { canonicalKey: `movie:tmdb:${i}`, playCount: 0, hiddenFromProgress: false, deleted: false, updatedAt: '2026-12-01T00:00:00Z', syncRev: ++server.rev });
+    expect(await verdicts(d)).toEqual([null, null]);
+    await d.lib.update('movie:tmdb:2000', { notes: 'sealed' });
+    await d.engine.push('HYBRID', KEYS);
+    expect(await verdicts(d)).toEqual([true, false]);
+
+    const tokens = new FakeServer();
+    const t = await tokens.device('phone', KEYS);
+    tokens.secrets = [{ name: 'gone', sealed: null }, { name: 'scrobble-api-token.1', sealed: sealSecret(KEYS, 'scrobble-api-token.1', 'x') }];
+    expect(await verdicts(t)).toEqual([true, false]);
+    tokens.secrets = [];
+    tokens.metadataKey = seal(KEYS, '{}');
+    expect(await verdicts(t)).toEqual([true, false]);
   });
 });
