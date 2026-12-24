@@ -44,13 +44,9 @@ export interface Ids {
  */
 export function canonicalKey(ids: Ids): string | null {
   const scheme = ids.tmdbId != null ? `tmdb:${ids.tmdbId}` : ids.imdbId ? `imdb:${ids.imdbId}` : ids.tvdbId != null ? `tvdb:${ids.tvdbId}` : null;
-  if (!scheme) return null;
-  if (ids.mediaType === 'movie') return `movie:${scheme}`;
-  if (ids.mediaType === 'episode') {
-    if (ids.season == null || ids.episode == null) return null;
-    return `show:${scheme}:s${ids.season}:e${ids.episode}`;
-  }
-  return `show:${scheme}`;
+  if (!scheme || (ids.mediaType === 'episode' && (ids.season == null || ids.episode == null))) return null;
+  const key = ids.mediaType === 'movie' ? `movie:${scheme}` : ids.mediaType === 'episode' ? `show:${scheme}:s${ids.season}:e${ids.episode}` : `show:${scheme}`;
+  return parseCanonicalKey(key) ? key : null;
 }
 
 export interface ParsedKey {
@@ -61,9 +57,13 @@ export interface ParsedKey {
   episode?: number;
 }
 
+/** The server keeps these numbers in INTEGER columns. */
+const fits = (n: string | undefined) => n === undefined || (/^\d+$/.test(n) && Number(n) <= 2147483647);
+
+/** Null for a key with an unknown shape or a number the server cannot hold. Must match CanonicalKeys.java. */
 export function parseCanonicalKey(key: string): ParsedKey | null {
   const m = /^(movie|show):(tmdb|imdb|tvdb):([^:]+)(?::s(\d+):e(\d+))?$/.exec(key);
-  if (!m) return null;
+  if (!m || !(m[2] === 'imdb' || fits(m[3])) || !fits(m[4]) || !fits(m[5])) return null;
   return {
     kind: m[1] as 'movie' | 'show',
     scheme: m[2] as 'tmdb' | 'imdb' | 'tvdb',

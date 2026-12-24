@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { Library } from '../src/library';
 import { LocalStore } from '../src/store';
-import { canonicalKey, svodEventId } from '../src/ids';
+import { canonicalKey, parseCanonicalKey, svodEventId } from '../src/ids';
 import type { WatchEvent } from '../src/schemas';
 import { nodeDriver } from './nodeDriver';
 
@@ -132,5 +132,10 @@ describe('canonical keys', () => {
     expect(canonicalKey({ mediaType: 'episode', tmdbId: 1399, imdbId: 'tt0944947', season: 1, episode: 3 })).toBe('show:tmdb:1399:s1:e3');
     expect(canonicalKey({ mediaType: 'movie', imdbId: 'tt0133093' })).toBe('movie:imdb:tt0133093');
     expect(canonicalKey({ mediaType: 'episode', tvdbId: 121361 })).toBeNull();
+    // Numbers must fit the server's INTEGER columns, in both directions.
+    expect(parseCanonicalKey('show:tmdb:2147483647:s2147483647:e0')).toMatchObject({ id: '2147483647', season: 2147483647, episode: 0 });
+    for (const key of ['movie:tmdb:2147483648', 'show:tvdb:99999999999', 'movie:tmdb:abc', 'show:tmdb:1:s2147483648:e1', 'show:tmdb:1:s1:e2147483648']) expect(parseCanonicalKey(key)).toBeNull();
+    expect(canonicalKey({ mediaType: 'movie', tmdbId: 2147483648 })).toBeNull();
+    expect(canonicalKey({ mediaType: 'episode', tmdbId: 1, season: -1, episode: 1 })).toBeNull();
   });
 });
