@@ -68,6 +68,7 @@ public class BillingService {
                                 Long retryAfterMs) {}
 
     private static final long DEFAULT_RETRY_MS = 30_000L;
+    private static final int RENEWAL_GRACE_DAYS = 3;
     /** Prefix in billing_events for payment ids whose money went back. */
     private static final String REFUNDED = "refunded:";
     private static final HttpClient HTTP = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10)).build();
@@ -116,11 +117,11 @@ public class BillingService {
     }
 
     static boolean grantsAccess(Purchase p, OffsetDateTime now) {
-        return switch (p.status()) {
-            case "active" -> p.lifetime() || p.currentPeriodEnd() == null || p.currentPeriodEnd().isAfter(now);
-            case "past_due" -> p.currentPeriodEnd() == null || p.currentPeriodEnd().isAfter(now);
-            default -> false;
-        };
+        if (!p.status().equals("active") && !p.status().equals("past_due")) return false;
+        if (p.lifetime() || p.currentPeriodEnd() == null) return true;
+        // The renewal event comes after the billing date, up to three days for UPI. Store dates already include grace.
+        boolean renewing = p.provider().equals("DODO") && p.status().equals("active") && !p.cancelAtPeriodEnd();
+        return p.currentPeriodEnd().plusDays(renewing ? RENEWAL_GRACE_DAYS : 0).isAfter(now);
     }
 
     /** The purchase that decides access: lifetime, then the longest paid one, then one the user can still repair. */

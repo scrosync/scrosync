@@ -420,6 +420,17 @@ class BillingTest extends ApiTest {
     }
 
     @Test
+    void aWebRenewalHasThreeDaysToArrive() throws Exception {
+        var user = new Buyer();
+        DodoTime now = DodoTime.now();
+        user.dodo("subscription.active", user.subscription("m", "pdt_monthly", now.minusSeconds(2 * 86_400)), now);
+        assertThat(user.status().get("state").asString()).isEqualTo("ACTIVE");
+        assertThat(call("GET", "/api/v1/sync/pull?sinceRev=0&limit=10", user.access, null).status()).isEqualTo(200);
+        user.dodo("subscription.updated", user.subscription("m", "pdt_monthly", now.minusSeconds(4 * 86_400)), now.plusSeconds(1));
+        assertThat(user.status().get("state").asString()).isEqualTo("EXPIRED");
+    }
+
+    @Test
     void manyCheckoutsAtOnceDoNotExhaustTheDatabasePool() throws Exception {
         var user = new Buyer();
         try (var pool = Executors.newFixedThreadPool(30)) {
