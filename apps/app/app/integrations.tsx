@@ -18,7 +18,7 @@ const pretty = (type: string) => type.charAt(0) + type.slice(1).toLowerCase();
 const TokenInfo = z.array(z.object({ id: z.string(), scope: z.string(), label: z.string().nullish(), revoked: z.boolean(), lastUsedAt: z.string().nullish() }));
 const Created = z.object({ id: z.string(), scope: z.enum(SCOPES), token: z.string() });
 const Connection = z.object({ id: z.string(), type: z.string(), baseUrl: z.string().nullish(), syncDirection: z.string(), lastSyncedAt: z.string().nullish(), status: z.string().nullish() });
-const Report = z.object({ imported: z.number(), exported: z.number(), skipped: z.number() });
+const Report = z.object({ imported: z.number(), exported: z.number(), skipped: z.number(), status: z.string() });
 
 export default function Integrations() {
   const s = useServices();
@@ -65,8 +65,8 @@ export default function Integrations() {
     run(async () => {
       const r = await s.api.request('POST', `/api/v1/integrations/servers/${id}/sync`, undefined, Report);
       await s.sync();
-      setMsg(`Imported ${r.imported}, pushed ${r.exported}, skipped ${r.skipped}.`);
       await load();
+      setMsg(r.status === 'NEEDS_REAUTH' ? 'This service signed you out. Connect it again to keep syncing.' : `Imported ${r.imported}, pushed ${r.exported}, skipped ${r.skipped}.`);
     });
   const removeServer = (id: string) =>
     run(async () => {
@@ -74,16 +74,26 @@ export default function Integrations() {
       await s.api.request('DELETE', `/api/v1/integrations/servers/${id}`);
       await load();
     });
+  const connectTracker = (type: string) =>
+    run(async () => {
+      const r = await s.api.request('POST', `/api/v1/integrations/trackers/${type}/start`, undefined, z.object({ userCode: z.string().nullish(), verificationUrl: z.string(), deviceCode: z.string().nullish() }));
+      setTracker({ type, ...r, token: '' });
+      await Linking.openURL(r.verificationUrl);
+    });
   const statusOf = (c: z.infer<typeof Connection>) =>
-    `${DIR_LABEL[c.syncDirection] ?? c.syncDirection}${c.lastSyncedAt ? ` · synced ${new Date(c.lastSyncedAt).toLocaleString()}` : ''}${c.status === 'ERROR' ? ' · last sync failed' : ''}`;
+    c.status === 'NEEDS_REAUTH' ? `Signed out. ${c.type in TRACKER_NAME ? 'Reconnect to keep syncing.' : 'Remove it, then add it again.'}` : `${DIR_LABEL[c.syncDirection] ?? c.syncDirection}${c.lastSyncedAt ? ` · synced ${new Date(c.lastSyncedAt).toLocaleString()}` : ''}${c.status === 'ERROR' ? ' · last sync failed' : ''}`;
   const serverActions = (c: z.infer<typeof Connection>) => (
     <Row className="gap-2">
-      <Button size="sm" kind="outline" label="Sync now" onPress={() => void syncServer(c.id)} />
+      {c.status === 'NEEDS_REAUTH' && c.type in TRACKER_NAME ? (
+        <Button size="sm" label="Reconnect" onPress={() => void connectTracker(c.type)} />
+      ) : (
+        <Button size="sm" kind="outline" label="Sync now" onPress={() => void syncServer(c.id)} />
+      )}
       <Button size="sm" kind="outline" label="Remove" onPress={() => void removeServer(c.id)} />
     </Row>
   );
 
-  const mediaServers = servers.filter((c) => c.type !== 'STREMIO');
+  const mediaServers = servers.filter((c) => c.type !== 'STREMIO' && !(c.type in TRACKER_NAME));
   const stremioServers = servers.filter((c) => c.type === 'STREMIO');
 
   return (
@@ -177,22 +187,20 @@ export default function Integrations() {
         <Txt variant="sub" tone="muted">Syncs watch history and episode progress both ways with Trakt, SIMKL or AniList. Off in Strict E2EE.</Txt>
       </View>
       <Card padded={false}>
-        {['TRAKT', 'SIMKL', 'ANILIST'].map((type, i) => (
-          <Fragment key={type}>
-            {i ? <Divider inset={58} /> : null}
-            <ListRow
-              icon="external-link"
-              title={TRACKER_NAME[type] ?? type}
-              right={
-                <Button size="sm" kind="outline" label="Connect" accessibilityLabel={`Connect ${TRACKER_NAME[type] ?? type}`} onPress={() => void run(async () => {
-                  const r = await s.api.request('POST', `/api/v1/integrations/trackers/${type}/start`, undefined, z.object({ userCode: z.string().nullish(), verificationUrl: z.string(), deviceCode: z.string().nullish() }));
-                  setTracker({ type, ...r, token: '' });
-                  await Linking.openURL(r.verificationUrl);
-                })} />
-              }
-            />
-          </Fragment>
-        ))}
+        {Object.entries(TRACKER_NAME).map(([type, name], i) => {
+          const c = servers.find((x) => x.type === type);
+          return (
+            <Fragment key={type}>
+              {i ? <Divider inset={58} /> : null}
+              <ListRow
+                icon="external-link"
+                title={name}
+                sub={c ? statusOf(c) : null}
+                right={c ? serverActions(c) : <Button size="sm" kind="outline" label="Connect" accessibilityLabel={`Connect ${name}`} onPress={() => void connectTracker(type)} />}
+              />
+            </Fragment>
+          );
+        })}
       </Card>
       {tracker ? (
         <Card>

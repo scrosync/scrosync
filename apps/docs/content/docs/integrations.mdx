@@ -8,7 +8,8 @@ description: "Scoped tokens, Stremio, Jellyfin, Emby, Plex, mpv, Kodi, trackers 
 All integration URLs carry a **scoped integration token** (You → Integrations, or `POST /api/v1/tokens`).
 A token works for exactly one scope (`STREMIO_ADDON`, `WEBHOOK_JELLYFIN`, `WEBHOOK_PLEX`, `WEBHOOK_EMBY`,
 `SCROBBLE_API`) and can be revoked without touching your password. In **Strict E2EE** mode the server cannot read
-your library, so the Stremio addon, webhooks, scrobble API and server connectors are disabled.
+your library, so the Stremio addon, webhooks, scrobble API and server connectors are disabled. Media servers, Stremio
+and trackers cannot be connected in that mode, and switching to it removes the ones you have.
 
 Plays follow the same rules everywhere: a stop at ≥ 80 % counts as watched, reports of the same title within
 5 minutes are one play, and progress pings that moved < 5 % are dropped.
@@ -49,7 +50,8 @@ Webhook plugin → *Generic Destination*:
 `?user=` keeps other household members out. Server connector (You → Integrations → Jellyfin): base URL,
 an API key, your Jellyfin user id, and a direction (`INBOUND`, `OUTBOUND`, `TWO_WAY`; defaults to `TWO_WAY`).
 Inbound sync imports played items and episode resume positions. Outbound sync marks played (and clears the resume
-point), marks unplayed, and advances episode resume positions. Webhook echoes are ignored for 2 minutes and connector
+point), marks unplayed, and advances episode resume positions. Played items get the time you watched them, not the time
+of the sync. Webhook echoes are ignored for 2 minutes and connector
 push records ignore the server's later copy of the same change, so a pushed play is never counted twice.
 Episode-level conflict rule: when different media servers report different watched timestamps, the latest timestamp
 wins; an older server play never creates another play. Explicit unwatch/manual override still beats older plays.
@@ -75,7 +77,8 @@ Resume / Stop / Watched (use the matching `event` value):
  "season":"{season_num}","episode":"{episode_num}","progress":"{progress_percent}","user":"{username}"}
 ```
 
-The server connector signs in with a Plex PIN (You → Integrations → Plex) and needs your server's URL.
+The server connector signs in with a Plex PIN (You → Integrations → Plex) and needs your server's URL. Plex has no way
+to set a watch date, so titles ScroSync marks as played get the time of the sync there.
 
 ## mpv and Kodi
 
@@ -92,14 +95,20 @@ You → Integrations → Trackers. Trakt and SIMKL use a device code (enter it o
 it*); AniList opens its authorize page and you paste the token it shows. Tokens are stored encrypted. New connections
 default to `TWO_WAY`; the background worker syncs them with the other connections.
 
-- **Trakt:** pulls `/sync/history` (latest watched timestamp per movie/episode) and `/sync/playback` episode
-  progress; pushes new completed plays to `/sync/history` and episode resume points to `/scrobble/pause`.
+Each account has one connection per tracker. To use another Trakt, SIMKL or AniList account, remove the connection
+first, then connect again. ScroSync remembers which plays a tracker has, so a play that arrives late (an old play from
+an import, or one from while the tracker was down) is still sent, and only once. When a tracker ends your sign-in, the
+connection shows **Reconnect**; nothing is lost in the meantime.
+
+- **Trakt:** pulls `/sync/history` (latest watched timestamp per movie/episode) when it changed and once a day, and
+  `/sync/playback` episode progress; pushes new completed plays to `/sync/history` and episode resume points to
+  `/scrobble/pause`. The sign-in renews itself. Connections made before this existed ask you to reconnect once.
 - **SIMKL:** checks `/sync/activities` first, then pulls `/sync/all-items` with `date_from` (initial full library
   once, then incremental via the stored cursor), per-episode watched timestamps and `/sync/playback/episodes`;
   pushes `/sync/history` and `/scrobble/pause`.
 - **AniList:** pulls `MediaListCollection` progress and maps episodes 1..progress through an exact English/romaji
-  title match into cached TMDB episode coordinates; pushes episode progress. AniList has no per-episode timestamp, so
-  imports fill gaps only and never move an existing timestamp.
+  title match into cached TMDB episode coordinates; pushes episode progress, and never lowers the number AniList
+  has. AniList has no per-episode timestamp, so imports fill gaps only and never move an existing timestamp.
 
 Not available in Strict E2EE mode, because the server cannot see your history there. Each needs its client id in the
 server environment. Trakt/SIMKL histories that lack a matching TMDB/IMDB/TVDB id are skipped, not guessed.
@@ -125,13 +134,20 @@ Titles are matched with the same resolver as streaming services; weak matches go
 
 Connections default to two-way (`TWO_WAY`). The server worker reruns due connections periodically
 (`SCROSYNC_INTEGRATION_SYNC_INTERVAL_MS`, default 900000 = 15 minutes; `0` disables; CORE-only processes skip it),
-so changes flow both ways without opening the app. Manual **Sync now** also runs immediately. Hosted expired accounts
-skip scheduled syncs.
+so changes flow both ways without opening the app. Manual **Sync now** also runs immediately. A connection runs one sync
+at a time, so **Sync now** during a sync says that it is already running. Up to four accounts sync at once, the longest
+wait first. A service that does not answer for 60 seconds, or sends too much data, fails its own sync only. Hosted
+expired accounts skip scheduled syncs.
+
+Media servers on a home network address work on your own server. The hosted service refuses private and local addresses,
+because it could not reach your network; there, use the webhook instead, or give the media server a public address. If you
+run a server for other people, `SCROSYNC_BLOCK_PRIVATE_ADDRESSES=true` keeps their connections out of your network.
 
 | Variable | Purpose |
 | --- | --- |
 | `SCROSYNC_INTEGRATION_SYNC_INTERVAL_MS` | Background sync interval in milliseconds (default 900000; 0 disables). |
-| `SCROSYNC_TRAKT_CLIENT_ID`, `SCROSYNC_TRAKT_CLIENT_SECRET` | Turns on Trakt. Create an app at trakt.tv/oauth/applications. |
+| `SCROSYNC_BLOCK_PRIVATE_ADDRESSES` | `true` refuses media servers on private or local addresses (default `false`). |
+| `SCROSYNC_TRAKT_CLIENT_ID`, `SCROSYNC_TRAKT_CLIENT_SECRET` | Turns on Trakt. Create an app at trakt.tv/oauth/applications with the redirect URI `urn:ietf:wg:oauth:2.0:oob`. |
 | `SCROSYNC_SIMKL_CLIENT_ID` | Turns on SIMKL. |
 | `SCROSYNC_ANILIST_CLIENT_ID` | Turns on AniList (implicit grant). |
 
