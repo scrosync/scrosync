@@ -8,6 +8,7 @@ import { syncMetadataKeys } from './metadataKeys';
 import { ensureMetadata, type Services } from './services';
 import { syncSecrets } from './secretsSync';
 import { registerBackgroundSync } from './background';
+import { createSyncQueue } from './syncQueue';
 
 interface AppServices extends Services {
   signedIn: boolean;
@@ -19,6 +20,14 @@ interface AppServices extends Services {
   lastError: { code: string; text: string } | null;
 }
 
+async function syncAll(s: Services): Promise<void> {
+  await s.engine.sync();
+  await maintainLocalCache(s).catch(() => undefined);
+  await syncMetadataKeys(s).catch(() => undefined);
+  await syncSecrets(s).catch(() => undefined);
+  await ensureMetadata(s);
+}
+
 const Ctx = createContext<AppServices | null>(null);
 
 export function ServicesProvider({ children }: { children: ReactNode }) {
@@ -26,7 +35,7 @@ export function ServicesProvider({ children }: { children: ReactNode }) {
   const [signedIn, setSignedIn] = useState(false);
   const [syncing, setSyncing] = useState(false);
   const [lastError, setLastError] = useState<AppServices['lastError']>(null);
-  const busy = useRef(false);
+  const queue = useRef<ReturnType<typeof createSyncQueue> | null>(null);
 
   const load = useCallback(async () => {
     const s = await openServices(() => setSignedIn(false));
@@ -42,45 +51,42 @@ export function ServicesProvider({ children }: { children: ReactNode }) {
     void load();
   }, [load]);
 
-  const sync = useCallback(async () => {
-    if (!services || busy.current) return;
-    busy.current = true;
-    setSyncing(true);
-    try {
-      await services.engine.sync();
-      await maintainLocalCache(services).catch(() => undefined);
-      await syncMetadataKeys(services).catch(() => undefined);
-      await syncSecrets(services).catch(() => undefined);
-      await ensureMetadata(services);
-      setLastError(null);
-    } catch (e) {
-      setLastError({ code: errorCode(e), text: errorText(e) });
-      await services.store.setMeta('lastSyncError', errorCode(e));
-    } finally {
-      busy.current = false;
-      setSyncing(false);
-    }
-  }, [services]);
-
   // Sync on launch, on foreground, and a few seconds after local writes.
   useEffect(() => {
     if (!services || !signedIn) return;
-    void sync();
+    let current = true; // a sync that outlives its session must not report into the next one
+    const next = createSyncQueue(
+      async () => {
+        setSyncing(true);
+        try {
+          await syncAll(services);
+          if (current) setLastError(null);
+          return null;
+        } catch (e) {
+          const code = errorCode(e);
+          if (current) setLastError({ code, text: errorText(e) });
+          await services.store.setMeta('lastSyncError', code).catch(() => undefined); // not when the session ended
+          return code;
+        } finally {
+          if (current) setSyncing(false);
+        }
+      },
+      () => services.store.outboxSize(),
+    );
+    queue.current = next;
+    void next.now();
     void registerBackgroundSync().catch(() => undefined);
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const unsub = services.store.subscribe(() => {
-      clearTimeout(timer);
-      timer = setTimeout(async () => {
-        if ((await services.store.outboxSize()) > 0) void sync();
-      }, 3000);
-    });
-    const app = AppState.addEventListener('change', (state) => state === 'active' && void sync());
+    const unsub = services.store.subscribe(next.changed);
+    const app = AppState.addEventListener('change', (state) => state === 'active' && void next.now());
     return () => {
+      current = false;
+      setSyncing(false);
+      next.close();
       unsub();
       app.remove();
-      clearTimeout(timer);
     };
-  }, [services, signedIn, sync]);
+  }, [services, signedIn]);
+  const sync = useCallback(async () => await queue.current?.now(), []);
 
   if (!services) return null;
   const value: AppServices = {
