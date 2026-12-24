@@ -49,10 +49,14 @@ class SecurityConfig {
                 .build();
     }
 
-    /** Scrobble bearer tokens are usually integration tokens, not JWTs; the controller checks both. */
+    /**
+     * Scrobble bearer tokens are usually integration tokens, not JWTs; the controller checks both.
+     * /auth endpoints never need the access token, and an expired one must not stop refresh or sign-out.
+     */
     private static BearerTokenResolver bearerResolver() {
         var standard = new DefaultBearerTokenResolver();
-        return request -> request.getRequestURI().startsWith("/api/v1/scrobble/") ? null : standard.resolve(request);
+        return request -> request.getServletPath().startsWith("/api/v1/scrobble/") || request.getServletPath().startsWith("/api/v1/auth/")
+                ? null : standard.resolve(request);
     }
 
     /** Only needed when the web app is served from another origin (Expo dev server). Production serves it same-origin. */

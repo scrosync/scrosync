@@ -4,15 +4,22 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import com.scrosync.auth.IntegrationTokenService;
 import com.scrosync.auth.IntegrationTokenService.Scope;
+import java.time.Instant;
 import java.util.Map;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.security.oauth2.jwt.JwtClaimsSet;
+import org.springframework.security.oauth2.jwt.JwtEncoder;
+import org.springframework.security.oauth2.jwt.JwtEncoderParameters;
 
 class AuthFlowTest extends ApiTest {
 
     @Autowired
     IntegrationTokenService tokens;
+
+    @Autowired
+    JwtEncoder jwt;
 
     Res refresh(String refreshToken) throws Exception {
         return call("POST", "/api/v1/auth/refresh", null, Map.of("refreshToken", refreshToken));
@@ -47,6 +54,21 @@ class AuthFlowTest extends ApiTest {
         var login = call("POST", "/api/v1/auth/login", null, Map.of("email", email, "password", PASSWORD));
         assertThat(login.status()).isEqualTo(200);
         assertThat(refresh(login.body().get("refreshToken").asString()).status()).isEqualTo(200);
+    }
+
+    @Test
+    void anExpiredAccessTokenStopsNeitherRefreshNorSignOut() throws Exception {
+        var session = register(email());
+        var claims = JwtClaimsSet.builder().issuer("scrosync").subject(session.get("userId").asString())
+                .issuedAt(Instant.now().minusSeconds(1200)).expiresAt(Instant.now().minusSeconds(300)).build();
+        String expired = jwt.encode(JwtEncoderParameters.from(claims)).getTokenValue();
+        assertThat(call("GET", "/api/v1/tokens", expired, null).status()).isEqualTo(401);
+
+        var refreshed = call("POST", "/api/v1/auth/refresh", expired, Map.of("refreshToken", session.get("refreshToken").asString()));
+        assertThat(refreshed.status()).isEqualTo(200);
+        String next = refreshed.body().get("refreshToken").asString();
+        assertThat(call("POST", "/api/v1/auth/logout", expired, Map.of("refreshToken", next)).status()).isEqualTo(204);
+        assertThat(refresh(next).status()).isEqualTo(401);
     }
 
     @Test
