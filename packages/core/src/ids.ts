@@ -4,10 +4,15 @@ import type { MediaType } from './schemas';
 
 export const sha256Hex = (s: string): string => bytesToHex(sha256(utf8ToBytes(s)));
 
+/** Building a formatter costs far more than using one. */
+const formatters = new Map<string, Intl.DateTimeFormat>();
+
 /** YYYY-MM-DD of an instant in the user's timezone. */
 export function localDateBucket(at: Date | string | number, timeZone: string): string {
+  let format = formatters.get(timeZone);
   // en-CA formats as YYYY-MM-DD.
-  return new Intl.DateTimeFormat('en-CA', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(at));
+  if (!format) formatters.set(timeZone, (format = new Intl.DateTimeFormat('en-CA', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' })));
+  return format.format(new Date(at));
 }
 
 /**
