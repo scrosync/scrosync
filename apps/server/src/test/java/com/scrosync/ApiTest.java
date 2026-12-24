@@ -2,6 +2,10 @@ package com.scrosync;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpHeaders;
@@ -11,10 +15,13 @@ import java.net.http.HttpResponse.BodyHandlers;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.Callable;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
@@ -93,6 +100,26 @@ abstract class ApiTest {
         var r = call("POST", "/api/v1/tokens", access, Map.of("scope", scope, "label", "test"));
         assertThat(r.status()).isEqualTo(201);
         return r.body().get("token").asString();
+    }
+
+    /** How many SQL statements the server runs during the action. */
+    static long queries(Callable<?> action) throws Exception {
+        var log = (Logger) LoggerFactory.getLogger(JdbcTemplate.class);
+        var seen = new ListAppender<ILoggingEvent>();
+        seen.start();
+        log.addAppender(seen);
+        log.setLevel(Level.DEBUG);
+        try {
+            action.call();
+        } finally {
+            log.setLevel(null);
+            log.detachAppender(seen);
+        }
+        return seen.list.stream().filter(e -> e.getFormattedMessage().startsWith("Executing prepared SQL statement")).count();
+    }
+
+    UUID userId(String access) throws Exception {
+        return UUID.fromString(call("GET", "/api/v1/account", access, null).body().get("id").asString());
     }
 
     JsonNode state(String access, String key) throws Exception {

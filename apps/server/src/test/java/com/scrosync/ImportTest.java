@@ -1,0 +1,126 @@
+package com.scrosync;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import com.scrosync.sync.ScrobbleService;
+import com.scrosync.sync.ScrobbleService.Action;
+import com.scrosync.sync.ScrobbleService.Result;
+import com.scrosync.sync.ScrobbleService.Scrobble;
+import java.time.Instant;
+import java.time.OffsetDateTime;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import tools.jackson.databind.JsonNode;
+
+/** What connectors hand to ScrobbleService.apply on every sync. */
+class ImportTest extends ApiTest {
+
+    private static final OffsetDateTime NOVEMBER = OffsetDateTime.parse("2026-11-01T10:00:00Z");
+
+    @Autowired
+    ScrobbleService scrobbles;
+
+    @Test
+    void largeImportsStayPageableAndARepeatWritesNothing() throws Exception {
+        String access = accessToken();
+        UUID user = userId(access);
+        // As Jellyfin sends it: seven fractional digits.
+        var played = OffsetDateTime.parse("2026-11-01T10:00:00.1234567Z");
+        List<Scrobble> library = new ArrayList<>();
+        for (int i = 1; i <= 250; i++) library.add(play("jellyfin", "movie:tmdb:" + i, played.plusHours(i)));
+        for (int i = 1; i <= 250; i++) library.add(play("jellyfin", "show:tmdb:7:s1:e" + i, played.plusHours(i)));
+        library.add(new Scrobble("plex", "movie:tmdb:901", Action.WATCHED, 100.0, null, "No date", "unknown"));
+        library.add(new Scrobble("plex", "show:tmdb:8:s1:e1", Action.PAUSE, 40.0, null, "No date", "unknown"));
+        library.add(new Scrobble("jellyfin", "show:tmdb:8:s1:e2", Action.PAUSE, 60.0, played, "Resume", "exact"));
+
+        assertThat(scrobbles.apply(user, library)).hasSize(503).extracting(Result::status).containsOnly("RECORDED");
+        assertThat(state(access, "movie:tmdb:250").get("playCount").asInt()).isEqualTo(1);
+
+        // Other devices read it page by page; the page limit is 500 and one revision is never split.
+        long since = 0;
+        int rows = 0;
+        for (boolean more = true; more;) {
+            var page = call("GET", "/api/v1/sync/pull?limit=500&sinceRev=" + since, access, null).body();
+            int size = page.get("watchEvents").size() + page.get("mediaStates").size();
+            assertThat(size).isLessThanOrEqualTo(600);
+            rows += size;
+            since = page.get("toRev").asLong();
+            more = page.get("hasMore").asBoolean();
+        }
+        assertThat(rows).isEqualTo(2 * 503);
+
+        // The viewer started that resume point again from the beginning: worth one write, not one per sync.
+        library.set(502, new Scrobble("jellyfin", "show:tmdb:8:s1:e2", Action.PAUSE, 10.0, played.plusHours(1), "Resume", "exact"));
+        library.set(501, new Scrobble("plex", "show:tmdb:8:s1:e1", Action.PAUSE, 10.0, null, "No date", "unknown"));
+        scrobbles.apply(user, library);
+        long rev = rev(access);
+        // Undated resume points have no time to compare, so their age must not matter either.
+        db.sql("UPDATE watch_events SET watched_at = watched_at - interval '3 days' WHERE user_id = :user AND timestamp_precision = 'unknown'").param("user", user).update();
+        List<Result> again = new ArrayList<>();
+        assertThat(queries(() -> again.addAll(scrobbles.apply(user, library)))).isLessThanOrEqualTo(5);
+        assertThat(again).hasSize(503).extracting(Result::status).doesNotContain("RECORDED");
+        assertThat(rev(access)).isEqualTo(rev);
+    }
+
+    @Test
+    void oneBatchCanReportATitleTwice() throws Exception {
+        String access = accessToken();
+        UUID user = userId(access);
+        // The same film in two libraries of one server, and a second viewing.
+        var results = scrobbles.apply(user, List.of(play("plex", "movie:tmdb:1", NOVEMBER), play("plex", "movie:tmdb:1", NOVEMBER.plusSeconds(5)),
+                play("plex", "movie:tmdb:1", NOVEMBER.plusDays(2))));
+        assertThat(results).extracting(Result::status).containsExactly("RECORDED", "DEDUPED", "RECORDED");
+        assertThat(state(access, "movie:tmdb:1").get("playCount").asInt()).isEqualTo(2);
+    }
+
+    @Test
+    void aKnownPlayStillClosesTheOpenSessionOfItsSource() throws Exception {
+        String access = accessToken();
+        UUID user = userId(access);
+        var known = play("plex", "movie:tmdb:1", NOVEMBER);
+        scrobbles.apply(user, List.of(known));
+        scrobbles.scrobble(user, Scrobble.live("plex", "movie:tmdb:1", Action.START, 5.0, null));
+        scrobbles.scrobble(user, Scrobble.live("kodi", "movie:tmdb:1", Action.START, 5.0, null));
+
+        assertThat(scrobbles.apply(user, List.of(known)).getFirst().status()).isEqualTo("DEDUPED");
+        assertThat(openSessions(access)).containsExactly("kodi");
+        assertThat(state(access, "movie:tmdb:1").get("playCount").asInt()).isEqualTo(1);
+    }
+
+    private static Scrobble play(String source, String key, OffsetDateTime at) {
+        return new Scrobble(source, key, Action.WATCHED, 100.0, at, "Title", "exact");
+    }
+
+    private long rev(String access) throws Exception {
+        return pullAll(access).get("currentRev").asLong();
+    }
+
+    /** What the app sends for "unwatch": every play of the title removed, the title pinned unwatched. */
+    private void unwatch(String access, String... keys) throws Exception {
+        String now = Instant.now().toString();
+        List<Map<String, Object>> events = new ArrayList<>(), states = new ArrayList<>();
+        for (String key : keys) {
+            for (JsonNode e : pullAll(access).get("watchEvents")) {
+                if (!key.equals(e.get("canonicalKey").asString())) continue;
+                var gone = new HashMap<String, Object>(Map.of("deleted", true, "updatedAt", now));
+                for (String f : List.of("clientEventId", "canonicalKey", "provider", "status", "watchedAt", "timestampPrecision")) gone.put(f, e.get(f).asString());
+                events.add(gone);
+            }
+            states.add(Map.of("canonicalKey", key, "playCount", 0, "maxProgressPct", 0, "manualOverrideAt", now, "updatedAt", now));
+        }
+        push(access, Map.of("deviceId", "phone", "watchEvents", events, "mediaStates", states));
+    }
+
+    private List<String> openSessions(String access) throws Exception {
+        List<String> out = new ArrayList<>();
+        for (JsonNode e : pullAll(access).get("watchEvents")) {
+            if (e.get("status").asString().equals("in_progress") && !e.get("deleted").asBoolean()) out.add(e.get("provider").asString());
+        }
+        return out;
+    }
+}
