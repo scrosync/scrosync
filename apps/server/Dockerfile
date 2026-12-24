@@ -1,8 +1,8 @@
 # Production image: GraalVM native executable only, on Google distroless (no JDK, no shell).
 # Build needs ~6-8 GB RAM for native-image; final image is small and starts fast.
 FROM ghcr.io/graalvm/native-image-community:25@sha256:0d936f32bb8acb5bc60c41b33e05f064d7a6aaf36b726538296c54949bd4a3c0 AS build
-ARG GRADLE_VERSION=9.9.2
-ARG GRADLE_SHA256=971fcd7150ca4ba04852c0b2ca0d2d0ab9468e14b03473eab19528809914c76b
+ARG GRADLE_VERSION=9.9.4
+ARG GRADLE_SHA256=b2e9488498a2495d12f499d55c9a16fc48b1961ef051d384e13276e333de9f9b
 WORKDIR /src
 # Fetch Gradle via curl (the wrapper downloader fails in some build-container networks after redirects).
 RUN curl -fsSL -o /tmp/gradle.zip "https://services.gradle.org/distributions/gradle-${GRADLE_VERSION}-bin.zip" \
