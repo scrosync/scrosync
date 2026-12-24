@@ -3,9 +3,12 @@ package com.scrosync.catalog;
 import com.scrosync.ApiException;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.stream.Collectors;
 import org.springframework.aot.hint.annotation.RegisterReflectionForBinding;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.simple.JdbcClient;
@@ -49,18 +52,25 @@ public class MetadataService {
     }
 
     public Optional<Metadata> get(UUID user, int tmdbId, String mediaType) {
+        return Optional.ofNullable(getAll(user, List.of(tmdbId), mediaType).get(tmdbId));
+    }
+
+    /** What this user's clients have synced for these titles, by TMDB id; titles without metadata are missing. */
+    public Map<Integer, Metadata> getAll(UUID user, Collection<Integer> tmdbIds, String mediaType) {
+        if (tmdbIds.isEmpty()) return Map.of();
         return db.sql("""
                 SELECT tmdb_id, media_type, imdb_id, tvdb_id, title, poster_path, runtime_mins, release_date::text AS release_date,
                        genres_json::text AS genres_json, seasons_json::text AS seasons_json, next_episode_json::text AS next_episode_json, refreshed_at
                 FROM media_metadata_cache
-                WHERE user_id = :user AND tmdb_id = :id AND media_type = :type
+                WHERE user_id = :user AND tmdb_id = ANY(:ids) AND media_type = :type
                   AND refreshed_at > now() - CAST(:maxAge AS interval)
-                """).param("user", user).param("id", tmdbId).param("type", mediaType).param("maxAge", CACHE_MAX_AGE)
+                """).param("user", user).param("ids", tmdbIds.toArray(Integer[]::new)).param("type", mediaType).param("maxAge", CACHE_MAX_AGE)
                 .query((rs, row) -> new Row(rs.getInt("tmdb_id"), rs.getString("media_type"), rs.getString("imdb_id"),
                         rs.getObject("tvdb_id", Integer.class), rs.getString("title"), rs.getString("poster_path"),
                         rs.getObject("runtime_mins", Integer.class), rs.getString("release_date"), rs.getString("genres_json"),
                         rs.getString("seasons_json"), rs.getString("next_episode_json"),
-                        rs.getObject("refreshed_at", OffsetDateTime.class))).optional().map(this::toMetadata);
+                        rs.getObject("refreshed_at", OffsetDateTime.class))).list().stream()
+                .collect(Collectors.toMap(Row::tmdbId, this::toMetadata));
     }
 
     /** Stores metadata this user's client already fetched. Never for Strict E2EE: a device that missed the switch may still push. */
