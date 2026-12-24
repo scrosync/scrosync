@@ -1,12 +1,13 @@
 import { useEffect, useState } from 'react';
 import { Linking, Pressable, View } from 'react-native';
-import { Stack, useLocalSearchParams } from 'expo-router';
+import { Redirect, Stack, useLocalSearchParams } from 'expo-router';
 import { parseCanonicalKey, showProgress, type EpisodeMeta } from '@scrosync/core';
 import { Button, Card, Chip, Chips, Divider, Field, Icon, type IconName, ListRow, Loading, PosterHero, Progress, Row, Screen, Section, Sheet, Still, Txt, useTheme, useToast } from '@/components/ui';
 import { EpisodeSheet } from '@/components/title/EpisodeSheet';
 import { OpenInButton } from '@/components/title/OpenInButton';
 import { Facts, PeopleRow, money, useTitleDetails } from '@/components/title/details';
 import { cn } from '@/lib/cn';
+import { errorText } from '@/lib/errors';
 import { STATUS_LABEL, idsOf, shareTitle, stremioUrl, titleOf } from '@/lib/media';
 import { refreshMetadata } from '@/storage/metadata';
 import { today, useLibrary, useServices } from '@/storage/ServicesProvider';
@@ -14,6 +15,8 @@ import { today, useLibrary, useServices } from '@/storage/ServicesProvider';
 export default function Item() {
   const { key } = useLocalSearchParams<{ key: string }>();
   const s = useServices();
+  // Only on opening: a session that ends later must not throw away a note being written.
+  const [signedOut] = useState(!s.signedIn);
   const data = useLibrary();
   const t = useTheme();
   const [notes, setNotes] = useState<string | null>(null);
@@ -34,6 +37,7 @@ export default function Item() {
   const m = data?.meta.get(key);
   const details = useTitleDetails(m?.tmdbId, m?.mediaType);
 
+  if (signedOut) return <Redirect href="/login" />;
   if (!data) return <Loading />;
   if (!parsed) return <Txt>Unknown item {key}</Txt>;
   const meta = data.meta.get(key);
@@ -299,8 +303,12 @@ export default function Item() {
             kind="secondary"
             label="Save notes"
             onPress={async () => {
-              await s.library.update(key, { notes });
-              setNotes(null);
+              try {
+                await s.library.update(key, { notes });
+                setNotes(null);
+              } catch (e) {
+                toast({ message: `Note not saved. ${errorText(e)}` });
+              }
             }}
           />
         ) : null}
