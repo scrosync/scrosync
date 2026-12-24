@@ -17,7 +17,7 @@ const pretty = (type: string) => type.charAt(0) + type.slice(1).toLowerCase();
 
 const TokenInfo = z.array(z.object({ id: z.string(), scope: z.string(), label: z.string().nullish(), revoked: z.boolean(), lastUsedAt: z.string().nullish() }));
 const Created = z.object({ id: z.string(), scope: z.enum(SCOPES), token: z.string() });
-const Connection = z.object({ id: z.string(), type: z.string(), baseUrl: z.string().nullish(), syncDirection: z.string(), lastSyncedAt: z.string().nullish(), status: z.string().nullish() });
+const Connection = z.object({ id: z.string(), type: z.string(), baseUrl: z.string().nullish(), externalUserId: z.string().nullish(), syncDirection: z.string(), lastSyncedAt: z.string().nullish(), status: z.string().nullish() });
 const Report = z.object({ imported: z.number(), exported: z.number(), skipped: z.number(), status: z.string() });
 
 export default function Integrations() {
@@ -81,17 +81,26 @@ export default function Integrations() {
       await Linking.openURL(r.verificationUrl);
     });
   const statusOf = (c: z.infer<typeof Connection>) =>
-    c.status === 'NEEDS_REAUTH' ? `Signed out. ${c.type in TRACKER_NAME ? 'Reconnect to keep syncing.' : 'Remove it, then add it again.'}` : `${DIR_LABEL[c.syncDirection] ?? c.syncDirection}${c.lastSyncedAt ? ` · synced ${new Date(c.lastSyncedAt).toLocaleString()}` : ''}${c.status === 'ERROR' ? ' · last sync failed' : ''}`;
-  const serverActions = (c: z.infer<typeof Connection>) => (
-    <Row className="gap-2">
-      {c.status === 'NEEDS_REAUTH' && c.type in TRACKER_NAME ? (
-        <Button size="sm" label="Reconnect" onPress={() => void connectTracker(c.type)} />
-      ) : (
-        <Button size="sm" kind="outline" label="Sync now" onPress={() => void syncServer(c.id)} />
-      )}
-      <Button size="sm" kind="outline" label="Remove" onPress={() => void removeServer(c.id)} />
-    </Row>
-  );
+    c.status === 'NEEDS_REAUTH' ? 'Signed out. Reconnect to keep syncing.' : `${DIR_LABEL[c.syncDirection] ?? c.syncDirection}${c.lastSyncedAt ? ` · synced ${new Date(c.lastSyncedAt).toLocaleString()}` : ''}${c.status === 'ERROR' ? ' · last sync failed' : ''}`;
+  // Connecting the same server again replaces its sign-in and keeps the record of what was already sent there.
+  const reconnect = (c: z.infer<typeof Connection>) => {
+    if (c.type in TRACKER_NAME) return void connectTracker(c.type);
+    setForm({ type: c.type, baseUrl: c.baseUrl ?? '', token: '', externalUserId: c.externalUserId ?? '', syncDirection: c.syncDirection });
+    setShowForm(true);
+  };
+  const serverActions = (c: z.infer<typeof Connection>) => {
+    const name = TRACKER_NAME[c.type] ?? `${pretty(c.type)}${c.baseUrl ? ` ${c.baseUrl}` : ''}`;
+    return (
+      <Row className="gap-2">
+        {c.status === 'NEEDS_REAUTH' ? (
+          <Button size="sm" label="Reconnect" accessibilityLabel={`Reconnect ${name}`} onPress={() => reconnect(c)} />
+        ) : (
+          <Button size="sm" kind="outline" label="Sync now" accessibilityLabel={`Sync ${name} now`} onPress={() => void syncServer(c.id)} />
+        )}
+        <Button size="sm" kind="outline" label="Remove" accessibilityLabel={`Remove ${name}`} onPress={() => void removeServer(c.id)} />
+      </Row>
+    );
+  };
 
   const mediaServers = servers.filter((c) => c.type !== 'STREMIO' && !(c.type in TRACKER_NAME));
   const stremioServers = servers.filter((c) => c.type === 'STREMIO');
