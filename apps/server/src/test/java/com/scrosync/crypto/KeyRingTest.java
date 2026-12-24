@@ -32,6 +32,20 @@ class KeyRingTest {
     }
 
     @Test
+    void severalKeysWithoutKeyOneNeedAPepper() {
+        // The e-mail lookup hash falls back to key 1. Without it any key could be picked, and nobody could sign in after a restart.
+        String two = "a:" + key(1) + ",b:" + key(2);
+        assertThatThrownBy(() -> local(two, "")).isInstanceOf(IllegalStateException.class).hasMessageContaining("SCROSYNC_EMAIL_PEPPER");
+        assertThat(local(two, "pepper").emailHash("a@b.c")).isEqualTo(local("1:" + key(3), "pepper").emailHash("a@b.c"));
+        assertThat(local(two, "pepper").activeKeyId()).isEqualTo("a");
+        assertThat(local("a:" + key(1), "").emailHash("a@b.c")).isEqualTo(local("1:" + key(1) + "," + two, "").emailHash("a@b.c"));
+    }
+
+    private static KeyRing local(String keys, String pepper) {
+        return new KeyRing(keys, "", "", pepper, "LOCAL", "", "", "", "", "", "transit", "transit", "", "", "", "", "", tools.jackson.databind.json.JsonMapper.builder().build());
+    }
+
+    @Test
     void legacyMasterKeyIsKeyIdOneAndDecryptsLegacyFormat() {
         KeyRing ring = new KeyRing("", key(7), "", "", "LOCAL", "", "", "", "", "", "transit", "transit", "", "", "", "", "", tools.jackson.databind.json.JsonMapper.builder().build());
         assertThat(ring.activeKeyId()).isEqualTo("1");

@@ -217,7 +217,8 @@ repository, for each `v*` tag. Point `SCROSYNC_SERVER_IMAGE` and `SCROSYNC_WEB_I
   `SCROSYNC_KMS_TRANSIT_KEY`, and create the key with `bao write -f transit/keys/scrosync-dek derived=true`.
   `SCROSYNC_KMS_PROVIDER=AWS` uses AWS KMS.
 - To change a `LOCAL` key, set `SCROSYNC_MASTER_KEYS=1:<old>,2:<new>` and `SCROSYNC_ACTIVE_KEY_ID=2`. Each user's key is
-  re-encrypted the next time it is used, so keep the old key in the list.
+  re-encrypted the next time it is used, so keep the old key in the list. Without `SCROSYNC_EMAIL_PEPPER`, the e-mail
+  lookup hash uses key `1`. The server does not start with several keys, no key `1` and no pepper.
 - Sign-in, sign-up, password reset and account deletion are each limited to 30 tries a minute for each address
   (`SCROSYNC_AUTH_RATE_LIMIT_PER_MINUTE`). For IPv6, a whole `/64` network counts as one address.
 - The server refuses request bodies above 16 MB, and above 1 MB before sign-in.
@@ -307,7 +308,7 @@ If you already run this setup without `SCROSYNC_EMAIL_PEPPER`, do not add one no
 | `SCROSYNC_KMS_URL` | API | OpenBao address, e.g. `http://openbao:8200` |
 | `SCROSYNC_KMS_TOKEN` / `SCROSYNC_KMS_TOKEN_FILE` | API | OpenBao token or token file (compose uses `/openbao/keys/app-token`) |
 | `SCROSYNC_KMS_TRANSIT_KEY` / `SCROSYNC_KMS_MOUNT` | API | Transit key and mount (default `scrosync-dek` / `transit`) |
-| `SCROSYNC_MASTER_KEYS` | API | Optional LOCAL rotation map: `1:base64,2:base64` |
+| `SCROSYNC_MASTER_KEYS` | API | Optional LOCAL rotation map: `1:base64,2:base64`. Keep key `1` unless you set a pepper |
 | `SCROSYNC_ACTIVE_KEY_ID` | API | LOCAL active key id used to wrap per-user DEKs (default `1`) |
 | `SCROSYNC_EMAIL_PEPPER` | API | Required. HMAC pepper for the e-mail lookup hash. If it changes, nobody can sign in |
 | `SCROSYNC_JWT_KEY` | API | Optional RSA private key PEM for stable JWT sessions / multiple instances |

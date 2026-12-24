@@ -6,6 +6,7 @@ import java.nio.charset.StandardCharsets;
 import java.security.GeneralSecurityException;
 import java.security.SecureRandom;
 import java.util.Base64;
+import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import javax.crypto.Cipher;
@@ -66,7 +67,7 @@ public class KeyRing {
         if (legacyKey != null && !legacyKey.isBlank() && !parsed.containsKey(legacyId)) {
             parsed.put(legacyId, decodeKey(legacyKey));
         }
-        this.keys = Map.copyOf(parsed);
+        this.keys = Collections.unmodifiableMap(parsed);
         String provider = kmsProvider == null || kmsProvider.isBlank() ? "OPENBAO" : kmsProvider.trim().toUpperCase(java.util.Locale.ROOT);
         if (provider.equals("OPENBAO") || provider.equals("VAULT")) {
             String url = firstNonBlank(kmsUrl, System.getenv("OPENBAO_ADDR"), System.getenv("VAULT_ADDR"));
@@ -109,6 +110,9 @@ public class KeyRing {
             }
         } else {
             SecretKeySpec base = keys.get(legacyId);
+            if (base == null && keys.size() > 1) {
+                throw new IllegalStateException("SCROSYNC_EMAIL_PEPPER is required when SCROSYNC_MASTER_KEYS has several keys and none has id 1");
+            }
             if (base == null && !keys.isEmpty()) base = keys.values().iterator().next();
             if (base == null) throw new IllegalStateException("SCROSYNC_EMAIL_PEPPER is required when using external KMS");
             this.emailPepper = base.getEncoded();
