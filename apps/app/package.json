@@ -63,7 +63,7 @@
     "android": "expo run:android",
     "typecheck": "tsc --noEmit",
     "build": "expo export --platform web --output-dir dist",
-    "test": "tsc --noEmit && vitest run",
+    "test": "vitest run",
     "e2e:mobile": "bun ../../scripts/e2e-mobile.mjs",
     "e2e:ios": "bun ../../scripts/e2e-mobile.mjs --platform ios",
     "e2e:android": "bun ../../scripts/e2e-mobile.mjs --platform android"
