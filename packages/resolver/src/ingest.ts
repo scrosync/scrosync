@@ -127,7 +127,7 @@ export async function rematch(resolver: Resolver, library: Library, store: Local
 }
 
 /**
- * Match Review decision. With a TMDB id: the mapping is saved (and shared in Hybrid), every pending play of the title is
+ * Match Review decision. With a TMDB id: the mapping is saved on this device, every pending play of the title is
  * re-keyed in place (same deterministic ids, so no duplicates). Without one: the plays keep their raw title.
  */
 export async function resolveReview(resolver: Resolver, library: Library, store: LocalStore, key: string, tmdbId: number | null, timeZone: string) {

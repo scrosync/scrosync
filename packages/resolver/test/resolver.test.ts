@@ -206,7 +206,8 @@ describe('ingest', () => {
   it('a confirmed review re-keys the same plays instead of duplicating them', async () => {
     const store = await new LocalStore(nodeDriver()).init();
     const library = new Library(store);
-    const r = new Resolver({ l1: memoryL1().cache, l3: tmdb().source });
+    const shared: Mapping[] = [];
+    const r = new Resolver({ l1: memoryL1().cache, l2: { resolveBatch: async () => [], share: async (m) => void shared.push(...m) }, l3: tmdb().source });
     const twins = item({ providerItemId: 't', title: 'Twins' });
     await ingest(library, store, await r.resolve([twins]), 'UTC');
     expect(await store.getDoc('match_review', 'netflix|t')).toBeDefined();
@@ -216,6 +217,7 @@ describe('ingest', () => {
     expect(events).toHaveLength(1);
     expect(events[0]!.tmdbId).toBe(8002);
     expect((await store.get('canonical_media_state', 'movie:tmdb:8002'))?.playCount).toBe(1);
+    expect(shared).toEqual([]); // one person's choice does not decide for everyone
   });
 
   it('matches plays stored without a token once a source is available, in place', async () => {

@@ -133,17 +133,16 @@ export class Resolver {
     return out;
   }
 
-  /** Builds the shared mapping for a confirmed TMDB title, with its IMDb/TVDB ids. Used for user-confirmed reviews too. */
+  /** Builds the mapping for a confirmed TMDB title, with its IMDb/TVDB ids. Used for user-confirmed reviews too. */
   async mapping(item: SvodItem, tmdbId: number): Promise<Mapping> {
     const d = await this.deps.l3.details(isShow(item) ? 'tv' : 'movie', tmdbId);
     return { ...titleKey(item), tmdbId, imdbId: d?.imdbId ?? null, tvdbId: d?.tvdbId ?? null, mediaType: isShow(item) ? 'series' : 'movie' };
   }
 
-  /** Records a Match Review choice: local mapping now, shared with the server, then resolve() picks it up from L1. */
+  /** Records a Match Review choice on this device only, where resolve() picks it up from L1. One person's choice must not decide for others. */
   async confirm(item: SvodItem, tmdbId: number): Promise<Mapping> {
     const m = await this.mapping(item, tmdbId);
     await this.deps.l1.put(m);
-    await this.deps.l2?.share([m]);
     return m;
   }
 
