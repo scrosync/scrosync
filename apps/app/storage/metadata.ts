@@ -223,9 +223,10 @@ async function openPerson(qid: string, language?: string | null): Promise<Json |
       const movieId = numberString(claimText(work, TMDB_MOVIE));
       const tvId = numberString(claimText(work, TMDB_TV));
       const role = works.get(id)!;
-      if (movieId != null)
+      if (movieId != null) {
         out.credits.push({ id: movieId, media_type: 'movie', title, date: claimDate(work, PUBLISHED, true), poster_path: null, role });
-      if (tvId != null)
+      }
+      if (tvId != null) {
         out.credits.push({
           id: tvId,
           media_type: 'tv',
@@ -234,6 +235,7 @@ async function openPerson(qid: string, language?: string | null): Promise<Json |
           poster_path: null,
           role,
         });
+      }
     }
   }
   return normalizeCredits(out);

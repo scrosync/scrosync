@@ -29,3 +29,4 @@ __pycache__/
 # Local agent rules and tool caches
 /.opencode/
 /graft/
+/.claude/worktrees/

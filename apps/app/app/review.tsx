@@ -31,7 +31,7 @@ export default function Review() {
     }
   };
 
-  if (entries && entries.length === 0)
+  if (entries && entries.length === 0) {
     return (
       <Screen back="You" title="Match review">
         <Empty art="empty-review" title="All matched" actions={<Button label="Back to You" onPress={goBack} />}>
@@ -39,6 +39,7 @@ export default function Review() {
         </Empty>
       </Screen>
     );
+  }
 
   // One card at a time: only the first remaining entry is shown; the next one appears once this is decided.
   const all = entries ?? [];

@@ -21,8 +21,9 @@ const count = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? on
 
 function describe(name: string, connected: boolean, st?: ProviderStatus): { label: string; tone: 'muted' | 'danger' | 'good'; detail: string | null } {
   if (st?.status === 'NEEDS_REAUTH') return { label: 'Signed out', tone: 'danger', detail: `${name} signed you out. Sign in again to keep syncing.` };
-  if (st?.status === 'SCHEMA_DRIFT_PAUSED')
+  if (st?.status === 'SCHEMA_DRIFT_PAUSED') {
     return { label: 'Paused', tone: 'danger', detail: `${name} changed its page, so syncing stopped to keep your history correct. Update ScroSync, then resume.` };
+  }
   if (st?.lastSyncedAt) {
     const next = st.cooldownUntil && Date.parse(st.cooldownUntil) > Date.now() ? ` Next sync after ${when(st.cooldownUntil)}.` : '';
     return { label: 'Synced', tone: 'good', detail: `Last sync ${when(st.lastSyncedAt)}.${next}` };

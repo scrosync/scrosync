@@ -5,6 +5,7 @@
 *.har
 .turbo
 .opencode
+.claude
 graft
 **/node_modules
 **/dist

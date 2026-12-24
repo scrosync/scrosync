@@ -7,6 +7,7 @@
     // Not in the correctness group, but both find real bugs here.
     "react/exhaustive-deps": "error",
     "typescript/no-misused-promises": ["error", { "checksVoidReturn": false }],
+    "curly": ["error", "multi-line"],
 
     // Off because every hit was read and none was a bug. The number is the hit count on 2026-12-24.
     "no-unused-expressions": "off", // 5: comma expressions in the CSV parser
@@ -18,5 +19,5 @@
     "typescript/require-array-sort-compare": "off", // 3: sorts of ISO dates and keys
     "typescript/unbound-method": "off" // 2: functions that do not use this
   },
-  "ignorePatterns": ["**/dist/**", "**/dist-*/**", "**/.next/**", "apps/server", "apps/app/ios", "apps/app/android", "apps/extension/safari", "docs", "design"]
+  "ignorePatterns": ["**/dist/**", "**/dist-*/**", "**/.next/**", "apps/server", "apps/app/ios", "apps/app/android", "apps/extension/safari", "/docs", "/design"]
 }
