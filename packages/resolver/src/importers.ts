@@ -1,8 +1,11 @@
 import type { SvodItem } from '@scrosync/adapters';
 import {
+  ROW_SCHEMAS,
   canonicalKey,
   scrobbleEventId,
   type CustomList,
+  type Entity,
+  type EntityRow,
   type Library,
   type ListItem,
   type LocalStore,
@@ -11,7 +14,7 @@ import {
   type WatchEvent,
 } from '@scrosync/core';
 import { parseCsv } from './csv';
-import { ingest } from './ingest';
+import { wantedPlays, ingest } from './ingest';
 import type { Resolver } from './resolver';
 
 export type ImportSource = 'trakt' | 'letterboxd' | 'imdb' | 'mydramalist';
@@ -61,6 +64,8 @@ interface TraktEntry {
   movie?: TraktMedia;
   show?: TraktMedia;
   episode?: TraktMedia & { season?: number; number?: number };
+  /** watched-shows.json */
+  seasons?: { number: number; episodes?: { number: number; last_watched_at?: string }[] }[];
 }
 
 /** Trakt JSON exports: history, watched, ratings and watchlist arrays (one file at a time). */
@@ -82,8 +87,16 @@ export function parseTrakt(json: unknown): ImportRow[] {
       episode: episode ? (e.episode!.number ?? null) : null,
     };
     const watched = iso(e.watched_at ?? e.last_watched_at);
-    if (watched) rows.push({ ...base, kind: 'play', at: watched, precision: 'exact' });
-    if (e.rating != null && iso(e.rated_at)) rows.push({ ...base, kind: 'rating', at: iso(e.rated_at)!, precision: 'exact', rating: Math.round(e.rating) });
+    if (e.seasons) {
+      for (const s of e.seasons) {
+        for (const ep of s.episodes ?? []) {
+          const at = iso(ep.last_watched_at);
+          if (at) rows.push({ ...base, mediaType: 'episode', season: s.number, episode: ep.number, kind: 'play', at, precision: 'exact' });
+        }
+      }
+    } else if (watched) rows.push({ ...base, kind: 'play', at: watched, precision: 'exact' });
+    // ScroSync has no season ratings, and a season's rating says little about its show.
+    if (e.rating != null && iso(e.rated_at) && e.type !== 'season') rows.push({ ...base, kind: 'rating', at: iso(e.rated_at)!, precision: 'exact', rating: Math.round(e.rating) });
     if (iso(e.listed_at) && !watched && e.rating == null) rows.push({ ...base, kind: 'watchlist', at: iso(e.listed_at)!, precision: 'exact' });
   }
   return rows;
@@ -98,7 +111,9 @@ export function parseLetterboxd(fileName: string, text: string): ImportRow[] {
     const title = r['Name']?.trim();
     const at = iso(r['Watched Date'] || r['Date']);
     if (!title || !at) continue;
-    const base = { mediaType: 'movie' as const, title, year: int(r['Year']), ref: r['Letterboxd URI'] || `${title}|${r['Year']}`, at, precision: 'day_only' as const };
+    // Only the diary says when a film was watched; the date in watched.csv is when it was logged.
+    const precision: Precision = kind === 'play' && !r['Watched Date'] ? 'unknown' : 'day_only';
+    const base = { mediaType: 'movie' as const, title, year: int(r['Year']), ref: r['Letterboxd URI'] || `${title}|${r['Year']}`, at, precision };
     const stars = r['Rating'] ? Number(r['Rating']) : NaN;
     if (kind === 'play') rows.push({ ...base, kind: 'play' });
     if (kind === 'watchlist') rows.push({ ...base, kind: 'watchlist' });
@@ -108,14 +123,14 @@ export function parseLetterboxd(fileName: string, text: string): ImportRow[] {
   return rows;
 }
 
-const IMDB_TYPES: Record<string, 'movie' | 'show'> = { movie: 'movie', tvMovie: 'movie', video: 'movie', tvSeries: 'show', tvMiniSeries: 'show' };
+const IMDB_TYPES: Record<string, 'movie' | 'show'> = { movie: 'movie', tvmovie: 'movie', tvspecial: 'movie', video: 'movie', short: 'movie', tvshort: 'movie', tvseries: 'show', tvminiseries: 'show' };
 
 /** IMDb ratings.csv / watchlist.csv. A rating implies a watch of unknown date, which only fills gaps. */
 export function parseImdb(text: string): ImportRow[] {
   const rows: ImportRow[] = [];
   for (const r of parseCsv(text)) {
     const imdbId = /^tt\d+$/.test(r['Const'] ?? '') ? r['Const']! : null;
-    const mediaType = IMDB_TYPES[(r['Title Type'] ?? '').replace(/\s/g, '')] ?? (r['Title Type'] === 'TV Series' || r['Title Type'] === 'TV Mini Series' ? 'show' : r['Title Type'] === 'Movie' ? 'movie' : null);
+    const mediaType = IMDB_TYPES[(r['Title Type'] ?? '').replace(/\s/g, '').toLowerCase()];
     if (!imdbId || !mediaType) continue;
     const base = { mediaType, title: r['Title'] ?? null, year: int(r['Year']), imdbId };
     const rating = int(r['Your Rating']);
@@ -152,7 +167,7 @@ export function parseMyDramaList(text: string): ImportRow[] {
     const precision: Precision = finished || started ? 'day_only' : 'unknown';
     const ratingRaw = r['Rating'] ? Number(r['Rating']) : NaN;
     const rating = !Number.isNaN(ratingRaw) && ratingRaw > 0 ? Math.min(10, Math.max(1, Math.round(ratingRaw))) : null;
-    const base = { title, year: null, at, precision };
+    const base = { title, year: null, at, precision, ref: `mdl|${title}` };
     const effectiveEpisodes = status === 'completed' ? Math.max(episodesWatched, totalEpisodes || 1) : episodesWatched;
 
     if (status === 'plan_to_watch') {
@@ -161,7 +176,7 @@ export function parseMyDramaList(text: string): ImportRow[] {
       continue;
     } else if (effectiveEpisodes > 0) {
       if (isMovie && effectiveEpisodes <= 1) {
-        rows.push({ ...base, kind: 'play', mediaType: 'movie', ref: `mdl|${title}` });
+        rows.push({ ...base, kind: 'play', mediaType: 'movie' });
       } else {
         // Single-season dramas are the common case; sequential episodes map to S1E1..S1EN.
         for (let episode = 1; episode <= Math.min(effectiveEpisodes, 500); episode++) {
@@ -178,11 +193,33 @@ export function parseMyDramaList(text: string): ImportRow[] {
   return rows;
 }
 
+/** Keeps the backup rows that can be stored and synced, and counts the others. */
+function parseBackup(json: ScroSyncExport): { backup: ScroSyncExport; skipped: number } {
+  let skipped = 0;
+  const valid = <E extends Entity>(entity: E, rows: unknown): EntityRow[E][] =>
+    (Array.isArray(rows) ? rows : []).flatMap((row) => {
+      const r = ROW_SCHEMAS[entity].safeParse(row);
+      if (!r.success) skipped++;
+      return r.success ? [r.data as EntityRow[E]] : [];
+    });
+  const backup = {
+    ...json,
+    watchEvents: valid('watch_events', json.watchEvents),
+    mediaStates: valid('canonical_media_state', json.mediaStates),
+    lists: valid('custom_lists', json.lists),
+    listItems: valid('list_items', json.listItems),
+  };
+  return { backup, skipped };
+}
+
 /** Picks the parser from the file name and content. */
-export function parseImportFile(fileName: string, text: string): { source: ImportSource; rows: ImportRow[] } | { source: 'scrosync'; backup: ScroSyncExport } {
+export function parseImportFile(
+  fileName: string,
+  text: string,
+): { source: ImportSource; rows: ImportRow[] } | { source: 'scrosync'; backup: ScroSyncExport; skipped: number } {
   if (fileName.toLowerCase().endsWith('.json')) {
     const json = JSON.parse(text);
-    if (json?.format === 'scrosync') return { source: 'scrosync', backup: json as ScroSyncExport };
+    if (json?.format === 'scrosync') return { source: 'scrosync', ...parseBackup(json) };
     return { source: 'trakt', rows: parseTrakt(json) };
   }
   const head = text.slice(0, 500);
@@ -213,12 +250,28 @@ export async function applyImport(
   opts: { resolver: Resolver; findImdb?: (imdbId: string, type: 'movie' | 'tv') => Promise<number | null>; timeZone: string },
 ): Promise<ImportReport> {
   const report: ImportReport = { plays: 0, ratings: 0, watchlist: 0, review: 0, unmatched: 0 };
-  const now = new Date().toISOString();
+  const now = store.now();
+  const tmdbOf = new Map<string, number | null>();
+  // A rating is stamped when it is imported, so the date its file gave is kept here to compare the next file with.
+  const ratedAt: Record<string, { stamp: string; at: string }> = JSON.parse((await store.getMeta('importedRatings')) ?? '{}');
+  const rate = async (key: string, row: ImportRow) => {
+    const at = row.precision === 'unknown' ? '' : row.at;
+    const cur = await store.get('canonical_media_state', key);
+    if (cur?.userRating != null && (ratedAt[key]?.stamp === cur.updatedAt ? ratedAt[key].at : cur.updatedAt) > at) return; // the newer rating stays
+    await library.update(key, { userRating: Math.min(10, Math.max(1, row.rating!)) });
+    ratedAt[key] = { stamp: (await store.get('canonical_media_state', key))!.updatedAt, at };
+    report.ratings++;
+  };
   const keyed: { row: ImportRow; key: string }[] = [];
   const titleOnly: ImportRow[] = [];
   for (const row of rows) {
     let tmdbId = row.tmdbId ?? null;
-    if (tmdbId == null && row.imdbId && opts.findImdb && row.mediaType !== 'episode') tmdbId = await opts.findImdb(row.imdbId, row.mediaType === 'movie' ? 'movie' : 'tv');
+    if (tmdbId == null && row.imdbId && opts.findImdb && row.mediaType !== 'episode') {
+      const type = row.mediaType === 'movie' ? 'movie' : 'tv';
+      const id = `${type}|${row.imdbId}`;
+      if (!tmdbOf.has(id)) tmdbOf.set(id, await opts.findImdb(row.imdbId, type));
+      tmdbId = tmdbOf.get(id)!;
+    }
     const key = canonicalKey({ mediaType: row.mediaType, tmdbId, imdbId: row.imdbId, tvdbId: row.tvdbId, season: row.season, episode: row.episode });
     if (key) keyed.push({ row: { ...row, tmdbId }, key });
     else if (row.title) titleOnly.push(row);
@@ -245,12 +298,10 @@ export async function applyImport(
       deleted: false,
       updatedAt: now,
     }));
-  report.plays += await library.recordEvents(events);
+  report.plays += await library.recordEvents(await wantedPlays(store, events));
   for (const { row, key } of keyed) {
-    if (row.kind === 'rating' && row.rating != null) {
-      await library.update(key, { userRating: Math.min(10, Math.max(1, row.rating)) });
-      report.ratings++;
-    } else if (row.kind === 'watchlist' && !(await store.get('canonical_media_state', key))) {
+    if (row.kind === 'rating' && row.rating != null) await rate(key, row);
+    else if (row.kind === 'watchlist' && !(await store.get('canonical_media_state', key))) {
       await store.write('canonical_media_state', [{ canonicalKey: key, mediaType: row.mediaType === 'show' ? 'series' : 'movie', tmdbId: row.tmdbId ?? null, imdbId: row.imdbId ?? null, status: 'plan_to_watch', playCount: 0, hiddenFromProgress: false, deleted: false, title: row.title, updatedAt: now }]);
       report.watchlist++;
     }
@@ -263,6 +314,7 @@ export async function applyImport(
       profileHash: 'import',
       kind: r.mediaType === 'movie' ? 'movie' : 'episode',
       title: r.title!,
+      seriesId: r.mediaType === 'movie' ? null : `${r.title}|${r.year ?? ''}`,
       seriesTitle: r.mediaType === 'movie' ? null : r.title,
       season: r.season ?? null,
       episode: r.episode ?? null,
@@ -272,20 +324,21 @@ export async function applyImport(
       status: r.kind === 'watchlist' ? 'watchlist' : 'completed',
     });
     const playable = titleOnly.filter((r) => r.kind !== 'rating');
-    const resolved = await opts.resolver.resolve(playable.map(asItem));
-    const r = await ingest(library, store, resolved, opts.timeZone);
+    const ratings = titleOnly.filter((r) => r.kind === 'rating');
+    // A show's rating has no episode to find, so it is looked up like a watchlist entry: by title alone.
+    const resolved = await opts.resolver.resolve([...playable.map(asItem), ...ratings.map((r) => asItem(r.mediaType === 'show' ? { ...r, kind: 'watchlist' } : r))]);
+    const r = await ingest(library, store, resolved.slice(0, playable.length), opts.timeZone);
     report.plays += r.recorded;
     report.watchlist += r.watchlisted;
     report.review += r.review;
     report.unmatched += r.unmatched;
-    const keys = new Map(resolved.filter((x) => x.canonicalKey).map((x) => [x.item.providerItemId, x.canonicalKey!]));
-    for (const row of titleOnly.filter((x) => x.kind === 'rating')) {
-      const key = keys.get(row.ref ?? `${row.title}|${row.year ?? ''}|s${row.season ?? 0}e${row.episode ?? 0}`) ?? (await opts.resolver.resolve([asItem({ ...row, kind: 'play' })]))[0]?.canonicalKey;
-      if (!key || row.rating == null) continue;
-      await library.update(key, { userRating: row.rating });
-      report.ratings++;
+    for (const [i, row] of ratings.entries()) {
+      const key = resolved[playable.length + i]!.canonicalKey;
+      if (key) await rate(key, row);
+      else report.unmatched++;
     }
   }
+  await store.setMeta('importedRatings', JSON.stringify(ratedAt));
   return report;
 }
 

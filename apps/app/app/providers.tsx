@@ -21,8 +21,9 @@ const count = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? on
 
 function describe(name: string, connected: boolean, st?: ProviderStatus): { label: string; tone: 'muted' | 'danger' | 'good'; detail: string | null } {
   if (st?.status === 'NEEDS_REAUTH') return { label: 'Signed out', tone: 'danger', detail: `${name} signed you out. Sign in again to keep syncing.` };
-  if (st?.status === 'SCHEMA_DRIFT_PAUSED')
+  if (st?.status === 'SCHEMA_DRIFT_PAUSED') {
     return { label: 'Paused', tone: 'danger', detail: `${name} changed its page, so syncing stopped to keep your history correct. Update ScroSync, then resume.` };
+  }
   if (st?.lastSyncedAt) {
     const next = st.cooldownUntil && Date.parse(st.cooldownUntil) > Date.now() ? ` Next sync after ${when(st.cooldownUntil)}.` : '';
     return { label: 'Synced', tone: 'good', detail: `Last sync ${when(st.lastSyncedAt)}.${next}` };
@@ -42,6 +43,7 @@ function reportText(r: SvodReport): string {
 
 export default function Providers() {
   const s = useServices();
+  const { api, store } = s;
   const [statuses, setStatuses] = useState<Map<string, ProviderStatus>>(new Map());
   const [bridge, setBridge] = useState<TransportStatus | null>(null);
   const [connected, setConnected] = useState<string[]>([]);
@@ -52,10 +54,10 @@ export default function Providers() {
 
   const refresh = useCallback(async () => {
     setBridge(await transport.status());
-    setConnected(await connectedProviders(s));
-    const r = await s.api.request('GET', '/api/v1/providers/status', undefined, Status);
+    setConnected(await connectedProviders({ store }));
+    const r = await api.request('GET', '/api/v1/providers/status', undefined, Status);
     setStatuses(new Map(r.map((p) => [p.provider, p])));
-  }, [s]);
+  }, [api, store]);
   const run = useCallback(
     async (f?: () => Promise<unknown>) => {
       try {

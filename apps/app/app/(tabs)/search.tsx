@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Pressable, ScrollView, View } from 'react-native';
 import { router } from 'expo-router';
 import { z } from 'zod';
@@ -87,6 +87,7 @@ export default function Search() {
   const [error, setError] = useState<string | null>(null);
   const [searched, setSearched] = useState<string | null>(null);
   const [hasToken, setHasToken] = useState(true);
+  const latest = useRef(0); // answers can arrive out of order; only the last search may show
 
   const recent = parseRecent(useLive((x) => x.store.getMeta('recentSearches')));
   const keysVersion = useLive((x) => x.store.getMeta('metadataKeysVersion'));
@@ -117,8 +118,10 @@ export default function Search() {
   const run = async (term = q) => {
     const text = term.trim();
     if (!text) return;
+    const search = ++latest.current;
     setError(null);
     const [titles, found] = await Promise.allSettled([searchTitles(text, 'multi'), searchPeople(text)]);
+    if (search !== latest.current) return;
     if (titles.status === 'fulfilled') {
       const parsed = Results.safeParse(titles.value);
       setResults(parsed.success ? parsed.data.results.filter((x) => x.media_type === 'movie' || x.media_type === 'tv') : []);
@@ -190,6 +193,7 @@ export default function Search() {
               accessibilityLabel="Clear"
               hitSlop={8}
               onPress={() => {
+                latest.current++;
                 setQ('');
                 setResults([]);
                 setPeople([]);

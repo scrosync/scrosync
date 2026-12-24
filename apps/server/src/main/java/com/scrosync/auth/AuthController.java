@@ -42,10 +42,12 @@ class AuthController {
 
     private final AuthService auth;
     private final PasswordResetService resets;
+    private final PasswordChanges changes;
 
-    AuthController(AuthService auth, PasswordResetService resets) {
+    AuthController(AuthService auth, PasswordResetService resets, PasswordChanges changes) {
         this.auth = auth;
         this.resets = resets;
+        this.changes = changes;
     }
 
     @PostMapping("/register")
@@ -82,6 +84,7 @@ class AuthController {
     @PostMapping("/password/reset")
     ResponseEntity<Void> reset(@Valid @RequestBody ResetRequest r) {
         resets.reset(r.token(), r.password());
+        changes.forget();
         return ResponseEntity.noContent().build();
     }
 

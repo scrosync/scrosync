@@ -1,29 +1,20 @@
 {
   "$schema": "https://turborepo.com/schema.json",
+  "globalDependencies": ["tsconfig.base.json"],
   "tasks": {
     "build": {
-      "dependsOn": [
-        "^build"
-      ],
-      "outputs": [
-        "build/libs/**",
-        "dist/**"
-      ]
+      "dependsOn": ["^build"],
+      "inputs": ["$TURBO_DEFAULT$", ".env*"],
+      "env": ["SCROSYNC_ORIGINS"],
+      "outputs": ["build/libs/**", "dist/**", ".next/**", "!.next/cache/**"]
     },
     "test": {
-      "dependsOn": [
-        "^build"
-      ],
+      "dependsOn": ["^build"],
       "cache": false,
-      "passThroughEnv": [
-        "DOCKER_HOST",
-        "TESTCONTAINERS_*"
-      ]
+      "passThroughEnv": ["DOCKER_HOST", "TESTCONTAINERS_*"]
     },
     "typecheck": {
-      "dependsOn": [
-        "^build"
-      ]
+      "dependsOn": ["^build"]
     }
   }
 }

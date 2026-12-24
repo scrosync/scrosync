@@ -43,6 +43,10 @@ Keep all four together. Without the keys the credentials in the database cannot 
 - The `db` volume, for example with `docker compose exec db pg_dump -U scrosync scrosync > scrosync.sql`.
 - The `openbao-data` and `openbao-keys` volumes.
 
+After you restore a backup, your devices send back what they synced since then. Open ScroSync first on the device that
+synced last and let it finish. Then open the others and start your players again: if something else changes the library
+first, a device can miss that the server went back.
+
 ### Update it
 
 ```bash
@@ -62,6 +66,7 @@ SCROSYNC_DOMAIN=:80
 HTTP_PORT=127.0.0.1:8080
 HTTPS_PORT=127.0.0.1:8443
 SCROSYNC_TRUSTED_PROXIES=private_ranges
+SCROSYNC_APP_URL=https://scrosync.example.com   # password reset links point here
 ```
 
 Then send **every path** of your hostname to `http://127.0.0.1:8080`. There is no static folder to serve and no header
@@ -73,6 +78,9 @@ to add. Three rules:
 3. Allow request bodies of 10 MB, for webhooks with artwork.
 
 `SCROSYNC_TRUSTED_PROXIES=private_ranges` is safe only while port 8080 stays local. Do not open it to the internet.
+If a CDN such as Cloudflare connects to your server from public addresses, add its ranges, separated by spaces:
+`SCROSYNC_TRUSTED_PROXIES=private_ranges 198.51.100.0/24 2001:db8::/32`. Otherwise all your users share one sign-in rate
+limit.
 Do not use `docker-compose.hosted.yml` here: it turns on billing and locks accounts after 7 days.
 
 **Caddy**
@@ -96,7 +104,7 @@ server {
     location / {
         proxy_pass http://127.0.0.1:8080;
         proxy_set_header Host $host;
-        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-For $remote_addr;   # behind a CDN: $proxy_add_x_forwarded_for
         proxy_set_header X-Forwarded-Proto $scheme;
     }
 }
@@ -191,10 +199,14 @@ SCROSYNC_JWT_KEY_B64=       # openssl genpkey -algorithm RSA -pkeyopt rsa_keygen
   `SCROSYNC_CORS_ALLOWED_ORIGINS=https://app.example.com` on the server and build the app with
   `EXPO_PUBLIC_SERVER_URL=https://api.example.com`. Both must share the same parent domain, or the browser drops the
   sign-in cookie.
+- The server believes `X-Forwarded-For` only from private addresses, which covers most platforms. If your load balancer
+  or CDN adds public addresses of its own to that header, list them in `SCROSYNC_TRUSTED_PROXIES`, separated by spaces.
+  Otherwise all your users share one sign-in rate limit and see *Too many tries*.
 - A platform that puts the server to sleep also stops the 15-minute sync with media servers and trackers.
 
 `docker-compose.hosted.yml` is for running the paid service. It has no web container, sets `SCROSYNC_HOSTED=true` and
-needs the payment variables from `.env.example`.
+needs the payment variables from `.env.example`. Create `.env` with `./scripts/init-env.sh`, so that it gets fresh
+secrets.
 
 ## Prebuilt images
 
@@ -210,12 +222,16 @@ repository, for each `v*` tag. Point `SCROSYNC_SERVER_IMAGE` and `SCROSYNC_WEB_I
   `SCROSYNC_KMS_TRANSIT_KEY`, and create the key with `bao write -f transit/keys/scrosync-dek derived=true`.
   `SCROSYNC_KMS_PROVIDER=AWS` uses AWS KMS.
 - To change a `LOCAL` key, set `SCROSYNC_MASTER_KEYS=1:<old>,2:<new>` and `SCROSYNC_ACTIVE_KEY_ID=2`. Each user's key is
-  re-encrypted the next time it is used, so keep the old key in the list.
-- Sign-in and password reset are limited to 30 tries a minute for each address (`SCROSYNC_AUTH_RATE_LIMIT_PER_MINUTE`).
+  re-encrypted the next time it is used, so keep the old key in the list. Without `SCROSYNC_EMAIL_PEPPER`, the e-mail
+  lookup hash uses key `1`. The server does not start with several keys, no key `1` and no pepper.
+- Sign-in, sign-up, password reset and account deletion are each limited to 30 tries a minute for each address
+  (`SCROSYNC_AUTH_RATE_LIMIT_PER_MINUTE`). For IPv6, a whole `/64` network counts as one address.
+- The server refuses request bodies above 16 MB, and above 1 MB before sign-in.
 - Password reset needs an SMTP server. Set `SCROSYNC_SMTP_HOST`, `SCROSYNC_SMTP_USERNAME`, `SCROSYNC_SMTP_PASSWORD` and
   `SCROSYNC_MAIL_FROM`; reset links point at `SCROSYNC_APP_URL` (compose uses `https://SCROSYNC_DOMAIN`), never at the
   request's own address. Without SMTP, *Forgot password?* tells the user to ask you. A link works once for 1 hour,
-  each account gets at most 3 emails an hour, and a reset signs out every device.
+  each account gets at most 3 emails an hour, and a reset signs out every device. Webhook, Stremio and scrobbler tokens
+  keep working; users can revoke them in the app.
 - Users delete their account and all server data in Settings.
 - The containers write no logs. Your own proxy may: turn off its access log for this hostname, because Stremio and
   webhook addresses contain tokens.
@@ -223,47 +239,67 @@ repository, for each `v*` tag. Point `SCROSYNC_SERVER_IMAGE` and `SCROSYNC_WEB_I
 ## Optional: split core API and connector worker
 
 Run the same image twice with `SCROSYNC_ROLE=CORE` and `SCROSYNC_ROLE=WORKER`. Both need the same
-database, `SCROSYNC_JWT_KEY`, and key-ring configuration. `ALL` (default) keeps everything in one process.
+database, JWT key, e-mail pepper and key-ring configuration. `ALL` (default) keeps everything in one process.
 
 | Role | Serves |
 | --- | --- |
-| `CORE` | `/api/v1/auth/**`, `/api/v1/account/**`, `/api/v1/tokens/**`, `/api/v1/sync/**`, `/api/v1/library/**`, `/api/v1/catalog/**`, `/api/v1/metadata/**`, `/api/v1/export/**`, `/healthz` |
+| `CORE` | `/api/v1/auth/**`, `/api/v1/account/**`, `/api/v1/tokens/**`, `/api/v1/sync/**`, `/api/v1/library/**`, `/api/v1/catalog/**`, `/api/v1/metadata/**`, `/api/v1/providers/**`, `/api/v1/export/**`, `/api/v1/billing/**`, `/healthz` |
 | `WORKER` | `/api/v1/integrations/**` (servers, trackers, Plex PIN, Stremio link), `/api/v1/integrations/webhook/**`, `/api/v1/scrobble/**`, `/stremio/**`, `/healthz` |
 
-Example two-container compose core/worker (no Caddy, direct ports; put your reverse proxy in front):
+Example two-container compose core/worker (no Caddy, direct ports; put your reverse proxy in front). Create `.env` with
+`./scripts/init-env.sh`, then set `SCROSYNC_MASTER_KEYS=1:<openssl rand -base64 32>` and `SCROSYNC_ACTIVE_KEY_ID=1` in it:
 
 ```yaml
 services:
-  db: { image: postgres:18-alpine, environment: { POSTGRES_DB: scrosync, POSTGRES_USER: scrosync, POSTGRES_PASSWORD: ${POSTGRES_PASSWORD} } }
+  db:
+    image: postgres:18-alpine
+    environment:
+      POSTGRES_DB: scrosync
+      POSTGRES_USER: scrosync
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+    volumes: ["db:/var/lib/postgresql"]
+    restart: unless-stopped
   core:
     build: apps/server
     environment:
       PORT: 8080
       SCROSYNC_ROLE: CORE
-      SCROSYNC_JWT_KEY: ${SCROSYNC_JWT_KEY}
+      SCROSYNC_JWT_KEY_B64: ${SCROSYNC_JWT_KEY_B64}
+      SCROSYNC_EMAIL_PEPPER: ${SCROSYNC_EMAIL_PEPPER}
+      SCROSYNC_KMS_PROVIDER: LOCAL
       SCROSYNC_MASTER_KEYS: ${SCROSYNC_MASTER_KEYS}
       SCROSYNC_ACTIVE_KEY_ID: ${SCROSYNC_ACTIVE_KEY_ID}
       SPRING_DATASOURCE_URL: jdbc:postgresql://db:5432/scrosync
       SPRING_DATASOURCE_USERNAME: scrosync
       SPRING_DATASOURCE_PASSWORD: ${POSTGRES_PASSWORD}
     ports: ["127.0.0.1:8080:8080"]
+    restart: unless-stopped
   worker:
     build: apps/server
     environment:
       PORT: 8081
       SCROSYNC_ROLE: WORKER
-      SCROSYNC_JWT_KEY: ${SCROSYNC_JWT_KEY}
+      SCROSYNC_JWT_KEY_B64: ${SCROSYNC_JWT_KEY_B64}
+      SCROSYNC_EMAIL_PEPPER: ${SCROSYNC_EMAIL_PEPPER}
+      SCROSYNC_KMS_PROVIDER: LOCAL
       SCROSYNC_MASTER_KEYS: ${SCROSYNC_MASTER_KEYS}
       SCROSYNC_ACTIVE_KEY_ID: ${SCROSYNC_ACTIVE_KEY_ID}
       SPRING_DATASOURCE_URL: jdbc:postgresql://db:5432/scrosync
       SPRING_DATASOURCE_USERNAME: scrosync
       SPRING_DATASOURCE_PASSWORD: ${POSTGRES_PASSWORD}
     ports: ["127.0.0.1:8081:8081"]
+    restart: unless-stopped
+
+volumes:
+  db:
 ```
 
 Proxy routing: send `/api/v1/integrations/**`, `/api/v1/scrobble/**`, `/stremio/**` to `127.0.0.1:8081`;
-everything else `/api/*` to `127.0.0.1:8080`. Both roles expose `/healthz`. Generate `SCROSYNC_JWT_KEY` once
-and share it. Single-container hosted/simple self-host keeps `SCROSYNC_ROLE=ALL` and needs no proxy path split.
+everything else `/api/*` to `127.0.0.1:8080`. Both roles expose `/healthz`. Single-container hosted/simple self-host
+keeps `SCROSYNC_ROLE=ALL` and needs no proxy path split.
+
+If you already run this setup without `SCROSYNC_EMAIL_PEPPER`, do not add one now, and keep key `1` in
+`SCROSYNC_MASTER_KEYS`: a new pepper changes the lookup hash, and nobody could sign in.
 
 ## Environment reference
 
@@ -277,7 +313,7 @@ and share it. Single-container hosted/simple self-host keeps `SCROSYNC_ROLE=ALL`
 | `SCROSYNC_KMS_URL` | API | OpenBao address, e.g. `http://openbao:8200` |
 | `SCROSYNC_KMS_TOKEN` / `SCROSYNC_KMS_TOKEN_FILE` | API | OpenBao token or token file (compose uses `/openbao/keys/app-token`) |
 | `SCROSYNC_KMS_TRANSIT_KEY` / `SCROSYNC_KMS_MOUNT` | API | Transit key and mount (default `scrosync-dek` / `transit`) |
-| `SCROSYNC_MASTER_KEYS` | API | Optional LOCAL rotation map: `1:base64,2:base64` |
+| `SCROSYNC_MASTER_KEYS` | API | Optional LOCAL rotation map: `1:base64,2:base64`. Keep key `1` unless you set a pepper |
 | `SCROSYNC_ACTIVE_KEY_ID` | API | LOCAL active key id used to wrap per-user DEKs (default `1`) |
 | `SCROSYNC_EMAIL_PEPPER` | API | Required. HMAC pepper for the e-mail lookup hash. If it changes, nobody can sign in |
 | `SCROSYNC_JWT_KEY` | API | Optional RSA private key PEM for stable JWT sessions / multiple instances |
@@ -285,7 +321,7 @@ and share it. Single-container hosted/simple self-host keeps `SCROSYNC_ROLE=ALL`
 | `SCROSYNC_ROLE` | API | `ALL` (default), `CORE` or `WORKER` for split deployment |
 | `SCROSYNC_REGISTRATION_MODE` | API | `OPEN` (default), `INVITE` or `CLOSED` |
 | `SCROSYNC_INVITE_CODES` | API | Comma-separated codes required when mode is `INVITE` |
-| `SCROSYNC_AUTH_RATE_LIMIT_PER_MINUTE` | API | Sign-in, sign-up and password reset limit per IP per minute (default `30`, `0` disables) |
+| `SCROSYNC_AUTH_RATE_LIMIT_PER_MINUTE` | API | Limit per address per minute for sign-in, sign-up, password reset and account deletion (default `30`, `0` disables) |
 | `SCROSYNC_CORS_ALLOWED_ORIGINS` | API | Comma-separated extra browser origins |
 | `SCROSYNC_APP_URL` | API | Public address of the app. Password reset links and checkout returns point here |
 | `SCROSYNC_SMTP_HOST` / `_PORT` | API | SMTP server for password reset emails (port default `587`). Empty turns reset off |
@@ -295,12 +331,13 @@ and share it. Single-container hosted/simple self-host keeps `SCROSYNC_ROLE=ALL`
 | `SCROSYNC_MAIL_FROM` | API | Sender, e.g. `ScroSync <no-reply@your.domain>` |
 | `SCROSYNC_KMS_NAMESPACE` | API | OpenBao namespace, if you use one |
 | `SCROSYNC_INTEGRATION_SYNC_INTERVAL_MS` | API | How often media servers and trackers sync (default `900000`, `0` disables) |
+| `SCROSYNC_BLOCK_PRIVATE_ADDRESSES` | API | `true` refuses media servers on private or local addresses, for a server other people use (default `false`) |
 | `SCROSYNC_TRAKT_CLIENT_ID` / `_SECRET` | API | Turns on Trakt |
 | `SCROSYNC_SIMKL_CLIENT_ID` | API | Turns on SIMKL |
 | `SCROSYNC_ANILIST_CLIENT_ID` | API | Turns on AniList |
 | `SCROSYNC_DOMAIN` | `docker-compose.yml` | Public hostname for automatic HTTPS, or `:80` behind your own proxy |
 | `HTTP_PORT` / `HTTPS_PORT` | `docker-compose.yml` | Host ports (default `80` / `443`). `127.0.0.1:8080` keeps a port local |
-| `SCROSYNC_TRUSTED_PROXIES` | `docker-compose.yml` | Whose `X-Forwarded-*` headers to believe. `private_ranges` behind your own proxy |
+| `SCROSYNC_TRUSTED_PROXIES` | API and `docker-compose.yml` | Whose `X-Forwarded-*` headers to believe: address ranges separated by spaces. `private_ranges` behind your own proxy, plus the ranges of a CDN or load balancer with public addresses. The API always trusts private ranges |
 | `SCROSYNC_SERVER_IMAGE` / `SCROSYNC_WEB_IMAGE` | both compose files | Prebuilt images to pull instead of building |
 | `SCROSYNC_HOSTED` | API | `true` turns on billing and the 7-day trial. Leave it unset on your own server |
 | `EXPO_PUBLIC_SERVER_URL` | Expo web build | API URL when web and API use different origins |

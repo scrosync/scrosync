@@ -4,7 +4,7 @@
 # The platform ingress (Cloud Run, Render, Fly, Railway, Koyeb) handles TLS.
 # Build and serve apps/app/dist (Expo web) separately on a CDN/static host, or put it behind the same proxy.
 #
-#   cp .env.example .env
+#   ./scripts/init-env.sh                                       (writes .env with fresh secrets; then fill in the payment variables)
 #   docker compose -f docker-compose.hosted.yml up -d --build
 #
 # API listens on PORT (default 8080). Health probe: GET /healthz.
@@ -95,6 +95,8 @@ services:
       SCROSYNC_REGISTRATION_MODE: ${SCROSYNC_REGISTRATION_MODE:-OPEN}
       SCROSYNC_INVITE_CODES: ${SCROSYNC_INVITE_CODES:-}
       SCROSYNC_AUTH_RATE_LIMIT_PER_MINUTE: ${SCROSYNC_AUTH_RATE_LIMIT_PER_MINUTE:-30}
+      # Load balancer or CDN with public addresses in front: list its ranges, or all users share one sign-in limit.
+      SCROSYNC_TRUSTED_PROXIES: ${SCROSYNC_TRUSTED_PROXIES:-}
       SCROSYNC_INTEGRATION_SYNC_INTERVAL_MS: ${SCROSYNC_INTEGRATION_SYNC_INTERVAL_MS:-900000}
       # Password reset email. Leave SCROSYNC_SMTP_HOST empty to turn reset off.
       SCROSYNC_SMTP_HOST: ${SCROSYNC_SMTP_HOST:-}

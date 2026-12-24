@@ -135,7 +135,7 @@ final class Webhooks {
 
     static Integer integer(JsonNode n) {
         Double d = num(n);
-        return d == null ? null : d.intValue();
+        return d == null || !(d >= 0 && d <= Integer.MAX_VALUE) ? null : d.intValue();
     }
 
     private static Integer parseInt(String s) {

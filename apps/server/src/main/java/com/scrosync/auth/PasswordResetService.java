@@ -100,10 +100,14 @@ public class PasswordResetService {
     /** Sets a new password and signs every device out. Each link works once. */
     @Transactional
     public void reset(String token, String password) {
+        String hash = Tokens.sha256(token);
+        // Sign-in, refresh and reset all lock the user row first, so two of them queue instead of deadlocking.
+        db.sql("SELECT id FROM users WHERE id = (SELECT user_id FROM password_resets WHERE token_hash = :hash) FOR NO KEY UPDATE")
+                .param("hash", hash).query(UUID.class).optional();
         UUID user = db.sql("DELETE FROM password_resets WHERE token_hash = :hash AND expires_at > now() RETURNING user_id")
-                .param("hash", Tokens.sha256(token)).query(UUID.class).optional()
+                .param("hash", hash).query(UUID.class).optional()
                 .orElseThrow(() -> new ApiException(HttpStatus.BAD_REQUEST, "INVALID_RESET_TOKEN"));
-        db.sql("UPDATE users SET password_hash = :hash WHERE id = :user")
+        db.sql("UPDATE users SET password_hash = :hash, password_changed_at = clock_timestamp() WHERE id = :user")
                 .param("hash", passwords.encode(password)).param("user", user).update();
         db.sql("DELETE FROM password_resets WHERE user_id = :user").param("user", user).update();
         db.sql("UPDATE refresh_tokens SET revoked = true WHERE user_id = :user").param("user", user).update();

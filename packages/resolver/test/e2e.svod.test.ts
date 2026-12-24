@@ -24,7 +24,7 @@ const l3: TmdbSource = {
     };
     return hits[q] ? [hits[q]] : [];
   },
-  async details(type, id) {
+  async details(type) {
     if (type === 'movie') return { imdbId: 'tt0133093', tvdbId: null, episodes: [] };
     return { imdbId: 'tt0944947', tvdbId: 121361, episodes: [{ season: 2, episode: 2, name: 'The Second Thing' }, { season: 2, episode: 3, name: 'The Third Thing' }] };
   },

@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Platform, View } from 'react-native';
-import { useLocalSearchParams } from 'expo-router';
+import { router, useLocalSearchParams } from 'expo-router';
 import type { BillingStatus } from '@scrosync/core';
 import { Badge, Button, Card, Loading, Row, Screen, Txt } from '@/components/ui';
 import { BillingIap } from '@/components/BillingIap';
-import { PlanCard } from '@/components/BillingPlanCard';
+import { LIFETIME_WARNING, PlanCard } from '@/components/BillingPlanCard';
 import {
-  fetchBillingStatus, formatDate, manageStoreUrl, openCustomerPortal, openUrl, planLabel, startCheckout,
+  checkoutResult, fetchBillingStatus, formatDate, manageStoreUrl, openCustomerPortal, openUrl, planLabel, renews, startCheckout,
+  type CheckoutReturn,
 } from '@/lib/billing';
 import { errorText } from '@/lib/errors';
 import { useServices } from '@/storage/ServicesProvider';
@@ -32,17 +33,28 @@ function statusDetail(st: BillingStatus): string {
   if (st.state === 'TRIALING') {
     return `Full hosted access until ${formatDate(st.trialEndsAt)}. Choose a plan before the trial ends to keep syncing and connectors running.`;
   }
-  if (st.state === 'LIFETIME') return 'Pay once. Hosted access stays active for this account under fair use.';
+  if (st.state === 'LIFETIME') {
+    return 'Hosted access stays active for this account under fair use. If you still have a monthly or annual plan, cancel it in Manage billing or in the store: it does not stop on its own.';
+  }
   if (st.state === 'ACTIVE') {
     if (st.cancelAtPeriodEnd) {
       return `Cancelled. Access stays active until ${formatDate(st.currentPeriodEnd)}; billing stops after that and no refund is issued.`;
+    }
+    if (st.currentPeriodEnd && Date.parse(st.currentPeriodEnd) < Date.now()) {
+      return 'Your renewal payment is being processed. Access stays on in the meantime.';
     }
     return `Renews on ${formatDate(st.currentPeriodEnd)}. Cancel anytime; access runs to the end of the paid period.`;
   }
   if (st.state === 'PAST_DUE') {
     return `A renewal payment failed. Access continues until ${formatDate(st.currentPeriodEnd)}. Update your payment method to avoid losing hosted access.`;
   }
-  if (st.state === 'ON_HOLD' || st.state === 'PAUSED' || st.state === 'CANCELLED' || st.state === 'EXPIRED') {
+  if (st.state === 'ON_HOLD') {
+    return 'Your last payment failed, so hosted sync and connectors are paused. Update your card in Manage billing, or cancel there and choose a new plan.';
+  }
+  if (st.state === 'PAUSED') {
+    return 'Your plan is paused, and hosted sync and connectors with it. Resume it in Manage billing, or cancel there and choose a new plan.';
+  }
+  if (st.state === 'CANCELLED' || st.state === 'EXPIRED') {
     return 'Hosted sync, connectors and integrations are paused. Your local library stays on this device. Subscribe again to resume.';
   }
   return '';
@@ -56,11 +68,10 @@ function statusTone(st: BillingStatus): 'good' | 'warn' | 'danger' | 'accent' | 
 
 export default function Billing() {
   const s = useServices();
-  const params = useLocalSearchParams<{ checkout?: string }>();
+  const params = useLocalSearchParams<CheckoutReturn & Record<string, string>>();
   const [status, setStatus] = useState<BillingStatus | null | undefined>(undefined);
   const [loading, setLoading] = useState(false);
   const [busyPlan, setBusyPlan] = useState<string | null>(null);
-  const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [accountId, setAccountId] = useState<string | null>(null);
 
@@ -77,37 +88,31 @@ export default function Billing() {
     }
   }, [s.api]);
 
-  const waitForActive = useCallback(async () => {
-    for (let i = 0; i < 6; i++) {
-      await sleep(1500);
-      try {
-        const next = await fetchBillingStatus({ api: s.api });
-        setStatus(next);
-        if (next && (next.state === 'ACTIVE' || next.state === 'LIFETIME')) return next;
-      } catch {
-        // keep polling; webhook may still be in flight
-      }
-    }
-    return null;
-  }, [s.api]);
-
   useEffect(() => {
     void load();
   }, [load]);
 
-  // Dodo redirects back to /billing?checkout=success. The webhook can arrive a few seconds later.
+  // Sync stops while the plan is over. Once there is access again, by whatever way, it goes on.
+  const { sync } = s;
+  const hasAccess = status?.hasAccess;
+  const locked = s.lastError?.code === 'BILLING_REQUIRED';
   useEffect(() => {
-    if (params.checkout !== 'success') return;
+    if (hasAccess && locked) void sync();
+  }, [hasAccess, locked, sync]);
+
+  const checkout = checkoutResult(params, status);
+
+  // The payment provider sends the customer back before its webhook reaches our server, so ask for a minute.
+  useEffect(() => {
+    if (checkout !== 'waiting') return;
     let alive = true;
     void (async () => {
-      for (let i = 0; i < 6; i++) {
-        await sleep(1500);
+      for (let i = 0; i < 20; i++) {
+        await sleep(3000);
         if (!alive) return;
         try {
           const next = await fetchBillingStatus({ api: s.api });
-          if (!alive) return;
-          setStatus(next);
-          if (next && (next.state === 'ACTIVE' || next.state === 'LIFETIME')) return;
+          if (alive) setStatus(next);
         } catch {
           // keep polling
         }
@@ -116,7 +121,7 @@ export default function Billing() {
     return () => {
       alive = false;
     };
-  }, [params.checkout, s.api]);
+  }, [checkout, s.api]);
 
   // Native store billing identifies the signed-in user for the server-side IAPKit binding.
   useEffect(() => {
@@ -133,7 +138,6 @@ export default function Billing() {
   const webCheckout = async (plan: 'monthly' | 'annual' | 'lifetime') => {
     setBusyPlan(plan);
     setError(null);
-    setMessage(null);
     try {
       const url = await startCheckout({ api: s.api }, plan);
       await openUrl(url);
@@ -186,6 +190,7 @@ export default function Billing() {
 
   const nativeStore = !isWeb;
   const busy = busyPlan !== null;
+  const hasPlan = renews(status);
 
   return (
     <Screen {...back}>
@@ -206,7 +211,7 @@ export default function Billing() {
             className="mt-1 self-stretch"
           />
         ) : null}
-        {nativeStore && status.plan === 'monthly' && status.provider !== 'DODO' && status.provider ? (
+        {nativeStore && status.provider && status.provider !== 'DODO' ? (
           <Button
             label="Manage store subscription"
             kind="outline"
@@ -218,40 +223,61 @@ export default function Billing() {
       </Card>
 
       {error ? <Txt tone="danger">{error}</Txt> : null}
-      {message ? <Txt tone="link" weight={600}>{message}</Txt> : null}
+      {checkout === 'declined' ? <Txt tone="danger">The payment did not go through. Try again or use another card.</Txt> : null}
+      {checkout === 'confirmed' ? <Txt tone="link" weight={600}>Payment confirmed. Your plan is active.</Txt> : null}
+      {checkout === 'waiting' ? (
+        <Card>
+          <Txt weight={600}>Payment received, waiting for confirmation</Txt>
+          <Txt variant="sub" tone="muted">This can take a few minutes. Do not pay again unless your bank shows that the payment failed.</Txt>
+          <Button label="Check again" kind="outline" busy={loading} onPress={() => void load()} />
+          <Button label="Show plans" kind="ghost" onPress={() => router.setParams({ checkout: undefined })} />
+        </Card>
+      ) : null}
 
-      {status.lifetime ? null : isWeb ? (
+      {status.lifetime || checkout === 'waiting' ? null : isWeb ? (
         <>
-          <Txt variant="section">Choose a web plan</Txt>
+          <Txt variant="section">{hasPlan ? 'Change your plan' : 'Choose a web plan'}</Txt>
+          {hasPlan ? (
+            <Txt tone="muted">
+              {status.provider === 'DODO'
+                ? 'To switch between monthly and annual, open Manage billing above.'
+                : 'Your plan is billed by the App Store or Google Play. To switch to a web plan, cancel it there first.'}
+            </Txt>
+          ) : null}
           <View className="gap-3">
-            <PlanCard
-              label="Web · Annual"
-              price="$10"
-              per="/year"
-              sub="₹899/year"
-              note="~$0.83/month · billed yearly by Dodo Payments"
-              featured
-              cta="Subscribe annual"
-              busy={busyPlan === 'annual'}
-              disabled={busy}
-              onPress={() => void webCheckout('annual')}
-            />
-            <PlanCard
-              label="Web · Monthly"
-              price="$1.50"
-              per="/month"
-              sub="₹149/month"
-              note="Flexible monthly · billed by Dodo Payments"
-              cta="Subscribe monthly"
-              busy={busyPlan === 'monthly'}
-              disabled={busy}
-              onPress={() => void webCheckout('monthly')}
-            />
+            {hasPlan ? null : (
+              <>
+                <PlanCard
+                  label="Web · Annual"
+                  price="$10"
+                  per="/year"
+                  sub="₹899/year"
+                  note="~$0.83/month · billed yearly by Dodo Payments"
+                  featured
+                  cta="Subscribe annual"
+                  busy={busyPlan === 'annual'}
+                  disabled={busy}
+                  onPress={() => void webCheckout('annual')}
+                />
+                <PlanCard
+                  label="Web · Monthly"
+                  price="$1.50"
+                  per="/month"
+                  sub="₹149/month"
+                  note="Flexible monthly · billed by Dodo Payments"
+                  cta="Subscribe monthly"
+                  busy={busyPlan === 'monthly'}
+                  disabled={busy}
+                  onPress={() => void webCheckout('monthly')}
+                />
+              </>
+            )}
             <PlanCard
               label="Lifetime · one-time"
               price="$59"
               sub="₹4,999 one-time"
               note="Pay once, keep hosted access · billed by Dodo Payments"
+              {...(hasPlan ? { warning: LIFETIME_WARNING } : {})}
               cta="Get lifetime"
               busy={busyPlan === 'lifetime'}
               disabled={busy}
@@ -260,7 +286,7 @@ export default function Billing() {
           </View>
         </>
       ) : (
-        <BillingIap userId={accountId} api={s.api} onEntitled={() => void load()} />
+        <BillingIap userId={accountId} api={s.api} hasPlan={hasPlan} onEntitled={() => void load()} />
       )}
 
       <Card>

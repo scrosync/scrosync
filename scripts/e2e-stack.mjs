@@ -16,7 +16,7 @@ import { spawnSync } from 'node:child_process';
 import { randomBytes, createHmac } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync } from 'node:fs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const args = new Set(process.argv.slice(2));
@@ -68,7 +68,7 @@ async function waitFor(name, url, timeoutMs = 180_000, check = (r) => r.ok) {
   while (Date.now() - start < timeoutMs) {
     try {
       const res = await fetch(url);
-      if (check(res)) return res;
+      if (await check(res)) return res;
       last = `${res.status}`;
     } catch (e) {
       last = String(e);
@@ -311,7 +311,7 @@ async function main() {
       headers: { 'openiap-timestamp': iapTs, 'openiap-signature': 'v1=' + '0'.repeat(64) },
       expected: 401,
     });
-    // Valid signature reaches IAPKit's entitlement read; without IAPKIT_SECRET_KEY it returns 503, proving auth passed.
+    // A valid signature gets past the 401 above; the entitlement read behind it needs an IAPKIT_SECRET_KEY that this run does not have.
     const iapValid = await request('POST', `${apiBase}/api/v1/billing/webhook/iapkit`, {
       body: JSON.parse(iapBody),
       headers: { 'openiap-timestamp': iapTs, 'openiap-signature': iapSig },

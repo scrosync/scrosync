@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Pressable, Switch, View } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
-import { matchesFilter, parseCanonicalKey, parseSmartFilter, showKeyOf } from '@scrosync/core';
+import { MAX_LIST_NAME, matchesFilter, parseCanonicalKey, parseSmartFilter, showKeyOf } from '@scrosync/core';
 import { Button, Card, Divider, Empty, Field, ListRow, Loading, Poster, Screen, Txt, useTheme } from '@/components/ui';
 import { confirm, libraryEntries, STATUS_LABEL, titleOf } from '@/lib/media';
 import { today, useLibrary, useServices } from '@/storage/ServicesProvider';
@@ -42,6 +42,7 @@ export default function ListScreen() {
             label="Name"
             value={name ?? list.name ?? ''}
             onChangeText={setName}
+            maxLength={MAX_LIST_NAME}
             onBlur={() => name?.trim() && void save({ name: name.trim() }).then(() => setName(null))}
           />
         </View>
@@ -51,6 +52,7 @@ export default function ListScreen() {
           sub={list.exposeInStremio ? 'Shown in Stremio' : 'Hidden from Stremio'}
           right={
             <Switch
+              accessibilityLabel="Show in Stremio"
               value={!!list.exposeInStremio}
               onValueChange={(v) => void save({ name: list.name ?? '', exposeInStremio: v })}
               trackColor={{ false: t.border, true: t.good }}

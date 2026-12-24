@@ -1,18 +1,22 @@
+import { useState } from 'react';
 import { Platform, View } from 'react-native';
 import { ENTITIES } from '@scrosync/core';
 import { PROVIDERS } from '@scrosync/adapters';
 import { Button, Card, Divider, ListRow, Loading, Screen, Section, Txt } from '@/components/ui';
+import { errorText } from '@/lib/errors';
 import { saveTextFile } from '@/storage/files';
 import { useLive, useServices } from '@/storage/ServicesProvider';
 
 export default function Diagnostics() {
   const s = useServices();
+  const [error, setError] = useState<string | null>(null);
   const info = useLive(async ({ store }) => {
     const counts = await Promise.all(ENTITIES.map(async (e) => [e, (await store.all(e)).length] as const));
     return {
       counts,
       metadata: (await store.allDocs('media_metadata_cache')).length,
       outbox: await store.outboxSize(),
+      setAside: (await store.allDocs('sync_set_aside')).length,
       sinceRev: await store.getMeta('sinceRev'),
       privacyMode: await store.getMeta('privacyMode'),
       lastSyncAt: await store.getMeta('lastSyncAt'),
@@ -34,6 +38,7 @@ export default function Diagnostics() {
     ['Last error', s.lastError?.code ?? info.lastSyncError],
     ['Revision', info.sinceRev],
     ['Pending changes', info.outbox],
+    ['Changes that cannot sync', info.setAside],
     ['Metadata cached', info.metadata],
     ...info.counts.map(([e, n]) => [e, n] as [string, number]),
   ];
@@ -55,8 +60,14 @@ export default function Diagnostics() {
         <Button
           size="sm"
           label="Export debug report"
-          onPress={() => void saveTextFile('scrosync-debug.json', JSON.stringify({ platform: Platform.OS, at: new Date().toISOString(), svod: info.svod }, null, 2), 'application/json')}
+          onPress={() => {
+            setError(null);
+            void saveTextFile('scrosync-debug.json', JSON.stringify({ platform: Platform.OS, at: new Date().toISOString(), svod: info.svod }, null, 2), 'application/json').catch((e) =>
+              setError(`The report was not exported. ${errorText(e)}`),
+            );
+          }}
         />
+        {error ? <Txt variant="sub" tone="danger">{error}</Txt> : null}
       </Card>
     </Screen>
   );

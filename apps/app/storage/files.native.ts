@@ -11,6 +11,6 @@ export async function pickTextFile(): Promise<{ name: string; text: string } | n
 export async function saveTextFile(name: string, text: string, mimeType: string): Promise<void> {
   const f = new File(Paths.cache, name);
   f.create({ overwrite: true });
-  f.write(text);
+  await f.write(text);
   await Sharing.shareAsync(f.uri, { mimeType, dialogTitle: name });
 }

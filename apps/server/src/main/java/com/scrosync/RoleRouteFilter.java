@@ -24,7 +24,7 @@ class RoleRouteFilter extends OncePerRequestFilter {
 
     private static final List<String> CORE_PREFIXES = List.of(
             "/api/v1/auth", "/api/v1/account", "/api/v1/tokens", "/api/v1/sync", "/api/v1/library",
-            "/api/v1/catalog", "/api/v1/metadata", "/api/v1/export", "/api/v1/billing");
+            "/api/v1/catalog", "/api/v1/metadata", "/api/v1/export", "/api/v1/billing", "/api/v1/providers");
     private static final List<String> WORKER_PREFIXES = List.of(
             "/api/v1/integrations", "/api/v1/scrobble", "/stremio");
 

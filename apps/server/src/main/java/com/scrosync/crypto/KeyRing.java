@@ -6,8 +6,10 @@ import java.nio.charset.StandardCharsets;
 import java.security.GeneralSecurityException;
 import java.security.SecureRandom;
 import java.util.Base64;
+import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.UUID;
 import javax.crypto.Cipher;
 import javax.crypto.Mac;
 import javax.crypto.spec.GCMParameterSpec;
@@ -66,7 +68,7 @@ public class KeyRing {
         if (legacyKey != null && !legacyKey.isBlank() && !parsed.containsKey(legacyId)) {
             parsed.put(legacyId, decodeKey(legacyKey));
         }
-        this.keys = Map.copyOf(parsed);
+        this.keys = Collections.unmodifiableMap(parsed);
         String provider = kmsProvider == null || kmsProvider.isBlank() ? "OPENBAO" : kmsProvider.trim().toUpperCase(java.util.Locale.ROOT);
         if (provider.equals("OPENBAO") || provider.equals("VAULT")) {
             String url = firstNonBlank(kmsUrl, System.getenv("OPENBAO_ADDR"), System.getenv("VAULT_ADDR"));
@@ -109,6 +111,9 @@ public class KeyRing {
             }
         } else {
             SecretKeySpec base = keys.get(legacyId);
+            if (base == null && keys.size() > 1) {
+                throw new IllegalStateException("SCROSYNC_EMAIL_PEPPER is required when SCROSYNC_MASTER_KEYS has several keys and none has id 1");
+            }
             if (base == null && !keys.isEmpty()) base = keys.values().iterator().next();
             if (base == null) throw new IllegalStateException("SCROSYNC_EMAIL_PEPPER is required when using external KMS");
             this.emailPepper = base.getEncoded();
@@ -202,12 +207,12 @@ public class KeyRing {
         }
     }
 
-    /** Stable per installation derived from the email pepper (not reversible to the key). */
-    public String installationId() {
+    /** Stable per user, derived from the email pepper (not reversible to the key). */
+    public String plexClientId(UUID user) {
         try {
             Mac mac = Mac.getInstance("HmacSHA256");
             mac.init(new SecretKeySpec(emailPepper, "HmacSHA256"));
-            return "scrosync-" + java.util.HexFormat.of().formatHex(mac.doFinal("plex-client-id".getBytes(StandardCharsets.UTF_8))).substring(0, 24);
+            return "scrosync-" + java.util.HexFormat.of().formatHex(mac.doFinal(("plex-client-id:" + user).getBytes(StandardCharsets.UTF_8))).substring(0, 24);
         } catch (GeneralSecurityException e) {
             throw new IllegalStateException(e);
         }

@@ -1,6 +1,9 @@
 import * as SQLite from 'expo-sqlite';
 import { serialized, type SqlDriver } from '@scrosync/core';
 
+/** Web: another tab holds the library. Only one tab can have it open. */
+export class AlreadyOpenError extends Error {}
+
 /** expo-sqlite on iOS/Android, wa-sqlite on web; one serialized connection either way. */
 export async function openDriver(name = 'scrosync.db'): Promise<SqlDriver> {
   const db = await open(name);
@@ -19,7 +22,8 @@ async function open(name: string, tries = 10): Promise<SQLite.SQLiteDatabase> {
   try {
     return await SQLite.openDatabaseAsync(name);
   } catch (e) {
-    if (tries <= 1 || !/Access Handle/i.test(String(e))) throw e;
+    if (!/Access Handle/i.test(String(e))) throw e;
+    if (tries <= 1) throw new AlreadyOpenError('ScroSync is open in another tab.');
     await new Promise((r) => setTimeout(r, 300));
     return open(name, tries - 1);
   }

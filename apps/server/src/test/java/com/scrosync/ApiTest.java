@@ -2,19 +2,29 @@ package com.scrosync;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpHeaders;
 import java.net.http.HttpRequest;
 import java.net.http.HttpRequest.BodyPublishers;
 import java.net.http.HttpResponse.BodyHandlers;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.Callable;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
@@ -22,7 +32,11 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
 /** Real HTTP against a random port and a Testcontainers Postgres shared by all test classes. */
-@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
+@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = {
+        // The suite creates many accounts from one test IP in a few seconds.
+        "scrosync.auth-rate-limit-per-minute=1000",
+        // The suite runs as hosted, but its fake media servers are on localhost, which hosted refuses (see HostedAddressTest).
+        "scrosync.integrations.block-private-addresses=false"})
 @Import(TestcontainersConfig.class)
 abstract class ApiTest {
 
@@ -71,8 +85,6 @@ abstract class ApiTest {
         registry.add("scrosync.billing.iapkit.product-monthly", () -> "dev.scrosync.hosted.monthly");
         registry.add("scrosync.billing.iapkit.product-lifetime", () -> "dev.scrosync.hosted.lifetime");
         registry.add("scrosync.billing.iapkit.accept-sandbox", () -> "true");
-        // The suite creates many accounts from one test IP in a few seconds.
-        registry.add("scrosync.auth-rate-limit-per-minute", () -> "1000");
         // Disable the periodic connector worker during unit/integration tests.
         registry.add("scrosync.integrations.sync-interval-ms", () -> "3600000");
         registry.add("scrosync.integrations.sync-initial-delay-ms", () -> "3600000");
@@ -91,6 +103,26 @@ abstract class ApiTest {
         var r = call("POST", "/api/v1/tokens", access, Map.of("scope", scope, "label", "test"));
         assertThat(r.status()).isEqualTo(201);
         return r.body().get("token").asString();
+    }
+
+    /** How many SQL statements the server runs during the action. */
+    static long queries(Callable<?> action) throws Exception {
+        var log = (Logger) LoggerFactory.getLogger(JdbcTemplate.class);
+        var seen = new ListAppender<ILoggingEvent>();
+        seen.start();
+        log.addAppender(seen);
+        log.setLevel(Level.DEBUG);
+        try {
+            action.call();
+        } finally {
+            log.setLevel(null);
+            log.detachAppender(seen);
+        }
+        return seen.list.stream().filter(e -> e.getFormattedMessage().startsWith("Executing prepared SQL statement")).count();
+    }
+
+    UUID userId(String access) throws Exception {
+        return UUID.fromString(call("GET", "/api/v1/account", access, null).body().get("id").asString());
     }
 
     JsonNode state(String access, String key) throws Exception {
@@ -135,6 +167,22 @@ abstract class ApiTest {
         var r = call("GET", "/api/v1/sync/pull?sinceRev=0&limit=1000", access, null);
         assertThat(r.status()).isEqualTo(200);
         return r.body();
+    }
+
+    /** What the app sends for "unwatch": every play of the title removed, the title pinned unwatched. */
+    void unwatch(String access, String... keys) throws Exception {
+        String now = Instant.now().toString();
+        List<Map<String, Object>> events = new ArrayList<>(), states = new ArrayList<>();
+        for (String key : keys) {
+            for (JsonNode e : pullAll(access).get("watchEvents")) {
+                if (!key.equals(e.get("canonicalKey").asString())) continue;
+                var gone = new HashMap<String, Object>(Map.of("deleted", true, "updatedAt", now));
+                for (String f : List.of("clientEventId", "canonicalKey", "provider", "status", "watchedAt", "timestampPrecision")) gone.put(f, e.get(f).asString());
+                events.add(gone);
+            }
+            states.add(Map.of("canonicalKey", key, "playCount", 0, "maxProgressPct", 0, "manualOverrideAt", now, "updatedAt", now));
+        }
+        push(access, Map.of("deviceId", "phone", "watchEvents", events, "mediaStates", states));
     }
 
     void cacheMetadata(String access, Map<String, ?> body) throws Exception {

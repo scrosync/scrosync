@@ -13,7 +13,7 @@ export interface ApiOptions {
   fetch?: typeof fetch;
   loadRefreshToken?: () => Promise<string | null>;
   saveRefreshToken?: (token: string | null) => Promise<void>;
-  /** Called when the refresh token is rejected (expired, revoked, reuse detected). */
+  /** Called when there is no refresh token, or it is rejected (expired, revoked, reuse detected). */
   onSignedOut?: () => void;
 }
 
@@ -27,6 +27,8 @@ interface Session {
 export class ApiClient {
   private accessToken: string | null = null;
   private refreshing: Promise<boolean> | null = null;
+  /** How far the server's clock is ahead of this device's, from its last answer; null until one said. */
+  clockSkewMs: number | null = null;
 
   constructor(readonly opts: ApiOptions) {}
 
@@ -38,7 +40,6 @@ export class ApiClient {
     return {
       ...(json ? { 'Content-Type': 'application/json' } : {}),
       ...(this.opts.web ? { 'X-Client-Type': 'web' } : {}),
-      ...(this.accessToken ? { Authorization: `Bearer ${this.accessToken}` } : {}),
     };
   }
 
@@ -82,7 +83,11 @@ export class ApiClient {
 
   private async doRefresh(): Promise<boolean> {
     const token = this.opts.web ? null : await this.opts.loadRefreshToken?.();
-    if (!this.opts.web && !token) return false;
+    if (!this.opts.web && !token) {
+      this.accessToken = null;
+      this.opts.onSignedOut?.();
+      return false;
+    }
     const res = await this.http(`${this.opts.baseUrl}/api/v1/auth/refresh`, {
       method: 'POST',
       headers: this.headers(true),
@@ -122,13 +127,17 @@ export class ApiClient {
     return schema ? schema.parse(json) : (json as T);
   }
 
-  private send(method: string, path: string, body?: unknown) {
-    return this.http(`${this.opts.baseUrl}${path}`, {
+  /** The only place that sends the access token: the server rejects /auth calls that carry an expired one. */
+  private async send(method: string, path: string, body?: unknown) {
+    const res = await this.http(`${this.opts.baseUrl}${path}`, {
       method,
-      headers: this.headers(body !== undefined),
+      headers: { ...this.headers(body !== undefined), ...(this.accessToken ? { Authorization: `Bearer ${this.accessToken}` } : {}) },
       credentials: 'include',
       ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
     });
+    const date = Date.parse(res.headers.get('Date') ?? '');
+    if (!Number.isNaN(date)) this.clockSkewMs = date - Date.now();
+    return res;
   }
 }
 

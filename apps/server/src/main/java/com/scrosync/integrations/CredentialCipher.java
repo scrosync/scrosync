@@ -1,11 +1,12 @@
 package com.scrosync.integrations;
 
 import com.scrosync.crypto.KeyRing;
+import java.util.UUID;
 import org.springframework.stereotype.Component;
 
 /**
  * Compatibility facade for the old single-key credential cipher: decrypts legacy rows and supplies the
- * stable Plex installation id. New writes use per-user DEKs via {@code UserDataKeyService}.
+ * stable Plex client id. New writes use per-user DEKs via {@code UserDataKeyService}.
  */
 @Component
 public class CredentialCipher {
@@ -21,8 +22,8 @@ public class CredentialCipher {
         return keyRing.decryptLegacy(sealed);
     }
 
-    /** Stable per installation (derived from the active key, which it does not reveal), so Plex sees one client across restarts. */
-    public String installationId() {
-        return keyRing.installationId();
+    /** One Plex client per user, stable across restarts, so a Plex sign-in can only be finished by the user who started it. */
+    public String plexClientId(UUID user) {
+        return keyRing.plexClientId(user);
     }
 }

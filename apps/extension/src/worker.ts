@@ -5,8 +5,8 @@ const ORPHAN_MS = 2 * WATCHDOG_MS;
 
 /** Per-invocation state. Lives in chrome.storage.session (invariant 4), never in service-worker globals. */
 interface Invocation {
+  /** The tab opened for this run; closed when it ends. */
   tabId: number;
-  created: boolean;
   provider: string;
   startedAt: number;
 }
@@ -61,7 +61,7 @@ export function createWorker(chrome: typeof globalThis.chrome, deps: { uuid?: ()
 
   const originOfPattern = (pattern: string) => /^[a-z]+:\/\/[^/]+/i.exec(pattern)?.[0]?.toLowerCase() ?? null;
 
-  /** Origins whose pages may talk to this extension: externally_connectable (Chrome/Safari) or content_scripts matches. */
+  /** Origins whose pages may talk to this extension: externally_connectable (Chrome) or content_scripts matches (Firefox, Safari). */
   const appOrigins = () => {
     const m = chrome.runtime.getManifest() as {
       content_scripts?: { matches?: string[] }[];
@@ -101,7 +101,7 @@ export function createWorker(chrome: typeof globalThis.chrome, deps: { uuid?: ()
   const cleanup = async (nonce: string, inv: Invocation | undefined) => {
     ports.delete(nonce);
     await chrome.storage.session.remove(key(nonce));
-    if (inv?.created) await chrome.tabs.remove(inv.tabId).catch(() => undefined);
+    if (inv) await chrome.tabs.remove(inv.tabId).catch(() => undefined);
   };
 
   /** A worker restart loses its ports: close any tab we opened for an invocation that can no longer report back. */
@@ -138,18 +138,12 @@ export function createWorker(chrome: typeof globalThis.chrome, deps: { uuid?: ()
     ports.set(nonce, port);
     let inv: Invocation | undefined;
     const work = async (): Promise<PageOutcome> => {
-      // Reuse a signed-in provider tab only if it is not playing anything; otherwise a muted background tab of our own.
-      const existing = (await chrome.tabs.query({ url: originsOf(provider) })).find((t) => t.id != null && !t.audible && !t.discarded && t.status === 'complete');
-      if (existing) {
-        inv = { tabId: existing.id!, created: false, provider: req.provider, startedAt: now() };
-      } else {
-        const tab = await chrome.tabs.create({ url: provider.startUrl, active: false });
-        inv = { tabId: tab.id!, created: true, provider: req.provider, startedAt: now() };
-        await chrome.storage.session.set({ [key(nonce)]: inv });
-        await chrome.tabs.update(tab.id!, { muted: true });
-        await waitLoaded(tab.id!);
-      }
+      // Always a muted background tab of our own: the adapters read the start page itself, and a tab the user has open may show any other page.
+      const tab = await chrome.tabs.create({ url: provider.startUrl, active: false });
+      inv = { tabId: tab.id!, provider: req.provider, startedAt: now() };
       await chrome.storage.session.set({ [key(nonce)]: inv });
+      await chrome.tabs.update(inv.tabId, { muted: true });
+      await waitLoaded(inv.tabId);
       const target = { tabId: inv.tabId };
       await chrome.scripting.executeScript({ target, world: 'ISOLATED', files: ['relay.js'] });
       await chrome.scripting.executeScript({ target, world: 'MAIN', files: ['adapters.iife.js'] });
@@ -173,17 +167,20 @@ export function createWorker(chrome: typeof globalThis.chrome, deps: { uuid?: ()
     }
   }
 
-  chrome.runtime.onMessageExternal?.addListener((msg, _sender, sendResponse) => {
-    // externally_connectable already limits callers to the ScroSync app origins (Chrome, Safari).
-    void appReply(msg).then(sendResponse);
-    return true;
-  });
-
-  chrome.runtime.onConnectExternal?.addListener((port) => {
-    port.onMessage.addListener((msg: RunMessage) => {
-      if (msg?.type === 'run') void run(port, msg);
+  // Without externally_connectable (Firefox, Safari) any installed extension could call these; the content-script bridge serves the app there.
+  if ('externally_connectable' in chrome.runtime.getManifest()) {
+    chrome.runtime.onMessageExternal?.addListener((msg, _sender, sendResponse) => {
+      // externally_connectable already limits callers to the ScroSync app origins.
+      void appReply(msg).then(sendResponse);
+      return true;
     });
-  });
+
+    chrome.runtime.onConnectExternal?.addListener((port) => {
+      port.onMessage.addListener((msg: RunMessage) => {
+        if (msg?.type === 'run') void run(port, msg);
+      });
+    });
+  }
 
   // App-page content-script bridge (Firefox, Safari): same request contract, internal port instead of external.
   chrome.runtime.onConnect?.addListener((port) => {

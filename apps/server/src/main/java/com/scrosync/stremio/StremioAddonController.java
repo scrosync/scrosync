@@ -6,6 +6,7 @@ import com.scrosync.auth.IntegrationTokenService.Scope;
 import com.scrosync.catalog.MetadataService;
 import com.scrosync.library.LibraryService;
 import com.scrosync.library.LibraryService.Item;
+import com.scrosync.library.LibraryService.UpNext;
 import com.scrosync.integrations.KeyResolver;
 import com.scrosync.integrations.KeyResolver.Ids;
 import com.scrosync.sync.CanonicalKeys;
@@ -109,15 +110,16 @@ class StremioAddonController {
         LocalDate today = LocalDate.now();
         List<Map<String, Object>> metas;
         if (id.equals("scrosync-continue")) {
-            metas = library.continueWatching(user, kind).stream().skip(skip).limit(PAGE).map(i -> preview(i, type)).toList();
+            metas = page(user, library.continueWatching(user, kind), skip, type);
         } else if (id.equals("scrosync-upnext") && type.equals("series")) {
-            metas = library.upNext(user, today).stream().skip(skip).limit(PAGE).map(u -> {
-                var m = preview(library.item(user, u.showKey()), "series");
-                m.put("description", "Next: S" + u.season() + "E" + u.episode() + (u.episodeName() == null ? "" : " · " + u.episodeName()));
-                return m;
-            }).toList();
+            var next = library.upNext(user, today);
+            metas = page(user, next.stream().map(UpNext::showKey).toList(), skip, type);
+            for (int i = 0; i < metas.size(); i++) {
+                var u = next.get(skip + i);
+                metas.get(i).put("description", "Next: S" + u.season() + "E" + u.episode() + (u.episodeName() == null ? "" : " · " + u.episodeName()));
+            }
         } else if (id.equals("scrosync-watchlist-" + (type.equals("movie") ? "movies" : "series"))) {
-            metas = library.watchlist(user, kind).stream().skip(skip).limit(PAGE).map(i -> preview(i, type)).toList();
+            metas = page(user, library.watchlist(user, kind), skip, type);
         } else if (id.startsWith("scrosync-list-")) {
             UUID listId;
             try {
@@ -125,8 +127,8 @@ class StremioAddonController {
             } catch (IllegalArgumentException e) {
                 throw new ApiException(HttpStatus.NOT_FOUND, "NOT_FOUND");
             }
-            metas = library.exposedList(user, listId).orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "NOT_FOUND"))
-                    .stream().filter(i -> i.kind().equals(kind)).skip(skip).limit(PAGE).map(i -> preview(i, type)).toList();
+            var keys = library.exposedList(user, listId, kind).orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "NOT_FOUND"));
+            metas = page(user, keys, skip, type);
         } else {
             throw new ApiException(HttpStatus.NOT_FOUND, "NOT_FOUND");
         }
@@ -225,7 +227,7 @@ class StremioAddonController {
 
     private static Integer fallbackId(String id) {
         var m = java.util.regex.Pattern.compile("^scrosync:tmdb:(\\d+)$").matcher(id);
-        return m.matches() ? Integer.valueOf(m.group(1)) : null;
+        return m.matches() ? CanonicalKeys.number(m.group(1)) : null;
     }
 
     private static Map<String, String> args(String extra) {
@@ -240,6 +242,10 @@ class StremioAddonController {
     /** TMDB poster paths are relative; the keyless fallback (TVmaze) stores absolute URLs. */
     private static String poster(String path) {
         return path.startsWith("https://") ? path : POSTER + path;
+    }
+
+    private List<Map<String, Object>> page(UUID user, List<String> keys, int skip, String type) {
+        return library.items(user, keys.stream().skip(skip).limit(PAGE).toList()).stream().map(i -> preview(i, type)).toList();
     }
 
     private Map<String, Object> preview(Item i, String type) {

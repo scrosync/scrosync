@@ -9,8 +9,6 @@ import { posterUri } from './Surfaces';
 import { useTheme } from './theme';
 import { goBack } from './Screen';
 
-export { posterUri } from './Surfaces';
-
 export function Poster({ path, size = 64, radius }: { path?: string | null; size?: number; radius?: number }) {
   const t = useTheme();
   const uri = posterUri(path, size > 160 ? 'w500' : 'w185');

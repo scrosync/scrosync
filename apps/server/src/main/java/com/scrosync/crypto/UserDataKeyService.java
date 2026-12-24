@@ -12,12 +12,13 @@ import javax.crypto.spec.SecretKeySpec;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
 
 /**
  * Per-user data-encryption key (DEK): a random 32-byte key wrapped by {@link KeyRing}.
  * Used to encrypt connector credentials so the instance master key only wraps DEKs.
  * When the active key-ring key changes, the DEK is lazily re-wrapped on the next read.
+ * The key ring can be a remote key store that answers slowly: call this outside transactions, and never from a row
+ * mapper, so that no database connection is held while it waits.
  */
 @Service
 public class UserDataKeyService {
@@ -26,6 +27,9 @@ public class UserDataKeyService {
     private static final SecureRandom RANDOM = new SecureRandom();
 
     private record Stored(byte[] wrappedDek, String kekId) {}
+
+    /** A new user's key, not stored yet. */
+    public record NewKey(UUID userId, SecretKeySpec dek, byte[] wrappedDek, String kekId) {}
 
     private final JdbcClient db;
     private final KeyRing keyRing;
@@ -41,28 +45,42 @@ public class UserDataKeyService {
         return true;
     }
 
-    @Transactional
     public byte[] encrypt(UUID userId, String plaintext) {
-        return encrypt(userId, "credential", plaintext);
+        return encrypt(keyFor(userId), userId, "credential", plaintext);
     }
 
-    @Transactional
     public String decrypt(UUID userId, byte[] sealed) {
         return decrypt(userId, "credential", sealed);
     }
 
-    @Transactional
     public byte[] encryptEmail(UUID userId, String email) {
-        return encrypt(userId, "email", email);
+        return encrypt(keyFor(userId), userId, "email", email);
     }
 
-    @Transactional
+    public byte[] encryptEmail(NewKey key, String email) {
+        return encrypt(key.dek(), key.userId(), "email", email);
+    }
+
+    /** Uses the key store but not the database, so registration can call it before its transaction. */
+    public NewKey newKey(UUID userId) {
+        byte[] raw = new byte[32];
+        RANDOM.nextBytes(raw);
+        return new NewKey(userId, new SecretKeySpec(raw, "AES"), keyRing.wrapActive(raw, dekAad(userId)), keyRing.activeKeyId());
+    }
+
+    /** False when the user already has a key. */
+    public boolean store(NewKey key) {
+        return db.sql("""
+                INSERT INTO user_data_keys (user_id, wrapped_dek, kek_id) VALUES (:user, :wrapped, :kek)
+                ON CONFLICT (user_id) DO NOTHING
+                """).param("user", key.userId()).param("wrapped", key.wrappedDek()).param("kek", key.kekId()).update() == 1;
+    }
+
     public String decryptEmail(UUID userId, byte[] sealed) {
         return decrypt(userId, "email", sealed);
     }
 
-    private byte[] encrypt(UUID userId, String purpose, String plaintext) {
-        SecretKeySpec dek = keyFor(userId);
+    private static byte[] encrypt(SecretKeySpec dek, UUID userId, String purpose, String plaintext) {
         try {
             byte[] nonce = new byte[12];
             RANDOM.nextBytes(nonce);
@@ -106,15 +124,8 @@ public class UserDataKeyService {
             }
             return new SecretKeySpec(raw, "AES");
         }
-        byte[] raw = new byte[32];
-        RANDOM.nextBytes(raw);
-        byte[] wrapped = keyRing.wrapActive(raw, aad);
-        int inserted = db.sql("""
-                INSERT INTO user_data_keys (user_id, wrapped_dek, kek_id) VALUES (:user, :wrapped, :kek)
-                ON CONFLICT (user_id) DO NOTHING
-                """).param("user", userId).param("wrapped", wrapped).param("kek", keyRing.activeKeyId()).update();
-        if (inserted == 0) return keyFor(userId); // another request won the race
-        return new SecretKeySpec(raw, "AES");
+        NewKey created = newKey(userId);
+        return store(created) ? created.dek() : keyFor(userId); // false: another request won the race
     }
 
     private static byte[] dekAad(UUID userId) {

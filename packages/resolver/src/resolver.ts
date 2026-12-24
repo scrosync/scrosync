@@ -1,7 +1,7 @@
 import type { SvodItem } from '@scrosync/adapters';
 import { canonicalKey, type Mapping } from '@scrosync/core';
 import { matchEpisode, type EpisodeRef } from './episodes';
-import { AUTO_ACCEPT, LANGUAGES, REVIEW, score } from './score';
+import { AUTO_ACCEPT, LANGUAGES, REVIEW, normalize, score, titleNumbers } from './score';
 
 export interface SearchHit {
   tmdbId: number;
@@ -54,7 +54,7 @@ export interface Resolution {
 export const titleKey = (i: SvodItem) => ({ provider: i.provider, providerItemId: i.kind === 'episode' && i.seriesId ? i.seriesId : i.providerItemId });
 const mapKey = (k: { provider: string; providerItemId: string }) => `${k.provider}|${k.providerItemId}`;
 const isShow = (i: SvodItem) => i.kind === 'episode';
-/** Two auto-grade hits this close (a remake, a same-name show) mean a human must choose. */
+/** Two auto-grade hits this close (a remake, a same-name show) mean a human must choose, unless only one has the exact title. */
 const AMBIGUOUS_GAP = 0.05;
 
 /**
@@ -133,17 +133,16 @@ export class Resolver {
     return out;
   }
 
-  /** Builds the shared mapping for a confirmed TMDB title, with its IMDb/TVDB ids. Used for user-confirmed reviews too. */
+  /** Builds the mapping for a confirmed TMDB title, with its IMDb/TVDB ids. Used for user-confirmed reviews too. */
   async mapping(item: SvodItem, tmdbId: number): Promise<Mapping> {
     const d = await this.deps.l3.details(isShow(item) ? 'tv' : 'movie', tmdbId);
     return { ...titleKey(item), tmdbId, imdbId: d?.imdbId ?? null, tvdbId: d?.tvdbId ?? null, mediaType: isShow(item) ? 'series' : 'movie' };
   }
 
-  /** Records a Match Review choice: local mapping now, shared with the server, then resolve() picks it up from L1. */
+  /** Records a Match Review choice on this device only, where resolve() picks it up from L1. One person's choice must not decide for others. */
   async confirm(item: SvodItem, tmdbId: number): Promise<Mapping> {
     const m = await this.mapping(item, tmdbId);
     await this.deps.l1.put(m);
-    await this.deps.l2?.share([m]);
     return m;
   }
 
@@ -157,9 +156,12 @@ export class Resolver {
         if ((all.get(hit.tmdbId)?.score ?? -1) < sc) all.set(hit.tmdbId, { ...hit, score: sc });
       }
       const ranked = [...all.values()].sort((a, b) => b.score - a.score);
-      if (ranked[0] && ranked[0].score >= AUTO_ACCEPT && !(ranked[1] && ranked[0].score - ranked[1].score < AMBIGUOUS_GAP)) {
-        return { best: ranked[0], candidates: ranked.slice(0, 3), decision: 'auto' };
-      }
+      const names = (c: Candidate) => [c.title, c.originalTitle ?? c.title];
+      const good = ranked.filter((c) => c.score >= AUTO_ACCEPT && names(c).some((t) => titleNumbers(t) === titleNumbers(query.title)));
+      const exact = good.filter((c) => names(c).some((t) => normalize(t) === normalize(query.title)));
+      const clear = good[0] === ranked[0] && !(ranked[1] && ranked[0]!.score - ranked[1].score < AMBIGUOUS_GAP) ? good[0] : null;
+      const best = exact.length === 1 ? exact[0] : clear;
+      if (best) return { best, candidates: ranked.slice(0, 3), decision: 'auto' };
     }
     const ranked = [...all.values()].sort((a, b) => b.score - a.score);
     const best = ranked[0] ?? null;

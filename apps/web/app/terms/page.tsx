@@ -37,6 +37,7 @@ export default function Terms() {
       <ul>
         <li>The trial lasts 7 days from the day you create your account. It needs no card and does not renew.</li>
         <li>Monthly and yearly plans renew until you cancel. When you cancel, access continues to the end of the period you paid for.</li>
+        <li>Deleting your account ends a web plan at once, without a refund for the days left. Plans bought on a phone must also be cancelled with Apple or Google.</li>
         <li>Lifetime is one payment. It lasts for as long as we run ScroSync Hosted.</li>
         <li>Web payments are not refunded, unless the law where you live gives you that right. Apple and Google decide refunds for purchases made on a phone.</li>
         <li>If we change a price, we tell you before your next renewal.</li>

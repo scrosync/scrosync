@@ -5,10 +5,13 @@ import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import java.io.IOException;
+import java.net.InetAddress;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.ArrayDeque;
+import java.util.HexFormat;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.core.Ordered;
@@ -16,12 +19,15 @@ import org.springframework.core.annotation.Order;
 import org.springframework.stereotype.Component;
 import org.springframework.web.filter.OncePerRequestFilter;
 
-/** Small in-memory rate limit for auth endpoints; no request data is logged or persisted. */
+/** Small in-memory rate limit for everything that checks a password or a token; no request data is logged or persisted. */
 @Component
 @Order(Ordered.HIGHEST_PRECEDENCE + 20)
 class AuthRateLimitFilter extends OncePerRequestFilter {
 
     private static final long WINDOW_MS = 60_000;
+    private static final Set<String> LIMITED = Set.of(
+            "POST /api/v1/auth/login", "POST /api/v1/auth/register", "POST /api/v1/auth/refresh",
+            "POST /api/v1/auth/password/forgot", "POST /api/v1/auth/password/reset", "DELETE /api/v1/account");
 
     private final int limitPerMinute;
     private final Map<String, ArrayDeque<Long>> buckets = new ConcurrentHashMap<>();
@@ -33,11 +39,9 @@ class AuthRateLimitFilter extends OncePerRequestFilter {
     @Override
     protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain chain)
             throws ServletException, IOException {
-        String path = request.getRequestURI();
-        boolean limited = "POST".equalsIgnoreCase(request.getMethod())
-                && (path.equals("/api/v1/auth/login") || path.equals("/api/v1/auth/register") || path.equals("/api/v1/auth/refresh")
-                    || path.startsWith("/api/v1/auth/password/"));
-        if (!limited || limitPerMinute <= 0) {
+        // The servlet path is decoded, like the one the controllers are matched on; the request URI is not.
+        String route = request.getMethod() + " " + request.getServletPath();
+        if (!LIMITED.contains(route) || limitPerMinute <= 0) {
             chain.doFilter(request, response);
             return;
         }
@@ -49,7 +53,7 @@ class AuthRateLimitFilter extends OncePerRequestFilter {
                 }
             });
         }
-        String key = request.getRemoteAddr() + "|" + path;
+        String key = client(request.getRemoteAddr()) + "|" + route;
         ArrayDeque<Long> bucket = buckets.computeIfAbsent(key, k -> new ArrayDeque<>());
         long now = System.currentTimeMillis();
         boolean allowed;
@@ -67,5 +71,15 @@ class AuthRateLimitFilter extends OncePerRequestFilter {
             return;
         }
         chain.doFilter(request, response);
+    }
+
+    /** One IPv6 customer owns a whole /64, so its first 8 bytes count as the address. */
+    private static String client(String address) {
+        try {
+            byte[] ip = InetAddress.ofLiteral(address).getAddress();
+            return HexFormat.of().formatHex(ip, 0, Math.min(ip.length, 8));
+        } catch (IllegalArgumentException e) {
+            return "unknown";
+        }
     }
 }

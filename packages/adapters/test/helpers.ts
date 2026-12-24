@@ -6,7 +6,7 @@ export const PAGE = z.object({ items: z.array(z.object({ id: z.string(), title: 
 
 const OP = JSON.stringify({ operationName: 'ViewingHistoryPaginated', variables: {} });
 
-/** Netflix-shaped fake: POST /graphql?pg=N (an allowlisted read) until an empty page. */
+/** Netflix-shaped fake: POST /graphql?pg=N (an allowlisted read) until a page holds fewer than 20. */
 export const fakeHistory: Tier1Adapter = {
   provider: 'netflix',
   tier: 1,
@@ -14,11 +14,12 @@ export const fakeHistory: Tier1Adapter = {
   async *history(ctx) {
     for (let pg = ctx.mode === 'backfill' ? Number(ctx.checkpoint.backfillCursor ?? 0) : 0; ; pg++) {
       const r = await ctx.fetchJson(`/graphql?pg=${pg}`, PAGE, { method: 'POST', body: OP });
-      if (!r.items.length) return;
+      const next = r.items.length < 20 ? null : String(pg + 1);
       yield {
         items: r.items.map((i): SvodItem => ({ provider: 'netflix', providerItemId: i.id, profileHash: ctx.profileHash, kind: 'movie', title: i.title, watchedAt: i.date, precision: 'day_only', status: 'completed' })),
-        next: String(pg + 1),
+        next,
       };
+      if (!next) return;
     }
   },
 };
@@ -32,7 +33,7 @@ export function replay(fixture: { entries: { method: string; url: string; status
   const fetchImpl = (async (url: string, init?: RequestInit) => {
     calls.push(url);
     const u = new URL(url);
-    const hit = fixture.entries.find((e) => e.method === (init?.method ?? 'GET') && new URL(e.url).pathname === u.pathname && new URL(e.url).search === u.search && (e.requestBody === undefined || cursor(e.requestBody) === cursor(JSON.parse(String(init?.body)))));
+    const hit = fixture.entries.find((e) => e.method === (init?.method ?? 'GET') && new URL(e.url).pathname === u.pathname && new URL(e.url).search === u.search && (e.requestBody === undefined || cursor(e.requestBody) === cursor(JSON.parse(init?.body as string))));
     return hit ? json(hit.body, hit.status) : json({ error: 'not in fixture' }, 404);
   }) as unknown as typeof fetch;
   return { fetch: fetchImpl, calls };

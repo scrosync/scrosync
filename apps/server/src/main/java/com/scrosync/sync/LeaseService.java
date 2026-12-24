@@ -3,6 +3,7 @@ package com.scrosync.sync;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
+import java.time.Duration;
 import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.UUID;
@@ -18,6 +19,8 @@ import org.springframework.stereotype.Service;
 public class LeaseService {
 
     static final String RELEASE_STATUSES = "IDLE|COOLDOWN|NEEDS_REAUTH|SCHEMA_DRIFT_PAUSED";
+    /** Longer than any cooldown a client picks (4 days). A device with a wrong clock must not block a service for years. */
+    private static final Duration MAX_COOLDOWN = Duration.ofDays(7);
 
     /** result: GRANTED, SKIP_COOLDOWN (held by another device or cooling down), NEEDS_REAUTH or SCHEMA_DRIFT_PAUSED. */
     public record LeaseResult(String result, OffsetDateTime leaseExpiresAt, OffsetDateTime retryAt, String checkpointJson) {}
@@ -79,7 +82,7 @@ public class LeaseService {
                 WHERE user_id = :user AND provider = :provider AND locked_by_device = :device
                 """)
                 .param("status", r.status() == null ? "IDLE" : r.status())
-                .param("cooldownUntil", r.cooldownUntil()).param("checkpointJson", r.checkpointJson())
+                .param("cooldownUntil", capped(r.cooldownUntil())).param("checkpointJson", r.checkpointJson())
                 .param("user", userId).param("provider", r.provider()).param("device", deviceId)
                 .update();
     }
@@ -99,6 +102,11 @@ public class LeaseService {
                     -- never shortens a cooldown: it protects the user's SVOD account from bans
                     cooldown_until = GREATEST(p.cooldown_until, EXCLUDED.cooldown_until)
                 """).param("user", userId).param("provider", provider).param("status", status)
-                .param("cooldownUntil", cooldownUntil).update();
+                .param("cooldownUntil", capped(cooldownUntil)).update();
+    }
+
+    private static OffsetDateTime capped(OffsetDateTime until) {
+        var max = OffsetDateTime.now().plus(MAX_COOLDOWN);
+        return until != null && until.isAfter(max) ? max : until;
     }
 }

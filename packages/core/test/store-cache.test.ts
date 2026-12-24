@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { LocalStore } from '../src';
 import { nodeDriver } from './nodeDriver';
 
@@ -35,5 +35,29 @@ describe('LocalStore metadata cache', () => {
 
     expect(await store.purgeMetadataCache(MAX_AGE)).toBe(1);
     expect(await store.getDoc('media_metadata_cache', 'movie:tmdb:4')).toBeUndefined();
+  });
+});
+
+describe('LocalStore notifications', () => {
+  afterEach(() => void vi.useRealTimers());
+
+  it('groups a burst: one at once, one after it ends, and none after sign-out', async () => {
+    vi.useFakeTimers();
+    const store = await new LocalStore(nodeDriver()).init();
+    let seen: (string | null)[] = [];
+    store.subscribe(() => void store.getMeta('n').then((v) => seen.push(v)));
+    for (let i = 1; i <= 100; i++) await store.setMeta('n', String(i));
+    expect(seen).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(100);
+    expect(seen).toHaveLength(2);
+    expect(seen.at(-1)).toBe('100');
+
+    await store.setMeta('n', '101');
+    await store.clear();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(seen.at(-1)).toBeNull();
+    seen = [];
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(seen).toEqual([]);
   });
 });

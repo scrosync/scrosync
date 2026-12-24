@@ -52,7 +52,9 @@ export function computeStats(events: WatchEvent[], opts: StatsOptions): Stats {
   const days: number[] = [];
   for (const e of events) {
     if (e.deleted || e.status !== 'completed') continue;
-    const day = localDateBucket(e.watchedAt, opts.timeZone);
+    // A date without a time is stored as midnight UTC, which is the day before in the Americas.
+    const dateOnly = e.timestampPrecision !== 'exact' && Date.parse(e.watchedAt) % DAY === 0;
+    const day = localDateBucket(e.watchedAt, dateOnly ? 'UTC' : opts.timeZone);
     if (opts.year != null && !day.startsWith(`${opts.year}-`)) continue;
     const detail = opts.details?.(e.canonicalKey);
     const isMovie = e.mediaType === 'movie';

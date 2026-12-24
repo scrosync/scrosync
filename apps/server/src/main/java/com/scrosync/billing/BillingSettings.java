@@ -123,14 +123,6 @@ class BillingSettings {
         return null;
     }
 
-    String iapkitProductId(String plan) {
-        return switch (plan) {
-            case "monthly" -> iapkitProductMonthly;
-            case "lifetime" -> iapkitProductLifetime;
-            default -> "";
-        };
-    }
-
     private static String nullToEmpty(String value) {
         return value == null ? "" : value;
     }

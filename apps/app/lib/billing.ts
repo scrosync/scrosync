@@ -50,6 +50,23 @@ export function manageStoreUrl(): string {
     : 'https://play.google.com/store/account/subscriptions';
 }
 
+/** A plan that can charge again. The server refuses a second one, so only lifetime stays on offer. */
+export function renews(status: BillingStatus): boolean {
+  return ['ACTIVE', 'PAST_DUE', 'ON_HOLD', 'PAUSED'].includes(status.state) && !status.cancelAtPeriodEnd;
+}
+
+export interface CheckoutReturn { checkout?: string; status?: string; payment_id?: string; subscription_id?: string }
+
+/** What happened to the checkout the customer comes back from. The payment is confirmed only by our own server. */
+export function checkoutResult(back: CheckoutReturn, status: BillingStatus | null | undefined): 'none' | 'declined' | 'waiting' | 'confirmed' {
+  if (back.checkout !== 'success' || status === null) return 'none';
+  if (back.status === 'failed' || back.status === 'cancelled') return 'declined';
+  // An older plan can still be ACTIVE while the new payment is on its way.
+  const lifetime = !!back.payment_id && !back.subscription_id;
+  const active = status?.state === 'ACTIVE' && !status.cancelAtPeriodEnd;
+  return status?.state === 'LIFETIME' || (active && !lifetime) ? 'confirmed' : 'waiting';
+}
+
 export function planLabel(plan: string | null | undefined): string {
   if (plan === 'monthly') return 'Monthly';
   if (plan === 'annual') return 'Annual';
@@ -70,7 +87,10 @@ export function statusSummary(status: BillingStatus | null | undefined): string 
     case 'LIFETIME':
       return 'Lifetime access';
     case 'PAST_DUE':
+    case 'ON_HOLD':
       return 'Payment issue';
+    case 'PAUSED':
+      return 'Paused';
     default:
       return 'No access · subscribe';
   }

@@ -5,6 +5,7 @@ import com.scrosync.integrations.ConnectionService.ProgressState;
 import com.scrosync.integrations.ConnectionService.Push;
 import com.scrosync.integrations.ConnectionService.SyncReport;
 import com.scrosync.integrations.KeyResolver.Ids;
+import com.scrosync.sync.CanonicalKeys;
 import com.scrosync.sync.ScrobbleService;
 import com.scrosync.sync.ScrobbleService.Action;
 import com.scrosync.sync.ScrobbleService.Scrobble;
@@ -30,6 +31,8 @@ import tools.jackson.databind.JsonNode;
 @Component
 class PlexConnector {
 
+    private static final int PAGE = 500;
+
     record Pin(long id, String code, String authUrl) {}
 
     private record TrackContext(List<Scrobble> plays, List<Scrobble> progressPlays, Map<String, String> unwatched,
@@ -42,37 +45,39 @@ class PlexConnector {
     private final KeyResolver resolver;
     private final ConnectionService connections;
     private final CredentialCipher cipher;
+    private final AddressGuard guard;
     private final String plexTv;
 
-    PlexConnector(ScrobbleService scrobbles, KeyResolver resolver, ConnectionService connections, CredentialCipher cipher,
+    PlexConnector(ScrobbleService scrobbles, KeyResolver resolver, ConnectionService connections, CredentialCipher cipher, AddressGuard guard,
                   @Value("${scrosync.plex.tv-url:https://plex.tv}") String plexTv) {
         this.scrobbles = scrobbles;
         this.resolver = resolver;
         this.connections = connections;
         this.cipher = cipher;
+        this.guard = guard;
         this.plexTv = plexTv;
     }
 
-    Pin createPin() {
-        String client = cipher.installationId();
-        var pin = plexTv().post().uri("/api/v2/pins?strong=true").retrieve().body(JsonNode.class);
+    Pin createPin(UUID user) {
+        String client = cipher.plexClientId(user);
+        var pin = plexTv(client).post().uri("/api/v2/pins?strong=true").retrieve().body(JsonNode.class);
         String code = pin.path("code").asString();
         String url = "https://app.plex.tv/auth#?clientID=" + client + "&code=" + code + "&context%5Bdevice%5D%5Bproduct%5D=ScroSync";
         return new Pin(pin.path("id").asLong(), code, url);
     }
 
     /** The account token once the user approved the PIN in the browser; null while pending. */
-    String pinToken(long id) {
-        var pin = plexTv().get().uri("/api/v2/pins/{id}", id).retrieve().body(JsonNode.class);
+    String pinToken(UUID user, long id) {
+        var pin = plexTv(cipher.plexClientId(user)).get().uri("/api/v2/pins/{id}", id).retrieve().body(JsonNode.class);
         return Webhooks.str(pin.path("authToken"));
     }
 
-    private RestClient plexTv() {
-        return Http.client(plexTv, Map.of("X-Plex-Product", "ScroSync", "X-Plex-Client-Identifier", cipher.installationId()));
+    private RestClient plexTv(String client) {
+        return Http.client(plexTv, Map.of("X-Plex-Product", "ScroSync", "X-Plex-Client-Identifier", client));
     }
 
     SyncReport sync(UUID user, Connection c, JsonNode creds) {
-        RestClient http = Http.client(c.baseUrl(), Map.of("X-Plex-Token", creds.path("token").asString()));
+        RestClient http = Http.client(c.baseUrl(), Map.of("X-Plex-Token", creds.path("token").asString()), guard::check);
         Map<String, Push> pushes = connections.pushes(c.id());
         Map<String, ProgressState> progressHere = new HashMap<>();
         if (c.exports()) connections.inProgressEpisodes(user).forEach(p -> progressHere.put(p.canonicalKey(), p));
@@ -86,7 +91,8 @@ class PlexConnector {
             if (type.equals("movie")) {
                 for (var m : all(http, sectionKey, 1)) {
                     var g = guids(m);
-                    var key = resolver.resolve(user, new Ids("movie", g.tmdb, g.imdb, g.tvdb, null, null, false, null));
+                    var key = resolver.resolve(user, new Ids("movie", g.tmdb, g.imdb, g.tvdb, null, null, false, null))
+                            .filter(k -> CanonicalKeys.parse(k) != null);
                     if (key.isEmpty()) skipped++;
                     else track(m, key.get(), ctx, false);
                 }
@@ -96,7 +102,8 @@ class PlexConnector {
                 for (var e : all(http, sectionKey, 4)) {
                     var g = shows.get(e.path("grandparentRatingKey").asString());
                     var key = g == null ? java.util.Optional.<String>empty()
-                            : resolver.resolve(user, new Ids("episode", g.tmdb, g.imdb, g.tvdb, Webhooks.integer(e.path("parentIndex")), Webhooks.integer(e.path("index")), false, null));
+                            : resolver.resolve(user, new Ids("episode", g.tmdb, g.imdb, g.tvdb, Webhooks.integer(e.path("parentIndex")), Webhooks.integer(e.path("index")), false, null))
+                                    .filter(k -> CanonicalKeys.parse(k) != null);
                     if (key.isEmpty()) skipped++;
                     else track(e, key.get(), ctx, true);
                 }
@@ -112,16 +119,17 @@ class PlexConnector {
                 String ratingKey = ctx.unwatched().get(done.canonicalKey());
                 if (ratingKey == null) continue;
                 scrobbles.suppressEcho(user, "plex", done.canonicalKey());
+                // First, because Plex may mark the title although its answer gets lost. A title it did not mark is sent again.
+                connections.recordPush(c.id(), done.canonicalKey(), "WATCHED", done.lastWatchedAt());
                 http.get().uri(b -> b.path("/:/scrobble").queryParam("identifier", "com.plexapp.plugins.library").queryParam("key", ratingKey).build())
                         .retrieve().toBodilessEntity();
-                connections.recordPush(c.id(), done.canonicalKey(), "WATCHED");
                 exported++;
             }
             for (var e : ctx.toUnscrobble().entrySet()) {
                 scrobbles.suppressEcho(user, "plex", e.getKey());
                 http.get().uri(b -> b.path("/:/unscrobble").queryParam("identifier", "com.plexapp.plugins.library").queryParam("key", e.getValue()).build())
                         .retrieve().toBodilessEntity();
-                connections.recordPush(c.id(), e.getKey(), "UNWATCHED");
+                connections.recordPush(c.id(), e.getKey(), "UNWATCHED", null);
                 exported++;
             }
             // Episode resume points: Plex clients persist position with /:/progress (time in milliseconds).
@@ -139,7 +147,7 @@ class PlexConnector {
                                 .queryParam("time", time)
                                 .queryParam("state", "stopped").build())
                         .retrieve().toBodilessEntity();
-                connections.recordPush(c.id(), mine.canonicalKey(), "PROGRESS");
+                connections.recordPush(c.id(), mine.canonicalKey(), "PROGRESS", mine.lastWatchedAt());
                 exported++;
             }
         }
@@ -185,9 +193,18 @@ class PlexConnector {
         return a != null && b != null && Math.abs(Duration.between(a, b).toMinutes()) <= 10;
     }
 
-    private static Iterable<JsonNode> all(RestClient http, String section, int type) {
-        return http.get().uri(b -> b.path("/library/sections/{key}/all").queryParam("type", type).queryParam("includeGuids", 1).build(section))
-                .retrieve().body(JsonNode.class).path("MediaContainer").path("Metadata");
+    /** Read in pages, so a big section stays under the size limit of one answer. A server that ignores them sends everything at once. */
+    private static List<JsonNode> all(RestClient http, String section, int type) {
+        List<JsonNode> items = new ArrayList<>();
+        while (true) {
+            int start = items.size();
+            var page = http.get().uri(b -> b.path("/library/sections/{key}/all").queryParam("type", type).queryParam("includeGuids", 1)
+                            .queryParam("X-Plex-Container-Start", start).queryParam("X-Plex-Container-Size", PAGE).build(section))
+                    .retrieve().body(JsonNode.class).path("MediaContainer");
+            page.path("Metadata").forEach(m -> items.add(Http.only(m, "ratingKey", "grandparentRatingKey", "title", "parentIndex", "index", "Guid",
+                    "viewCount", "lastViewedAt", "viewOffset", "duration")));
+            if (items.size() == start || items.size() >= page.path("totalSize").asInt(0)) return items;
+        }
     }
 
     private record Guids(Integer tmdb, String imdb, Integer tvdb) {}
@@ -197,7 +214,7 @@ class PlexConnector {
         String imdb = null;
         for (var g : item.path("Guid")) {
             String id = g.path("id").asString();
-            if (id.startsWith("imdb://")) imdb = id.substring(7);
+            if (id.startsWith("imdb://")) imdb = MediaServerConnector.imdb(id.substring(7));
             else if (id.startsWith("tmdb://")) tmdb = Webhooks.integer(tools.jackson.databind.node.StringNode.valueOf(id.substring(7)));
             else if (id.startsWith("tvdb://")) tvdb = Webhooks.integer(tools.jackson.databind.node.StringNode.valueOf(id.substring(7)));
         }

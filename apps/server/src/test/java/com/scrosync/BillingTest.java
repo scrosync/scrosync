@@ -17,10 +17,14 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.Executors;
+import java.util.regex.Pattern;
+import java.util.stream.IntStream;
 import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+import tools.jackson.databind.JsonNode;
 
 class BillingTest extends ApiTest {
 
@@ -43,11 +47,15 @@ class BillingTest extends ApiTest {
                          "transactionId":"tx-life","originalTransactionId":"orig-life"}
                         """.formatted(store);
             }
+            // Apple keeps one original id. Google sends its order id, which is new after every renewal.
+            var own = Pattern.compile("own:[0-9a-f-]+").matcher(body);
+            String original = own.find() ? own.group() : "orig-monthly";
             return """
                     {"store":"%s","isValid":true,"state":"ENTITLED","productId":"dev.scrosync.hosted.monthly",
                      "environment":"Production","commerceEnvironment":"production",
-                     "transactionId":"tx-monthly","originalTransactionId":"orig-monthly","expiresAt":%d}
-                    """.formatted(store, expires);
+                     "transactionId":"%s",%s"expiresAt":%d}
+                    """.formatted(store, UUID.randomUUID(),
+                    store.equals("apple") ? "\"originalTransactionId\":\"" + original + "\"," : "", expires);
         });
         UpstreamStub.ROUTES.put("POST /iapkit/v1/subscriptions/bind-user", (q, body) ->
                 body.contains("other-user-token")
@@ -278,6 +286,336 @@ class BillingTest extends ApiTest {
         var stale = rawIapkit(body, String.valueOf(now - 600), "v1=" + "0".repeat(64));
         assertThat(stale.status()).isEqualTo(401);
         assertThat(stale.body().get("error").asString()).isEqualTo("WEBHOOK_TIMESTAMP_EXPIRED");
+    }
+
+    @Test
+    void anOldSubscriptionNeverOverwritesTheOneStillPaid() throws Exception {
+        var user = new Buyer();
+        DodoTime now = DodoTime.now();
+        user.dodo("subscription.active", user.subscription("old", "pdt_monthly", now.plusMonths(1)), now);
+        user.dodo("subscription.active", user.subscription("new", "pdt_annual", now.plusMonths(12)), now.plusSeconds(1));
+        assertThat(user.status().get("plan").asString()).isEqualTo("annual");
+
+        // The old plan renews, is cancelled and an older event of it arrives late: the annual plan stays.
+        user.dodo("subscription.renewed", user.subscription("old", "pdt_monthly", now.plusMonths(2)), now.plusSeconds(2));
+        user.dodo("subscription.cancelled", user.subscription("old", "pdt_monthly", now.plusMonths(2)), now.plusSeconds(4));
+        user.dodo("subscription.updated", user.subscription("old", "pdt_monthly", now.plusMonths(24)), now.plusSeconds(3));
+        assertThat(user.status().get("state").asString()).isEqualTo("ACTIVE");
+        assertThat(user.status().get("plan").asString()).isEqualTo("annual");
+
+        // With both still charging, the end of one falls back to the other at once.
+        user.dodo("subscription.active", user.subscription("third", "pdt_monthly", now.plusMonths(1)), now.plusSeconds(5));
+        user.dodo("subscription.expired", user.subscription("new", "pdt_annual", now.plusMonths(12)), now.plusSeconds(6));
+        assertThat(user.status().get("state").asString()).isEqualTo("ACTIVE");
+        assertThat(user.status().get("plan").asString()).isEqualTo("monthly");
+        user.dodo("subscription.expired", user.subscription("third", "pdt_monthly", now.plusMonths(1)), now.plusSeconds(7));
+        assertThat(user.status().get("state").asString()).isEqualTo("EXPIRED");
+    }
+
+    @Test
+    void aPortalPlanChangeFollowsTheProductNotTheOldMetadata() throws Exception {
+        var user = new Buyer();
+        DodoTime now = DodoTime.now();
+        user.dodo("subscription.active", user.subscription("s", "pdt_monthly", now.plusMonths(1)), now);
+        var changed = user.subscription("s", "pdt_annual", now.plusMonths(12));
+        changed.put("metadata", Map.of("user_id", user.id, "plan", "monthly"));
+        user.dodo("subscription.plan_changed", changed, now.plusSeconds(1));
+        assertThat(user.status().get("plan").asString()).isEqualTo("annual");
+        // A product that left the configuration keeps the plan the subscription already had.
+        user.dodo("subscription.renewed", user.subscription("s", "pdt_retired", now.plusMonths(24)), now.plusSeconds(2));
+        assertThat(user.status().get("plan").asString()).isEqualTo("annual");
+        assertThat(user.status().get("currentPeriodEnd").asString()).startsWith(now.plusMonths(24).toString().substring(0, 10));
+    }
+
+    @Test
+    void storeAndWebPlansDoNotTouchEachOther() throws Exception {
+        var user = new Buyer();
+        assertThat(user.confirm("apple", "monthly").get("status").asString()).isEqualTo("entitled");
+        DodoTime now = DodoTime.now();
+        user.dodo("subscription.active", user.subscription("web", "pdt_annual", now.plusMonths(12)), now);
+        user.iapkit("apple", "subscription.expired", Map.of("active", false, "willRenew", false, "expiresAt", now.value.toEpochMilli()));
+        var afterApple = user.status();
+        assertThat(afterApple.get("state").asString()).isEqualTo("ACTIVE");
+        assertThat(afterApple.get("provider").asString()).isEqualTo("DODO");
+
+        // Confirming a monthly store plan must not shorten the annual web plan or hide its portal.
+        assertThat(user.confirm("apple", "monthly").get("status").asString()).isEqualTo("entitled");
+        var both = user.status();
+        assertThat(both.get("plan").asString()).isEqualTo("annual");
+        assertThat(both.get("canManageBilling").asBoolean()).isTrue();
+
+        // The web plan ends first: the store plan still gives access, and the portal stays open for old invoices.
+        user.dodo("subscription.expired", user.subscription("web", "pdt_annual", now.plusMonths(12)), now.plusSeconds(3));
+        var storeOnly = user.status();
+        assertThat(storeOnly.get("state").asString()).isEqualTo("ACTIVE");
+        assertThat(storeOnly.get("provider").asString()).isEqualTo("APPLE");
+        assertThat(storeOnly.get("canManageBilling").asBoolean()).isTrue();
+    }
+
+    @Test
+    void restoringAPurchaseKeepsTheCancellation() throws Exception {
+        var user = new Buyer();
+        user.confirm("google", "monthly");
+        long end = Instant.now().plus(40, ChronoUnit.DAYS).toEpochMilli();
+        user.iapkit("google", "subscription.canceled", Map.of("active", true, "willRenew", false, "expiresAt", end));
+        assertThat(user.status().get("cancelAtPeriodEnd").asBoolean()).isTrue();
+        user.confirm("google", "monthly");
+        assertThat(user.status().get("cancelAtPeriodEnd").asBoolean()).isTrue();
+    }
+
+    @Test
+    void aDeclinedCardChangesNothing() throws Exception {
+        var user = new Buyer();
+        DodoTime now = DodoTime.now();
+        user.dodo("subscription.failed", user.subscription("declined", "pdt_monthly", now.plusMonths(1)), now);
+        var pending = user.subscription("pending", "pdt_monthly", now.plusMonths(1));
+        pending.put("status", "pending");
+        user.dodo("subscription.updated", pending, now);
+        assertThat(user.status().get("state").asString()).isEqualTo("TRIALING");
+
+        user.dodo("subscription.active", user.subscription("paid", "pdt_annual", now.plusMonths(12)), now.plusSeconds(1));
+        user.dodo("subscription.failed", user.subscription("declined2", "pdt_monthly", now.plusMonths(1)), now.plusSeconds(2));
+        assertThat(user.status().get("state").asString()).isEqualTo("ACTIVE");
+    }
+
+    @Test
+    void onlyALifetimeProductGrantsLifetime() throws Exception {
+        var user = new Buyer();
+        DodoTime now = DodoTime.now();
+        // Metadata can be set by the customer through a static payment link, so it proves nothing.
+        user.dodo("payment.succeeded", user.payment("p1", Map.of("subscription_id", "sub_x", "charge_type", "new")), now);
+        user.dodo("payment.succeeded", user.payment("p2", Map.of("subscription_ids", List.of("sub_x", "sub_y"))), now);
+        user.dodo("payment.succeeded", user.payment("p3", Map.of("product_cart", List.of(Map.of("product_id", "pdt_other", "quantity", 1)))), now);
+        assertThat(user.status().get("state").asString()).isEqualTo("TRIALING");
+        user.dodo("subscription.active", user.subscription("cheap", "pdt_other", now.plusMonths(12)), now);
+        assertThat(user.status().get("state").asString()).isEqualTo("TRIALING");
+
+        user.buyLifetime("p4", now);
+        assertThat(user.status().get("state").asString()).isEqualTo("LIFETIME");
+    }
+
+    @Test
+    void aRefundEndsOnlyThePurchaseThatWasRefunded() throws Exception {
+        var user = new Buyer();
+        DodoTime now = DodoTime.now();
+        user.dodo("subscription.active", user.subscription("m", "pdt_monthly", now.plusMonths(1)), now);
+        user.buyLifetime("first", now.plusSeconds(1));
+        user.buyLifetime("second", now.plusSeconds(2));
+
+        // Refund and dispute payloads carry no ScroSync metadata.
+        user.dodo("refund.succeeded", Map.of("payment_id", user.key("second"), "is_partial", true, "metadata", Map.of()), now.plusSeconds(3));
+        user.dodo("refund.succeeded", Map.of("payment_id", user.key("second"), "is_partial", false, "metadata", Map.of()), now.plusSeconds(4));
+        assertThat(user.status().get("state").asString()).isEqualTo("LIFETIME");
+        user.dodo("dispute.accepted", Map.of("payment_id", user.key("first"), "dispute_status", "dispute_accepted"), now.plusSeconds(5));
+        assertThat(user.status().get("state").asString()).isEqualTo("ACTIVE");
+        assertThat(user.status().get("plan").asString()).isEqualTo("monthly");
+
+        // The refund can arrive before a payment event that Dodo had to retry.
+        user.dodo("refund.succeeded", Map.of("payment_id", user.key("late"), "is_partial", false, "metadata", Map.of()), now.plusSeconds(7));
+        user.buyLifetime("late", now.plusSeconds(6));
+        assertThat(user.status().get("state").asString()).isEqualTo("ACTIVE");
+        // A new purchase after the refunds counts again.
+        user.buyLifetime("again", now.plusSeconds(8));
+        assertThat(user.status().get("state").asString()).isEqualTo("LIFETIME");
+    }
+
+    @Test
+    void aRenewingPlanBlocksASecondCheckoutButNotLifetime() throws Exception {
+        var user = new Buyer();
+        DodoTime now = DodoTime.now();
+        user.dodo("subscription.active", user.subscription("m", "pdt_monthly", now.plusMonths(1)), now);
+        var second = user.checkout("annual");
+        assertThat(second.status()).isEqualTo(409);
+        assertThat(second.body().get("error").asString()).isEqualTo("ALREADY_SUBSCRIBED");
+        assertThat(user.checkout("lifetime").status()).isEqualTo(200);
+
+        // A failed renewal can still be retried and charged, so it blocks as well.
+        user.dodo("subscription.on_hold", user.subscription("m", "pdt_monthly", now.plusMonths(1)), now.plusSeconds(1));
+        assertThat(user.checkout("monthly").status()).isEqualTo(409);
+
+        var cancelling = user.subscription("m", "pdt_monthly", now.plusMonths(1));
+        cancelling.put("cancel_at_next_billing_date", true);
+        user.dodo("subscription.updated", cancelling, now.plusSeconds(2));
+        assertThat(user.status().get("cancelAtPeriodEnd").asBoolean()).isTrue();
+        assertThat(user.checkout("annual").status()).isEqualTo(200);
+    }
+
+    @Test
+    void aWebRenewalHasThreeDaysToArrive() throws Exception {
+        var user = new Buyer();
+        DodoTime now = DodoTime.now();
+        user.dodo("subscription.active", user.subscription("m", "pdt_monthly", now.minusSeconds(2 * 86_400)), now);
+        assertThat(user.status().get("state").asString()).isEqualTo("ACTIVE");
+        assertThat(call("GET", "/api/v1/sync/pull?sinceRev=0&limit=10", user.access, null).status()).isEqualTo(200);
+        user.dodo("subscription.updated", user.subscription("m", "pdt_monthly", now.minusSeconds(4 * 86_400)), now.plusSeconds(1));
+        assertThat(user.status().get("state").asString()).isEqualTo("EXPIRED");
+    }
+
+    @Test
+    void deletingAnAccountFirstCancelsItsWebPlans() throws Exception {
+        var user = new Buyer();
+        DodoTime now = DodoTime.now();
+        user.dodo("subscription.active", user.subscription("a", "pdt_monthly", now.plusMonths(1)), now);
+        user.dodo("subscription.past_due", user.subscription("b", "pdt_annual", now.plusMonths(12)), now);
+        user.dodo("subscription.expired", user.subscription("gone", "pdt_monthly", now.plusMonths(1)), now);
+        String a = "/dodo/subscriptions/" + user.key("a");
+        String b = "/dodo/subscriptions/" + user.key("b");
+        UpstreamStub.route("PATCH " + a, "{\"status\":\"cancelled\"}");
+        UpstreamStub.route("PATCH " + b, "!429");
+        UpstreamStub.route("GET " + b, "!429");
+
+        assertThat(call("DELETE", "/api/v1/account", user.access, Map.of("password", "wrong-password")).status()).isEqualTo(401);
+        assertThat(UpstreamStub.sent("PATCH", a)).isEmpty();
+        var stopped = user.delete();
+        assertThat(stopped.status()).isEqualTo(502);
+        assertThat(stopped.body().get("error").asString()).isEqualTo("PLAN_CANCEL_FAILED");
+        assertThat(user.exists()).isTrue();
+
+        // Second try: Dodo refuses to cancel a cancelled subscription, and says so when asked.
+        for (String path : List.of(a, b)) {
+            UpstreamStub.route("PATCH " + path, "!429");
+            UpstreamStub.route("GET " + path, "{\"status\":\"cancelled\"}");
+        }
+        assertThat(user.delete().status()).isEqualTo(204);
+        assertThat(user.exists()).isFalse();
+        assertThat(json.readTree(UpstreamStub.sent("PATCH", a).getFirst().body()).get("status").asString()).isEqualTo("cancelled");
+        assertThat(UpstreamStub.sent("PATCH", "/dodo/subscriptions/" + user.key("gone"))).isEmpty();
+
+        // Events for the deleted account are accepted, so the provider stops retrying them.
+        user.dodo("subscription.renewed", user.subscription("a", "pdt_monthly", now.plusMonths(2)), now.plusSeconds(5));
+        user.buyLifetime("after", now.plusSeconds(5));
+        user.iapkit("apple", "subscription.renewed", Map.of("active", true, "willRenew", true, "expiresAt", now.plusMonths(1).value.toEpochMilli()));
+    }
+
+    @Test
+    void deletingAnAccountForgetsItsStorePurchasesEvenWhenIapkitIsDown() throws Exception {
+        for (String answer : List.of("{\"ok\":true,\"jobId\":\"j\",\"status\":\"queued\"}", "!429")) {
+            var user = new Buyer();
+            user.confirm("apple", "monthly");
+            UpstreamStub.route("POST /iapkit/v2/subscriptions/user-erasure", answer);
+            assertThat(user.delete().status()).isEqualTo(204);
+            assertThat(UpstreamStub.sent("POST", "/iapkit/v2/subscriptions/user-erasure").getLast().body()).contains(user.id);
+        }
+    }
+
+    @Test
+    void expiredAccountsCanRevokeAndDisconnectButNotSync() throws Exception {
+        var user = new Buyer();
+        String scrobble = integrationToken(user.access, "SCROBBLE_API");
+        String plex = integrationToken(user.access, "WEBHOOK_PLEX");
+        db.sql("UPDATE users SET created_at = now() - interval '8 days' WHERE id = CAST(:id AS uuid)").param("id", user.id).update();
+
+        var listed = call("GET", "/api/v1/tokens", user.access, null);
+        assertThat(listed.status()).isEqualTo(200);
+        assertThat(call("POST", "/api/v1/tokens", user.access, Map.of("scope", "SCROBBLE_API", "label", "new")).status()).isEqualTo(402);
+        assertThat(call("GET", "/api/v1/integrations/servers", user.access, null).status()).isEqualTo(200);
+        assertThat(call("DELETE", "/api/v1/integrations/servers/" + UUID.randomUUID(), user.access, null).status()).isNotEqualTo(402);
+        assertThat(call("POST", "/api/v1/integrations/servers/" + UUID.randomUUID() + "/sync", user.access, null).status()).isEqualTo(402);
+
+        // A working token of an expired account says what is wrong instead of looking invalid.
+        for (var r : List.of(
+                call("POST", "/api/v1/scrobble/stop", scrobble, Map.of("canonicalKey", "movie:tmdb:603", "progress", 95)),
+                call("POST", "/api/v1/integrations/webhook/plex/" + plex, null, Map.of()))) {
+            assertThat(r.status()).isEqualTo(402);
+            assertThat(r.body().get("error").asString()).isEqualTo("BILLING_REQUIRED");
+        }
+        for (var token : listed.body()) {
+            assertThat(call("DELETE", "/api/v1/tokens/" + token.get("id").asString(), user.access, null).status()).isEqualTo(204);
+        }
+        assertThat(call("POST", "/api/v1/scrobble/stop", scrobble, Map.of("canonicalKey", "movie:tmdb:603")).status()).isEqualTo(401);
+    }
+
+    @Test
+    void manyCheckoutsAtOnceDoNotExhaustTheDatabasePool() throws Exception {
+        var user = new Buyer();
+        try (var pool = Executors.newFixedThreadPool(30)) {
+            var calls = IntStream.range(0, 30).mapToObj(i -> pool.submit(() -> user.checkout("monthly").status())).toList();
+            for (var c : calls) assertThat(c.get()).isEqualTo(200);
+        }
+    }
+
+    /** A new account and the provider events about it. Ids are unique per account: all tests share one database. */
+    private final class Buyer {
+        final String access;
+        final String id;
+
+        Buyer() throws Exception {
+            var session = register(email());
+            access = session.get("accessToken").asString();
+            id = session.get("userId").asString();
+        }
+
+        String key(String name) {
+            return name + "_" + id;
+        }
+
+        JsonNode status() throws Exception {
+            return call("GET", "/api/v1/billing/status", access, null).body();
+        }
+
+        Res checkout(String plan) throws Exception {
+            return call("POST", "/api/v1/billing/checkout", access, Map.of("plan", plan));
+        }
+
+        Res delete() throws Exception {
+            return call("DELETE", "/api/v1/account", access, Map.of("password", PASSWORD));
+        }
+
+        boolean exists() {
+            return db.sql("SELECT count(*) FROM users WHERE id = CAST(:id AS uuid)").param("id", id).query(Integer.class).single() == 1;
+        }
+
+        Map<String, Object> subscription(String name, String product, DodoTime next) {
+            Map<String, Object> data = new LinkedHashMap<>();
+            data.put("subscription_id", key(name));
+            data.put("status", "active");
+            data.put("product_id", product);
+            data.put("customer", Map.of("customer_id", key("cus")));
+            data.put("metadata", Map.of("user_id", id, "plan", product.equals("pdt_annual") ? "annual" : "monthly"));
+            data.put("next_billing_date", next.toString());
+            data.put("cancel_at_next_billing_date", false);
+            return data;
+        }
+
+        Map<String, Object> payment(String name, Map<String, Object> extra) {
+            Map<String, Object> data = new LinkedHashMap<>(extra);
+            data.put("payment_id", key(name));
+            data.put("customer", Map.of("customer_id", key("cus")));
+            data.put("metadata", Map.of("user_id", id, "plan", "lifetime"));
+            return data;
+        }
+
+        void buyLifetime(String name, DodoTime at) throws Exception {
+            dodo("payment.succeeded", payment(name, Map.of("product_cart", List.of(Map.of("product_id", "pdt_lifetime", "quantity", 1)))), at);
+        }
+
+        void dodo(String type, Map<String, Object> data, DodoTime at) throws Exception {
+            var r = dodoWebhook("evt_" + UUID.randomUUID(), type, data, at);
+            assertThat(r.status()).as(r.body().toString()).isEqualTo(200);
+        }
+
+        /** The stub derives the store transaction from the token, so every account buys its own. */
+        JsonNode confirm(String store, String plan) throws Exception {
+            var r = call("POST", "/api/v1/billing/iap/confirm", access,
+                    Map.of("store", store, "purchaseToken", "own:" + id, "productId", "dev.scrosync.hosted." + plan));
+            assertThat(r.status()).as(r.body().toString()).isEqualTo(200);
+            return r.body();
+        }
+
+        void iapkit(String store, String type, Map<String, Object> subscription) throws Exception {
+            Map<String, Object> event = new LinkedHashMap<>();
+            event.put("eventId", "evt_" + UUID.randomUUID());
+            event.put("eventType", type);
+            event.put("eventVersion", "1.0");
+            event.put("occurredAt", System.currentTimeMillis());
+            event.put("store", store);
+            event.put("environment", "production");
+            event.put("userId", id);
+            event.put("productId", "dev.scrosync.hosted.monthly");
+            event.put("subscription", subscription);
+            var r = iapkitWebhook(json.writeValueAsString(event), "unused");
+            assertThat(r.status()).as(r.body().toString()).isEqualTo(200);
+        }
     }
 
     private Res dodoWebhook(String eventId, String type, Map<String, Object> data, DodoTime at) throws Exception {

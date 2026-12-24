@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
-import { ActivityIndicator, Modal, Pressable, ScrollView, View } from 'react-native';
+import { AccessibilityInfo, ActivityIndicator, Modal, Platform, Pressable, ScrollView, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { SvgXml } from 'react-native-svg';
 import { ART, type ArtName } from '../art';
@@ -103,6 +103,8 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   const show = useCallback((msg: ToastMsg) => {
     clearTimeout(timer.current);
     setToast(msg);
+    // accessibilityLiveRegion works on Android and web only.
+    if (Platform.OS === 'ios') AccessibilityInfo.announceForAccessibility(msg.message);
     timer.current = setTimeout(() => setToast(null), 4000);
   }, []);
   useEffect(() => () => clearTimeout(timer.current), []);

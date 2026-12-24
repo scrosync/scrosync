@@ -1,10 +1,12 @@
 package com.scrosync.auth;
 
+import com.scrosync.ApiException;
 import com.scrosync.billing.BillingService;
 import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
+import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
 
@@ -51,11 +53,12 @@ public class IntegrationTokenService {
                 .param("id", id).param("user", userId).update() == 1;
     }
 
-    /** Owner of a live token, only if it was issued for the scope the calling endpoint requires. */
+    /** Owner of a live token, only if it was issued for the scope the calling endpoint requires. 402 when a hosted account has no plan. */
     public Optional<UUID> resolve(String rawToken, Scope scope) {
-        return db.sql("UPDATE integration_tokens SET last_used_at = now() WHERE token_hash = :hash AND scope = :scope AND NOT revoked RETURNING user_id")
+        Optional<UUID> owner = db.sql("UPDATE integration_tokens SET last_used_at = now() WHERE token_hash = :hash AND scope = :scope AND NOT revoked RETURNING user_id")
                 .param("hash", Tokens.sha256(rawToken)).param("scope", scope.name())
-                .query(UUID.class).optional()
-                .filter(billing::hasAccess);
+                .query(UUID.class).optional();
+        if (owner.isPresent() && !billing.hasAccess(owner.get())) throw new ApiException(HttpStatus.PAYMENT_REQUIRED, "BILLING_REQUIRED");
+        return owner;
     }
 }

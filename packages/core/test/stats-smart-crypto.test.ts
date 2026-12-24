@@ -40,6 +40,20 @@ describe('stats', () => {
   it('year in review filters by local calendar year', () => {
     expect(computeStats(events, { timeZone: 'UTC', today: '2026-12-02', year: 2025 }).plays).toBe(1);
   });
+
+  it('a play known only by its day counts on that day in every time zone', () => {
+    const midnight = '2026-05-01T00:00:00.000Z';
+    const later = '2026-05-01T03:00:00.000Z'; // the service's own time, in a day-only list
+    const plays = [
+      { ...play(midnight, 'letterboxd', 'movie', 'movie:tmdb:1'), timestampPrecision: 'day_only' as const },
+      { ...play(midnight, 'imdb', 'movie', 'movie:tmdb:2'), timestampPrecision: 'unknown' as const },
+      { ...play(later, 'jiohotstar', 'movie', 'movie:tmdb:3'), timestampPrecision: 'day_only' as const },
+      play(midnight, 'jellyfin', 'movie', 'movie:tmdb:4'),
+    ];
+    const heatmap = (timeZone: string) => computeStats(plays, { timeZone, today: '2026-05-02' }).heatmap;
+    expect(heatmap('America/Los_Angeles')).toEqual({ '2026-05-01': 2, '2026-04-30': 2 });
+    expect(heatmap('Pacific/Auckland')).toEqual({ '2026-05-01': 4 });
+  });
 });
 
 describe('smart lists', () => {

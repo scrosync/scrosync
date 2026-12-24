@@ -2,6 +2,7 @@ import { build } from 'esbuild';
 import { execFileSync } from 'node:child_process';
 import { copyFileSync, cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
+import { fileURLToPath } from 'node:url';
 
 const require = createRequire(import.meta.url);
 const providers = JSON.parse(readFileSync(require.resolve('@scrosync/adapters/provider-config.json'), 'utf8')).providers;
@@ -119,7 +120,7 @@ async function packageForStores() {
   }
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (fileURLToPath(import.meta.url) === process.argv[1]) {
   const arg = process.argv[2] ?? 'chrome';
   if (arg === 'package') {
     await packageForStores();

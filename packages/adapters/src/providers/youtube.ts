@@ -1,4 +1,6 @@
 import { PROVIDERS, pageValue } from '../config';
+import { shape } from '../drift';
+import { SchemaDriftError } from '../errors';
 import type { HistoryPage, Tier1Adapter } from '../runner';
 import type { SvodItem } from '../types';
 
@@ -29,22 +31,24 @@ export function seconds(length: string | undefined): number | null {
 const WEEKDAYS = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'];
 const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
 
-/** English history section headers ("Today", "Monday", "Nov 28", "28 Nov 2025") -> a UTC day, or null if unknown. */
+/**
+ * English history section headers ("Today", "Monday", "Nov 28", "28 Nov 2025") -> that calendar day of the browser as
+ * UTC midnight, or null if unknown.
+ */
 export function sectionDay(header: string, now: Date): Date | null {
   const h = header.trim().toLowerCase();
-  const day = (d: Date) => new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()));
-  const back = (n: number) => day(new Date(now.getTime() - n * 86_400_000));
+  const back = (n: number) => new Date(Date.UTC(now.getFullYear(), now.getMonth(), now.getDate() - n));
   if (h === 'today') return back(0);
   if (h === 'yesterday') return back(1);
   const wd = WEEKDAYS.indexOf(h);
-  if (wd >= 0) return back(((now.getUTCDay() - wd + 7) % 7) || 7);
+  if (wd >= 0) return back(((now.getDay() - wd + 7) % 7) || 7);
   const m = /^(?:([a-z]{3})[a-z]* (\d{1,2})|(\d{1,2}) ([a-z]{3})[a-z]*)(?:,? (\d{4}))?$/.exec(h);
   if (!m) return null;
   const month = MONTHS.indexOf((m[1] ?? m[4])!);
   if (month < 0) return null;
   const date = Number(m[2] ?? m[3]);
-  let year = m[5] ? Number(m[5]) : now.getUTCFullYear();
-  if (!m[5] && Date.UTC(year, month, date) > now.getTime()) year--;
+  let year = m[5] ? Number(m[5]) : now.getFullYear();
+  if (!m[5] && Date.UTC(year, month, date) > back(0).getTime()) year--;
   return new Date(Date.UTC(year, month, date));
 }
 
@@ -66,14 +70,16 @@ export function historyFromPage(data: unknown, profileHash: string, now: Date): 
         if (length != null && length <= SHORTS_MAX_S) continue;
         const pct = bottom?.progressBar?.thumbnailOverlayProgressBarViewModel?.startPercent ?? null;
         if (pct != null && pct < PREVIEW_MAX_PCT) continue;
+        // Never "now" instead: the same play would come back as a new one on every run.
+        if (!day) throw new SchemaDriftError([{ path: 'itemSectionHeaderRenderer.title', message: 'not an English day header' }], shape(isr.header));
         out.push({
           provider: 'youtube',
           providerItemId: v.contentId,
           profileHash,
           kind: 'movie',
           title: v.metadata?.lockupMetadataViewModel?.title?.content ?? v.contentId,
-          watchedAt: (day ?? now).toISOString(),
-          precision: day ? 'day_only' : 'unknown',
+          watchedAt: day.toISOString(),
+          precision: 'day_only',
           status: pct == null || pct >= 80 ? 'completed' : 'in_progress',
           progressPct: pct,
         });

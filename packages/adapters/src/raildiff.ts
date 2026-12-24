@@ -1,4 +1,3 @@
-import { svodEventId } from '@scrosync/core/ids';
 import type { RailItem, RailSnapshot, SvodItem } from './types';
 
 export const PRESENT_COMPLETE_PCT = 85;
@@ -32,7 +31,7 @@ function advancedByOne(prev: RailItem, cur: RailItem): boolean {
 export function diffRails(prev: RailSnapshot | null, railNow: RailItem[], opts: DiffOptions): { items: SvodItem[]; snapshot: RailSnapshot } {
   const keep = (i: RailItem) => !(opts.excludeKinds ?? []).includes(i.kind) && (i.kind === 'movie' || i.kind === 'episode');
   const current = railNow.filter(keep);
-  const before = new Map((prev?.items ?? []).filter(keep).map((i) => [identity(i), i]));
+  const before = new Map((prev?.profileHash === opts.profileHash ? prev.items : []).filter(keep).map((i) => [identity(i), i]));
   const watchedAt = opts.now.toISOString();
   const items: SvodItem[] = [];
   const emit = (i: RailItem, status: SvodItem['status'], confidence: SvodItem['confidence'], pct: number) => {
@@ -73,8 +72,5 @@ export function diffRails(prev: RailSnapshot | null, railNow: RailItem[], opts: 
     if (old.progressPct >= VANISHED_COMPLETE_PCT && old.progressPct < PRESENT_COMPLETE_PCT) emit(old, 'completed', 'inferred', 100); // rule 2
     // rule 4 (< 20 %) and the 20–70 % middle: dismissed or unknowable; emit nothing.
   }
-  return { items, snapshot: { takenAt: watchedAt, items: current } };
+  return { items, snapshot: { profileHash: opts.profileHash, takenAt: watchedAt, items: current } };
 }
-
-/** Deterministic id for a rail-derived item: one per item per local day, like Netflix history rows. */
-export const railEventId = (i: SvodItem, timeZone: string) => svodEventId(i.provider, i.providerItemId, i.profileHash, i.watchedAt, timeZone);

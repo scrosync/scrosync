@@ -1,19 +1,25 @@
 import { useEffect, useState } from 'react';
 import { Linking, Pressable, View } from 'react-native';
-import { Stack, useLocalSearchParams } from 'expo-router';
+import { Redirect, Stack, useLocalSearchParams } from 'expo-router';
 import { parseCanonicalKey, showProgress, type EpisodeMeta } from '@scrosync/core';
 import { Button, Card, Chip, Chips, Divider, Field, Icon, type IconName, ListRow, Loading, PosterHero, Progress, Row, Screen, Section, Sheet, Still, Txt, useTheme, useToast } from '@/components/ui';
 import { EpisodeSheet } from '@/components/title/EpisodeSheet';
 import { OpenInButton } from '@/components/title/OpenInButton';
 import { Facts, PeopleRow, money, useTitleDetails } from '@/components/title/details';
 import { cn } from '@/lib/cn';
+import { errorText } from '@/lib/errors';
 import { STATUS_LABEL, idsOf, shareTitle, stremioUrl, titleOf } from '@/lib/media';
 import { refreshMetadata } from '@/storage/metadata';
 import { today, useLibrary, useServices } from '@/storage/ServicesProvider';
 
+/** The local day of a play. One known only by its date is stored as midnight UTC, which is the day before in the Americas. */
+const dayOf = (iso: string) => new Date(iso).toLocaleDateString(undefined, Date.parse(iso) % 86_400_000 === 0 ? { timeZone: 'UTC' } : undefined);
+
 export default function Item() {
   const { key } = useLocalSearchParams<{ key: string }>();
   const s = useServices();
+  // Only on opening: a session that ends later must not throw away a note being written.
+  const [signedOut] = useState(!s.signedIn);
   const data = useLibrary();
   const t = useTheme();
   const [notes, setNotes] = useState<string | null>(null);
@@ -34,6 +40,7 @@ export default function Item() {
   const m = data?.meta.get(key);
   const details = useTitleDetails(m?.tmdbId, m?.mediaType);
 
+  if (signedOut) return <Redirect href="/login" />;
   if (!data) return <Loading />;
   if (!parsed) return <Txt>Unknown item {key}</Txt>;
   const meta = data.meta.get(key);
@@ -54,10 +61,10 @@ export default function Item() {
       void s.library.markUnwatched(k);
       toast({ message: 'Marked unwatched' });
     } else {
-      void s.library.markWatched({ ...ids, mediaType: 'episode', season: e.season, episode: e.episode });
+      const undo = s.library.markWatchedWithUndo({ ...ids, mediaType: 'episode', season: e.season, episode: e.episode });
       toast({
         message: `Marked S${e.season} · E${e.episode} watched`,
-        action: { label: 'Undo', onPress: () => void s.library.markUnwatched(k) },
+        action: { label: 'Undo', onPress: () => void undo.then((run) => run()) },
       });
     }
   };
@@ -74,7 +81,7 @@ export default function Item() {
   const eyebrow = [kindLabel, year, genres].filter(Boolean).join(' · ');
   const seasonCount = seasons.length;
   const heroMeta = [meta?.runtimeMins ? `${meta.runtimeMins} min` : null, isShow && seasonCount ? `${seasonCount} season${seasonCount > 1 ? 's' : ''}` : null].filter(Boolean).join(' · ');
-  const statusLine = [STATUS_LABEL[state?.status ?? ''] ?? 'Not in library', state?.playCount ? `${state.playCount} play${state.playCount > 1 ? 's' : ''}` : null, state?.lastWatchedAt ? `last ${new Date(state.lastWatchedAt).toLocaleDateString()}` : null].filter(Boolean).join(' · ');
+  const statusLine = [STATUS_LABEL[state?.status ?? ''] ?? 'Not in library', state?.playCount ? `${state.playCount} play${state.playCount > 1 ? 's' : ''}` : null, state?.lastWatchedAt ? `last ${dayOf(state.lastWatchedAt)}` : null].filter(Boolean).join(' · ');
 
   // Primary watch action: a movie marks itself watched; a show marks its next aired, unwatched episode (specials skipped).
   const nextEp = isShow && meta ? meta.episodes.find((e) => e.season > 0 && aired(e) && !episodeStates.has(`${e.season}:${e.episode}`)) ?? null : null;
@@ -138,11 +145,10 @@ export default function Item() {
           label={`Mark S${nextEp.season} · E${nextEp.episode} watched`}
           className="self-stretch"
           onPress={() => {
-            const k = epKey(nextEp);
-            void s.library.markWatched({ ...ids, mediaType: 'episode', season: nextEp.season, episode: nextEp.episode });
+            const undo = s.library.markWatchedWithUndo({ ...ids, mediaType: 'episode', season: nextEp.season, episode: nextEp.episode });
             toast({
               message: `Marked S${nextEp.season} · E${nextEp.episode} watched`,
-              action: { label: 'Undo', onPress: () => void s.library.markUnwatched(k) },
+              action: { label: 'Undo', onPress: () => void undo.then((run) => run()) },
             });
           }}
         />
@@ -282,6 +288,7 @@ export default function Item() {
             <Chip
               key={n}
               label={String(n)}
+              accessibilityLabel={`Rate ${n} out of 10`}
               active={state?.userRating === n}
               onPress={() => void s.library.update(key, { userRating: state?.userRating === n ? null : n })}
             />
@@ -299,8 +306,12 @@ export default function Item() {
             kind="secondary"
             label="Save notes"
             onPress={async () => {
-              await s.library.update(key, { notes });
-              setNotes(null);
+              try {
+                await s.library.update(key, { notes });
+                setNotes(null);
+              } catch (e) {
+                toast({ message: `Note not saved. ${errorText(e)}` });
+              }
             }}
           />
         ) : null}

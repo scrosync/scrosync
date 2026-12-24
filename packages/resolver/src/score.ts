@@ -16,6 +16,22 @@ export function normalize(title: string): string {
     .trim();
 }
 
+const NUMBERS = [['i', 'one'], ['ii', 'two'], ['iii', 'three'], ['iv', 'four'], ['v', 'five'], ['vi', 'six'], ['vii', 'seven'], ['viii', 'eight'], ['ix', 'nine'], ['x', 'ten']];
+
+/** The numbers in a title, which tell the parts of a series apart: "Part Two", "II" and "2" are the same. */
+export function titleNumbers(title: string): string {
+  const words = normalize(title).split(' ');
+  return words
+    .map((w, i) => {
+      if (/^\d+$/.test(w)) return String(Number(w));
+      const n = NUMBERS.findIndex((names) => names.includes(w)) + 1;
+      // A single letter is a number only at the end: "Rocky V", not "V for Vendetta".
+      return n && (w.length > 1 || i === words.length - 1) ? String(n) : '';
+    })
+    .filter(Boolean)
+    .join(' ');
+}
+
 /** 1 for equal normalized titles, else the Dice coefficient of character bigrams. */
 export function titleSimilarity(a: string, b: string): number {
   const x = normalize(a);

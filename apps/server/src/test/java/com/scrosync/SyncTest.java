@@ -5,6 +5,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
+import java.util.Base64;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -114,6 +116,42 @@ class SyncTest extends ApiTest {
     }
 
     @Test
+    void aPlayAfterAnUnwatchCountsWhicheverDeviceSyncsFirst() throws Exception {
+        var play = Map.of("deviceId", "web",
+                "watchEvents", List.of(play("new", "2026-12-02T11:00:00Z", false), play("old", "2026-12-01T20:00:00Z", false)),
+                "mediaStates", List.of(state("movie:tmdb:603", "completed", 2, null, "2026-12-02T11:00:00Z")));
+        var pinned = state("movie:tmdb:603", "dropped", 0, "2026-12-02T10:00:00Z", "2026-12-01T20:00:00Z");
+        pinned.put("status", null);
+        var unwatch = Map.of("deviceId", "phone", "watchEvents", List.of(play("old", "2026-12-01T20:00:00Z", true)), "mediaStates", List.of(pinned));
+        for (var order : List.of(List.of(play, unwatch), List.of(unwatch, play))) {
+            String access = accessToken();
+            // Both devices know the old play; it is written first, so its removal is the later change.
+            push(access, Map.of("deviceId", "web", "watchEvents", List.of(play("old", "2026-12-01T20:00:00Z", false))));
+            for (var body : order) push(access, body);
+            var row = row(access, "movie:tmdb:603");
+            assertThat(row.get("status").asString()).isEqualTo("completed");
+            assertThat(row.get("playCount").asInt()).isEqualTo(1);
+        }
+    }
+
+    @Test
+    void playsMadeOfflineOnTwoDevicesAreAllCounted() throws Exception {
+        String access = accessToken();
+        for (var p : List.of(List.of("a", "2026-12-01T20:00:00Z"), List.of("b", "2026-12-05T20:00:00Z"))) {
+            push(access, Map.of("deviceId", p.getFirst(), "watchEvents", List.of(play(p.getFirst(), p.getLast(), false)),
+                    "mediaStates", List.of(state("movie:tmdb:603", "completed", 1, null, p.getLast()))));
+        }
+        assertThat(row(access, "movie:tmdb:603").get("playCount").asInt()).isEqualTo(2);
+        // The state changed with the plays, so a device that already has the first one gets it.
+        assertThat(row(access, "movie:tmdb:603").get("syncRev").asLong()).isEqualTo(2);
+    }
+
+    private static Map<String, Object> play(String id, String at, boolean deleted) {
+        return Map.of("clientEventId", id, "canonicalKey", "movie:tmdb:603", "provider", "manual", "status", "completed", "progressPct", 100,
+                "watchedAt", at, "deleted", deleted, "updatedAt", deleted ? "2026-12-02T10:00:00Z" : at);
+    }
+
+    @Test
     void listsSyncAndCannotBeWrittenByAnotherAccount() throws Exception {
         String access = accessToken();
         UUID listId = UUID.randomUUID();
@@ -156,6 +194,55 @@ class SyncTest extends ApiTest {
         assertThat(mappings.size()).isEqualTo(1);
         assertThat(mappings.get(0).get("tmdbId").asInt()).isEqualTo(66732);
         assertThat(mappings.get(0).get("imdbId").asString()).isEqualTo("tt4574334");
+    }
+
+    @Test
+    void plaintextIsRefusedAfterTheSwitchToStrictE2ee() throws Exception {
+        String access = accessToken();
+        String now = Instant.now().toString();
+        UUID list = UUID.randomUUID();
+        String salt = Base64.getEncoder().encodeToString(new byte[16]);
+        assertThat(call("PUT", "/api/v1/account/privacy", access, Map.of("privacyMode", "E2EE", "e2eeSalt", salt)).status()).isEqualTo(204);
+
+        // A device in the middle of a long push has not seen the switch yet.
+        for (var rows : List.of(
+                Map.of("watchEvents", List.of(event("plain", "completed", 100, "exact", now))),
+                Map.of("mediaStates", List.of(state("movie:tmdb:603", "completed", 1, null, now))),
+                Map.of("lists", List.of(Map.of("id", list, "name", "Weekend", "updatedAt", now))),
+                Map.of("listItems", List.of(Map.of("listId", list, "canonicalKey", "movie:tmdb:603", "updatedAt", now))))) {
+            var body = new HashMap<String, Object>(rows);
+            body.put("deviceId", "d");
+            var refused = call("POST", "/api/v1/sync/push", access, body);
+            assertThat(refused.status()).as(rows.toString()).isEqualTo(409);
+            assertThat(refused.body().get("error").asString()).isEqualTo("PRIVACY_MODE_CHANGED");
+        }
+        var stored = pullAll(access);
+        assertThat(stored.get("watchEvents").size() + stored.get("mediaStates").size() + stored.get("lists").size()).isZero();
+
+        // Sealed rows, as every client sends them in this mode, still land.
+        push(access, Map.of("deviceId", "d",
+                "watchEvents", List.of(Map.of("clientEventId", "blind-1", "watchedAt", now, "updatedAt", now, "encryptedPayload", "c2VhbGVk")),
+                "mediaStates", List.of(Map.of("canonicalKey", "blind-2", "updatedAt", now, "encryptedPayload", "c2VhbGVk")),
+                "lists", List.of(Map.of("id", list, "updatedAt", now, "description", "e2ee:c2VhbGVk"))));
+        assertThat(pullAll(access).get("mediaStates").size()).isEqualTo(1);
+    }
+
+    @Test
+    void simultaneousMappingPushesInAnyOrderAllSucceed() throws Exception {
+        List<Map<String, ?>> mappings = new ArrayList<>();
+        String run = UUID.randomUUID().toString();
+        for (int i = 0; i < 400; i++) mappings.add(Map.of("provider", "netflix", "providerItemId", run + "-" + i, "tmdbId", i, "mediaType", "movie"));
+        List<String> users = List.of(accessToken(), accessToken(), accessToken());
+        try (var pool = Executors.newVirtualThreadPerTaskExecutor()) {
+            for (int round = 0; round < 3; round++) {
+                var pushes = users.stream().map(access -> {
+                    var mine = new ArrayList<>(mappings);
+                    Collections.shuffle(mine);
+                    return pool.submit(() -> call("POST", "/api/v1/sync/push", access, Map.of("deviceId", "d", "mappings", mine)).status());
+                }).toList();
+                for (var p : pushes) assertThat(p.get()).isEqualTo(200);
+            }
+        }
     }
 
     private JsonNode row(String access, String key) throws Exception {

@@ -84,4 +84,18 @@ class LeaseTest extends ApiTest {
         call("PUT", "/api/v1/providers/status", access, Map.of("provider", "crunchyroll", "status", "IDLE"));
         assertThat(lease(access, "crunchyroll", "phone").get("result").asString()).isEqualTo("GRANTED");
     }
+
+    @Test
+    void aWrongDeviceClockCannotBlockAServiceForYears() throws Exception {
+        String access = accessToken();
+        var weekAhead = OffsetDateTime.now().plusDays(7).plusMinutes(5);
+        call("PUT", "/api/v1/providers/status", access, Map.of("provider", "netflix", "status", "COOLDOWN", "cooldownUntil", "2090-01-01T00:00:00Z"));
+        assertThat(lease(access, "primevideo", "phone").get("result").asString()).isEqualTo("GRANTED");
+        push(access, Map.of("deviceId", "phone", "releaseLease", Map.of("provider", "primevideo", "status", "COOLDOWN", "cooldownUntil", "2090-01-01T00:00:00Z")));
+
+        for (var s : call("GET", "/api/v1/providers/status", access, null).body()) {
+            assertThat(OffsetDateTime.parse(s.get("cooldownUntil").asString())).as(s.toString()).isBetween(OffsetDateTime.now().plusDays(6), weekAhead);
+        }
+        assertThat(lease(access, "netflix", "laptop").get("result").asString()).isEqualTo("SKIP_COOLDOWN");
+    }
 }

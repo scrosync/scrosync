@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { SvodItem } from '@scrosync/adapters';
 import { Library, LocalStore, type Mapping } from '@scrosync/core';
 import { nodeDriver } from '../../core/test/nodeDriver';
@@ -114,6 +114,21 @@ describe('3-tier resolver', () => {
     expect(twins!.candidates.map((c) => c.tmdbId)).toEqual([8001, 8002]);
   });
 
+  it('sequels: the exact title wins over its neighbours, and another part is never taken for certain', async () => {
+    const decide = async (title: string, ...hits: string[]) => {
+      const search = async () => hits.map((t, i) => ({ tmdbId: i + 1, mediaType: 'movie' as const, title: t, year: 1980 + i }));
+      const [res] = await new Resolver({ l1: memoryL1().cache, l3: { search, details: async () => null } }).resolve([item({ title })]);
+      return res!.decision === 'auto' ? hits[res!.ids!.tmdbId - 1] : res!.decision;
+    };
+    expect(await decide('Synthetic Fighter II', 'Synthetic Fighter III', 'Synthetic Fighter II', 'Synthetic Fighter')).toBe('Synthetic Fighter II');
+    expect(await decide('Synthetic Agent: Chapter 2', 'Synthetic Agent: Chapter 3', 'Synthetic Agent: Chapter 2')).toBe('Synthetic Agent: Chapter 2');
+    expect(await decide('Keepers of the Synthetic Nebula', 'Keepers of the Synthetic Nebula 2')).toBe('review');
+    expect(await decide('Keepers of the Synthetic Nebula V', 'Keepers of the Synthetic Nebula')).toBe('review');
+    expect(await decide('Synthetic Dunes: Part One', 'Synthetic Dunes: Part Two')).toBe('review');
+    expect(await decide('Synthetic Dunes: Part One', 'Synthetic Dunes: Part 1')).toBe('Synthetic Dunes: Part 1');
+    expect(await decide('Synthetic Fighter II', 'Synthetic Fighter II', 'The Synthetic Fighter II')).toBe('review');
+  });
+
   it('< 0.60 keeps the raw title without guessing', async () => {
     const [res] = await new Resolver({ l1: memoryL1().cache, l3: tmdb().source }).resolve([item({ title: 'Completely Unknown Title' })]);
     expect(res).toMatchObject({ decision: 'unmatched', canonicalKey: null, candidates: [] });
@@ -171,10 +186,28 @@ describe('ingest', () => {
     expect(wlState?.manualOverrideAt ?? null).toBeNull();
   });
 
-  it('a confirmed review re-keys the same plays instead of duplicating them', async () => {
+  it('a play the user removed stays removed when it is read again, but watching it later that day counts', async () => {
     const store = await new LocalStore(nodeDriver()).init();
     const library = new Library(store);
     const r = new Resolver({ l1: memoryL1().cache, l3: tmdb().source });
+    const read = async (at: string, watchedAt: string) => {
+      vi.useFakeTimers({ toFake: ['Date'], now: Date.parse(at) });
+      await ingest(library, store, await r.resolve([item({ providerItemId: 'm', title: 'The Matrix', watchedAt, precision: 'exact' })]), 'UTC');
+      return [(await store.all('watch_events')).filter((e) => !e.deleted).length, (await store.get('canonical_media_state', 'movie:tmdb:603'))?.status];
+    };
+    expect(await read('2026-12-03T12:00:00Z', '2026-12-03T08:00:00Z')).toEqual([1, 'completed']);
+    vi.setSystemTime(Date.parse('2026-12-03T12:05:00Z'));
+    await library.markUnwatched('movie:tmdb:603');
+    expect(await read('2026-12-03T13:00:00Z', '2026-12-03T08:00:00Z')).toEqual([0, null]);
+    expect(await read('2026-12-03T22:00:00Z', '2026-12-03T20:00:00Z')).toEqual([1, 'completed']);
+    vi.useRealTimers();
+  });
+
+  it('a confirmed review re-keys the same plays instead of duplicating them', async () => {
+    const store = await new LocalStore(nodeDriver()).init();
+    const library = new Library(store);
+    const shared: Mapping[] = [];
+    const r = new Resolver({ l1: memoryL1().cache, l2: { resolveBatch: async () => [], share: async (m) => void shared.push(...m) }, l3: tmdb().source });
     const twins = item({ providerItemId: 't', title: 'Twins' });
     await ingest(library, store, await r.resolve([twins]), 'UTC');
     expect(await store.getDoc('match_review', 'netflix|t')).toBeDefined();
@@ -184,6 +217,7 @@ describe('ingest', () => {
     expect(events).toHaveLength(1);
     expect(events[0]!.tmdbId).toBe(8002);
     expect((await store.get('canonical_media_state', 'movie:tmdb:8002'))?.playCount).toBe(1);
+    expect(shared).toEqual([]); // one person's choice does not decide for everyone
   });
 
   it('matches plays stored without a token once a source is available, in place', async () => {

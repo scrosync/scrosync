@@ -25,7 +25,7 @@ class BillingHostedFilter extends OncePerRequestFilter {
     @Override
     protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain chain)
             throws ServletException, IOException {
-        String path = request.getRequestURI();
+        String path = request.getServletPath();
         if (settings.hosted() || !(path.equals("/api/v1/billing") || path.startsWith("/api/v1/billing/"))) {
             chain.doFilter(request, response);
             return;

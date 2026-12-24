@@ -22,6 +22,25 @@ export function isDuplicatePlay(existing: WatchEvent[], candidate: WatchEvent): 
 }
 
 /**
+ * The plays decide what is watched and how often, once one of them is newer than the last manual choice: merging two rows
+ * cannot count plays that each device saw alone, leave out removed ones, or tell a play from before a choice made
+ * elsewhere from one after it. Null when the row stays as merged. Same as SETTLE in SyncService.java.
+ */
+export function settle(state: MediaState, events: WatchEvent[]): MediaState | null {
+  const mine = events.filter((e) => live(e) && e.canonicalKey === state.canonicalKey);
+  const since = state.manualOverrideAt ? Date.parse(state.manualOverrideAt) : Number.NEGATIVE_INFINITY;
+  if (!mine.some((e) => Date.parse(e.watchedAt) > since)) return null;
+  const playCount = mine.filter(isPlay).length;
+  const progress = mine.flatMap((e) => e.progressPct ?? []);
+  return {
+    ...state,
+    status: playCount > 0 ? 'completed' : 'in_progress',
+    playCount,
+    maxProgressPct: playCount > 0 ? 100 : progress.length > 0 ? Math.max(...progress) : null,
+  };
+}
+
+/**
  * Canonical state implied by an item's plays. Every completed, non-deleted event is one play, so rewatches
  * on later days/sessions raise playCount while same-day SVOD repeats share one deterministic event id.
  */

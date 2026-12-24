@@ -8,13 +8,20 @@ import java.util.Base64;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import java.util.stream.IntStream;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.transaction.support.TransactionTemplate;
 
 class AccountAndMetadataTest extends ApiTest {
 
     @Autowired
     MetadataService metadataService;
+
+    @Autowired
+    TransactionTemplate tx;
 
     @Test
     void switchingToE2eeDropsPlaintextAndBumpsTheRevision() throws Exception {
@@ -32,6 +39,20 @@ class AccountAndMetadataTest extends ApiTest {
         var pulled = pullAll(access);
         assertThat(pulled.get("mediaStates").size()).isZero();
         assertThat(pulled.get("currentRev").asLong()).isEqualTo(2);
+    }
+
+    @Test
+    void manyDevicesCanReadTheAccountAtOnce() throws Exception {
+        String email = email();
+        String access = register(email).get("accessToken").asString();
+        try (var pool = Executors.newVirtualThreadPerTaskExecutor()) {
+            var calls = IntStream.range(0, 40).mapToObj(i -> pool.submit(() -> call("GET", "/api/v1/account", access, null))).toList();
+            for (var c : calls) {
+                var r = c.get(20, TimeUnit.SECONDS);
+                assertThat(r.status()).isEqualTo(200);
+                assertThat(r.body().get("email").asString()).isEqualTo(email);
+            }
+        }
     }
 
     @Test
@@ -109,6 +130,27 @@ class AccountAndMetadataTest extends ApiTest {
         var late = call("POST", "/api/v1/metadata/cache", owner, Map.of("tmdbId", 9996, "mediaType", "movie", "title", "Owner Title"));
         assertThat(late.status()).isEqualTo(409);
         assertThat(metadataService.get(user(owner), 9996, "movie")).isEmpty();
+    }
+
+    @Test
+    void metadataSentDuringTheSwitchToE2eeIsNotKept() throws Exception {
+        String access = accessToken();
+        UUID user = user(access);
+        try (var pool = Executors.newVirtualThreadPerTaskExecutor()) {
+            var late = tx.execute(t -> {
+                db.sql("UPDATE users SET privacy_mode = 'E2EE' WHERE id = :user").param("user", user).update();
+                var sent = pool.submit(() -> call("POST", "/api/v1/metadata/cache", access, Map.of("tmdbId", 1, "mediaType", "movie", "title", "Private Title")).status());
+                try {
+                    sent.get(1, TimeUnit.SECONDS);
+                } catch (Exception waiting) {
+                    // Expected: the write waits for the switch to finish.
+                }
+                db.sql("DELETE FROM media_metadata_cache WHERE user_id = :user").param("user", user).update();
+                return sent;
+            });
+            assertThat(late.get()).isEqualTo(409);
+        }
+        assertThat(metadataService.get(user, 1, "movie")).isEmpty();
     }
 
     private UUID user(String access) throws Exception {
@@ -191,7 +233,7 @@ class AccountAndMetadataTest extends ApiTest {
     }
 
     @Test
-    void switchingToE2eeRemovesServerSideConnectorCredentials() throws Exception {
+    void switchingToE2eeRemovesWhatConnectorsStored() throws Exception {
         String access = accessToken();
         var created = call("POST", "/api/v1/integrations/servers", access, Map.of(
                 "type", "JELLYFIN", "baseUrl", "https://jellyfin.example", "token", "jf-secret", "externalUserId", "u1"));
@@ -199,10 +241,16 @@ class AccountAndMetadataTest extends ApiTest {
         assertThat(db.sql("SELECT count(*) FROM external_connections WHERE user_id = CAST(:id AS uuid)")
                 .param("id", accessUserId(access)).query(Integer.class).single()).isEqualTo(1);
 
+        // The note that a title was marked on the media server names the title too.
+        db.sql("INSERT INTO echo_suppressions (user_id, source, canonical_key, expires_at) VALUES (CAST(:id AS uuid), 'jellyfin', 'movie:tmdb:603', now())")
+                .param("id", accessUserId(access)).update();
+
         String salt = Base64.getEncoder().encodeToString(new byte[16]);
         assertThat(call("PUT", "/api/v1/account/privacy", access, Map.of("privacyMode", "E2EE", "e2eeSalt", salt)).status()).isEqualTo(204);
-        assertThat(db.sql("SELECT count(*) FROM external_connections WHERE user_id = CAST(:id AS uuid)")
-                .param("id", accessUserId(access)).query(Integer.class).single()).isZero();
+        for (String table : List.of("external_connections", "echo_suppressions")) {
+            assertThat(db.sql("SELECT count(*) FROM " + table + " WHERE user_id = CAST(:id AS uuid)")
+                    .param("id", accessUserId(access)).query(Integer.class).single()).as(table).isZero();
+        }
     }
 
     @Test

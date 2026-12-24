@@ -1,14 +1,15 @@
 import { describe, expect, it } from 'vitest';
-import { diffRails, railEventId } from '../src/raildiff';
+import { svodEventId } from '@scrosync/core/ids';
+import { diffRails } from '../src/raildiff';
 import { runAdapter, type Tier2Adapter } from '../src/runner';
-import type { RailItem, RailSnapshot } from '../src/types';
+import type { RailItem, RailSnapshot, SvodItem } from '../src/types';
 import { base } from './helpers';
 
 const day = (d: number) => new Date(`2026-12-0${d}T20:00:00Z`);
 const opts = (d: number) => ({ provider: 'jiohotstar', profileHash: 'p1', now: day(d), excludeKinds: ['live', 'sport', 'clip'] });
 const ep = (id: string, season: number, episode: number, progressPct: number): RailItem => ({ id, kind: 'episode', title: `Ep ${episode}`, seriesId: 'show1', seriesTitle: 'Show', season, episode, progressPct });
 const movie = (id: string, progressPct: number): RailItem => ({ id, kind: 'movie', title: id, progressPct });
-const snap = (items: RailItem[]): RailSnapshot => ({ takenAt: day(1).toISOString(), items });
+const snap = (items: RailItem[]): RailSnapshot => ({ profileHash: 'p1', takenAt: day(1).toISOString(), items });
 
 describe('Tier 2 rail diff', () => {
   it('rule 1: present at >= 85 % is completed with high confidence', () => {
@@ -46,6 +47,14 @@ describe('Tier 2 rail diff', () => {
     expect(diffRails(snap([movie('m1', 10), movie('m2', 50)]), [], opts(2)).items).toEqual([]);
   });
 
+  it('ignores a snapshot of another profile, and one that does not say whose it is', () => {
+    const { items, snapshot } = diffRails({ ...snap([movie('m1', 75)]), profileHash: 'p2' }, [], opts(2));
+    expect(items).toEqual([]);
+    expect(snapshot.profileHash).toBe('p1');
+    const { profileHash: _, ...old } = snap([movie('m1', 75)]);
+    expect(diffRails(old as RailSnapshot, [], opts(2)).items).toEqual([]);
+  });
+
   it('live, sport and clip tiles never produce plays', () => {
     const live: RailItem = { id: 'ipl', kind: 'sport', title: 'Match', progressPct: 99 };
     expect(diffRails(snap([{ ...live, progressPct: 80 }]), [live], opts(2)).items).toEqual([]);
@@ -60,7 +69,8 @@ describe('Tier 2 rail diff', () => {
     // e1 completes once on day 2 (88 %, high); moving on to e2 on day 3 must not complete it again (no phantom rewatch).
     expect(done.map((i) => `${i.providerItemId}@${i.watchedAt.slice(0, 10)}:${i.confidence}`)).toEqual(['e1@2026-12-02:high', 'm1@2026-12-03:inferred']);
     const again = diffRails(d1.snapshot, [ep('e1', 1, 1, 88), movie('m1', 72)], { ...opts(2), now: new Date('2026-12-02T23:00:00Z') });
-    expect(railEventId(again.items[0]!, 'UTC')).toBe(railEventId(d2.items[0]!, 'UTC'));
+    const id = (i: SvodItem) => svodEventId(i.provider, i.providerItemId, i.profileHash, i.watchedAt, 'UTC');
+    expect(id(again.items[0]!)).toBe(id(d2.items[0]!));
   });
 
   it('runs through runAdapter with the provider config exclusions and returns the new snapshot', async () => {

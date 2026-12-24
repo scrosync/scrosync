@@ -58,10 +58,11 @@ export function Button({ label, onPress, kind = 'primary', size, icon, disabled,
   );
 }
 
-export function Chip({ label, active, onPress }: { label: string; active?: boolean; onPress: () => void }) {
+export function Chip({ label, active, onPress, accessibilityLabel }: { label: string; active?: boolean; onPress: () => void; accessibilityLabel?: string }) {
   return (
     <Pressable
       accessibilityRole="button"
+      accessibilityLabel={accessibilityLabel ?? label}
       accessibilityState={{ selected: !!active }}
       onPress={onPress}
       className={cn('h-8 justify-center rounded-pill px-3.5 active:opacity-80', active ? 'bg-accent' : 'bg-surface-2')}

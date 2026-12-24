@@ -9,10 +9,12 @@ import java.security.spec.PKCS8EncodedKeySpec;
 import java.security.spec.RSAPublicKeySpec;
 import com.nimbusds.jose.jwk.gen.RSAKeyGenerator;
 import com.nimbusds.jose.jwk.source.ImmutableJWKSet;
+import jakarta.servlet.http.HttpServletRequest;
 import java.util.List;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.http.HttpHeaders;
 import org.springframework.security.config.Customizer;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configurers.AbstractHttpConfigurer;
@@ -21,6 +23,7 @@ import org.springframework.security.crypto.argon2.Argon2PasswordEncoder;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.oauth2.jwt.JwtDecoder;
 import org.springframework.security.oauth2.jwt.JwtEncoder;
+import org.springframework.security.oauth2.jwt.JwtValidators;
 import org.springframework.security.oauth2.jwt.NimbusJwtDecoder;
 import org.springframework.security.oauth2.jwt.NimbusJwtEncoder;
 import org.springframework.security.oauth2.server.resource.web.BearerTokenResolver;
@@ -49,10 +52,14 @@ class SecurityConfig {
                 .build();
     }
 
-    /** Scrobble bearer tokens are usually integration tokens, not JWTs; the controller checks both. */
+    /**
+     * Scrobble bearer tokens are usually integration tokens, not JWTs; the controller checks both.
+     * /auth endpoints never need the access token, and an expired one must not stop refresh or sign-out.
+     */
     private static BearerTokenResolver bearerResolver() {
         var standard = new DefaultBearerTokenResolver();
-        return request -> request.getRequestURI().startsWith("/api/v1/scrobble/") ? null : standard.resolve(request);
+        return request -> request.getServletPath().startsWith("/api/v1/scrobble/") || request.getServletPath().startsWith("/api/v1/auth/")
+                ? null : standard.resolve(request);
     }
 
     /** Only needed when the web app is served from another origin (Expo dev server). Production serves it same-origin. */
@@ -67,7 +74,14 @@ class SecurityConfig {
             config.setAllowCredentials(true);
             source.registerCorsConfiguration("/api/**", config);
         }
-        return source;
+        // A proxy may not forward the public port. Origin equal to Host is the same site whatever the port.
+        return request -> sameSite(request) ? null : source.getCorsConfiguration(request);
+    }
+
+    private static boolean sameSite(HttpServletRequest request) {
+        String origin = request.getHeader(HttpHeaders.ORIGIN);
+        String host = request.getHeader(HttpHeaders.HOST);
+        return origin != null && host != null && origin.replaceFirst("^https?://", "").equalsIgnoreCase(host);
     }
 
     /**
@@ -108,8 +122,10 @@ class SecurityConfig {
     }
 
     @Bean
-    JwtDecoder jwtDecoder(RSAKey key) throws JOSEException {
-        return NimbusJwtDecoder.withPublicKey(key.toRSAPublicKey()).build();
+    JwtDecoder jwtDecoder(RSAKey key, PasswordChanges changes) throws JOSEException {
+        var decoder = NimbusJwtDecoder.withPublicKey(key.toRSAPublicKey()).build();
+        decoder.setJwtValidator(JwtValidators.createDefaultWithValidators(List.of(changes)));
+        return decoder;
     }
 
     @Bean

@@ -6,7 +6,7 @@ import com.scrosync.stremio.WatchedBitField;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 
-/** Fixture shared with packages/stremio-codec: videos 1 and 3 of 4 watched, written when video 3 was the anchor. */
+/** Fixture: videos 1 and 3 of 4 watched, written when video 3 was the anchor. */
 class WatchedBitFieldTest {
 
     static final List<String> VIDEOS = List.of("tt1:1:1", "tt1:1:2", "tt1:1:3", "tt1:1:4");

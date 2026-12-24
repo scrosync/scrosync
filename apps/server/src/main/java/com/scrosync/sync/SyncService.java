@@ -1,5 +1,6 @@
 package com.scrosync.sync;
 
+import com.scrosync.ApiException;
 import com.scrosync.catalog.CatalogService;
 import com.scrosync.catalog.CatalogService.Mapping;
 import com.scrosync.sync.LeaseService.LeaseRelease;
@@ -14,9 +15,12 @@ import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.PositiveOrZero;
 import jakarta.validation.constraints.Size;
 import java.time.OffsetDateTime;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
+import java.util.stream.Stream;
+import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.namedparam.SimplePropertySqlParameterSource;
 import org.springframework.jdbc.core.namedparam.SqlParameterSource;
@@ -114,6 +118,14 @@ public class SyncService {
             listItems = Objects.requireNonNullElse(listItems, List.of());
             mappings = Objects.requireNonNullElse(mappings, List.of());
         }
+
+        /** Rows a Strict E2EE client never sends: there, rows are sealed and list items travel inside their list. */
+        boolean hasPlaintext() {
+            return watchEvents.stream().anyMatch(e -> e.encryptedPayload() == null)
+                    || mediaStates.stream().anyMatch(s -> s.encryptedPayload() == null)
+                    || lists.stream().anyMatch(l -> l.description() == null || !l.description().startsWith("e2ee:"))
+                    || !listItems.isEmpty();
+        }
     }
 
     /** Apply rows with fromRev < syncRev <= toRev, then pull again from toRev while hasMore. */
@@ -139,17 +151,31 @@ public class SyncService {
     @Transactional
     public long push(UUID userId, PushRequest req) {
         long rev = revisions.next(userId);
+        // Read under the lock: a device in the middle of a long push may have missed the switch to Strict E2EE.
+        // It learns the new mode at the start of its next sync and sends everything again, sealed.
+        if (req.hasPlaintext() && "E2EE".equals(revisions.privacyMode(userId))) throw new ApiException(HttpStatus.CONFLICT, "PRIVACY_MODE_CHANGED");
         int written = 0;
         for (var e : req.watchEvents()) written += db.sql(UPSERT_EVENT).paramSource(params(e, userId, rev)).update();
         for (var s : req.mediaStates()) written += db.sql(UPSERT_STATE).paramSource(params(s, userId, rev)).update();
+        settle(db, userId, rev, Stream.concat(req.watchEvents().stream().map(WatchEvent::canonicalKey), req.mediaStates().stream().map(MediaState::canonicalKey)));
         // Lists before items: items reference them.
         for (var l : req.lists()) written += db.sql(UPSERT_LIST).paramSource(params(l, userId, rev)).update();
         for (var i : req.listItems()) written += db.sql(UPSERT_ITEM).paramSource(params(i, userId, rev)).update();
-        req.mappings().forEach(catalog::upsert);
+        // One order for everybody: two pushes that lock the same shared rows in different orders would deadlock.
+        req.mappings().stream().sorted(Comparator.comparing(Mapping::provider).thenComparing(Mapping::providerItemId)).forEach(catalog::upsert);
         if (req.releaseLease() != null) leases.release(userId, req.deviceId(), req.releaseLease());
         if (written == 0) return rev - 1;
         revisions.commit(userId, rev);
         return rev;
+    }
+
+    /**
+     * The plays decide what is watched and how often, once one of them is newer than the last manual choice: merging two
+     * rows cannot count plays that each device saw alone, or leave out removed ones. Same as settle() in aggregate.ts.
+     */
+    static void settle(JdbcClient db, UUID userId, long rev, Stream<String> titles) {
+        String[] keys = titles.filter(Objects::nonNull).distinct().toArray(String[]::new);
+        if (keys.length > 0) db.sql(SETTLE).param("user", userId).param("rev", rev).param("keys", keys).update();
     }
 
     /**
@@ -168,6 +194,7 @@ public class SyncService {
         db.sql("DELETE FROM canonical_media_state WHERE user_id = :user").param("user", userId).update();
         db.sql("DELETE FROM custom_lists WHERE user_id = :user").param("user", userId).update();
         db.sql("DELETE FROM media_metadata_cache WHERE user_id = :user").param("user", userId).update();
+        db.sql("DELETE FROM echo_suppressions WHERE user_id = :user").param("user", userId).update();
         // Strict E2EE cannot use server-side connector or tracker credentials. Remove them instead of
         // leaving encrypted secrets at rest that later mode switches could revive.
         if ("E2EE".equals(mode)) {
@@ -273,8 +300,8 @@ public class SyncService {
                 sync_rev = EXCLUDED.sync_rev
             """;
 
-    // shortcut: rating/hidden/notes use row-level LWW on updated_at, so a client pushing a stale row can undo a newer
-    // rating from another device. Clients pull before push; move to per-field timestamps if that proves insufficient.
+    // shortcut: rating/hidden/notes use row-level LWW on updated_at. Clients push before they pull, so an edit to one of
+    // them can undo a newer edit to another from a second device; move to per-field timestamps if that proves insufficient.
     static final String UPSERT_STATE = """
             INSERT INTO canonical_media_state AS c (user_id, canonical_key, media_type, tmdb_id, imdb_id, tvdb_id, season, episode,
                 status, play_count, max_progress_pct, first_watched_at, last_watched_at, user_rating, hidden_from_progress,
@@ -311,6 +338,20 @@ public class SyncService {
                 deleted = CASE WHEN EXCLUDED.updated_at >= c.updated_at THEN EXCLUDED.deleted ELSE c.deleted END,
                 updated_at = GREATEST(c.updated_at, EXCLUDED.updated_at),
                 sync_rev = EXCLUDED.sync_rev
+            """;
+
+    private static final String SETTLE = """
+            UPDATE canonical_media_state c SET status = p.status, play_count = p.plays, max_progress_pct = p.progress, sync_rev = :rev
+            FROM (
+                SELECT canonical_key, max(watched_at) AS last_at, count(*) FILTER (WHERE status = 'completed') AS plays,
+                       CASE WHEN bool_or(status = 'completed') THEN 'completed' ELSE 'in_progress' END AS status,
+                       CASE WHEN bool_or(status = 'completed') THEN 100 ELSE max(progress_pct) END AS progress
+                FROM watch_events WHERE user_id = :user AND canonical_key = ANY(:keys) AND NOT deleted
+                GROUP BY canonical_key
+            ) p
+            WHERE c.user_id = :user AND c.canonical_key = p.canonical_key
+              AND (c.manual_override_at IS NULL OR p.last_at > c.manual_override_at)
+              AND (c.status, c.play_count, c.max_progress_pct) IS DISTINCT FROM (p.status, p.plays, p.progress)
             """;
 
     // The WHERE on user_id stops one account from rewriting another's list by reusing its id.

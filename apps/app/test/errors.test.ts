@@ -13,8 +13,9 @@ describe('errorText', () => {
     expect(errorText(new ApiError(400, 'INVALID_TIMEZONE'))).toBe('The server refused this request (INVALID_TIMEZONE).');
   });
   it('names a lost connection in every browser', () => {
-    for (const m of ['Failed to fetch', 'NetworkError when attempting to fetch resource.', 'Load failed', 'Network request failed'])
+    for (const m of ['Failed to fetch', 'NetworkError when attempting to fetch resource.', 'Load failed', 'Network request failed']) {
       expect(errorText(new TypeError(m))).toBe('Cannot reach the server. Check your connection.');
+    }
   });
   it('explains extension problems and keeps messages the app wrote', () => {
     expect(errorText(new TransportError('extension watchdog', 'timeout'))).toContain('too long');

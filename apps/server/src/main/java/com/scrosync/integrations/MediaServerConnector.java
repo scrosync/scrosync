@@ -6,16 +6,20 @@ import com.scrosync.integrations.ConnectionService.ProgressState;
 import com.scrosync.integrations.ConnectionService.Push;
 import com.scrosync.integrations.ConnectionService.SyncReport;
 import com.scrosync.integrations.KeyResolver.Ids;
+import com.scrosync.sync.CanonicalKeys;
 import com.scrosync.sync.ScrobbleService;
 import com.scrosync.sync.ScrobbleService.Action;
 import com.scrosync.sync.ScrobbleService.Scrobble;
 import java.time.Duration;
 import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
+import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import org.springframework.http.HttpStatus;
@@ -33,15 +37,19 @@ class MediaServerConnector {
 
     private static final int PAGE = 500;
     private static final Duration ECHO_WINDOW = Duration.ofMinutes(10);
+    /** The one format both Jellyfin and Emby read, always as UTC. */
+    private static final DateTimeFormatter DATE_PLAYED = DateTimeFormatter.ofPattern("yyyyMMddHHmmss").withZone(ZoneOffset.UTC);
 
     private final ScrobbleService scrobbles;
     private final KeyResolver resolver;
     private final ConnectionService connections;
+    private final AddressGuard guard;
 
-    MediaServerConnector(ScrobbleService scrobbles, KeyResolver resolver, ConnectionService connections) {
+    MediaServerConnector(ScrobbleService scrobbles, KeyResolver resolver, ConnectionService connections, AddressGuard guard) {
         this.scrobbles = scrobbles;
         this.resolver = resolver;
         this.connections = connections;
+        this.guard = guard;
     }
 
     SyncReport sync(UUID user, Connection c, JsonNode creds) {
@@ -52,7 +60,7 @@ class MediaServerConnector {
         if (uid == null) throw new ApiException(HttpStatus.BAD_REQUEST, "EXTERNAL_USER_ID_REQUIRED");
         RestClient http = Http.client(c.baseUrl(), jellyfin
                 ? Map.of("Authorization", "MediaBrowser Token=\"" + token + "\"")
-                : Map.of("X-Emby-Token", token));
+                : Map.of("X-Emby-Token", token), guard::check);
         String itemsPath = jellyfin ? "/Items" : "/Users/" + uid + "/Items";
 
         List<JsonNode> items = new ArrayList<>();
@@ -62,7 +70,8 @@ class MediaServerConnector {
                     .queryParam("IncludeItemTypes", "Movie,Episode").queryParam("Fields", "ProviderIds")
                     .queryParam("EnableUserData", true).queryParam("StartIndex", from).queryParam("Limit", PAGE).build())
                     .retrieve().body(JsonNode.class);
-            page.path("Items").forEach(items::add);
+            page.path("Items").forEach(i -> items.add(Http.only(i, "Id", "Type", "Name", "SeriesId", "ProviderIds", "ParentIndexNumber", "IndexNumber",
+                    "RunTimeTicks", "MediaSources", "UserData")));
             if (page.path("Items").size() < PAGE || items.size() >= page.path("TotalRecordCount").asInt()) break;
         }
         // Episodes carry episode-level provider ids; the show's ids come from the series items.
@@ -73,7 +82,7 @@ class MediaServerConnector {
         for (int i = 0; i < ids.size(); i += 100) {
             String chunk = String.join(",", ids.subList(i, Math.min(i + 100, ids.size())));
             http.get().uri(b -> b.path(itemsPath).queryParam("userId", uid).queryParam("Ids", chunk).queryParam("Fields", "ProviderIds").build())
-                    .retrieve().body(JsonNode.class).path("Items").forEach(s -> series.put(s.path("Id").asString(), s));
+                    .retrieve().body(JsonNode.class).path("Items").forEach(s -> series.put(s.path("Id").asString(), Http.only(s, "ProviderIds")));
         }
 
         Map<String, Push> pushes = connections.pushes(c.id());
@@ -92,8 +101,9 @@ class MediaServerConnector {
             boolean episode = "Episode".equals(item.path("Type").asString());
             var provider = (episode ? series.getOrDefault(item.path("SeriesId").asString(), item) : item).path("ProviderIds");
             var keyOpt = resolver.resolve(user, new Ids(episode ? "episode" : "movie", Webhooks.integer(Webhooks.ci(provider, "Tmdb")),
-                    Webhooks.str(Webhooks.ci(provider, "Imdb")), Webhooks.integer(Webhooks.ci(provider, "Tvdb")),
-                    Webhooks.integer(item.path("ParentIndexNumber")), Webhooks.integer(item.path("IndexNumber")), false, null));
+                    imdb(Webhooks.str(Webhooks.ci(provider, "Imdb"))), Webhooks.integer(Webhooks.ci(provider, "Tvdb")),
+                    Webhooks.integer(item.path("ParentIndexNumber")), Webhooks.integer(item.path("IndexNumber")), false, null))
+                    .filter(k -> CanonicalKeys.parse(k) != null);
             if (keyOpt.isEmpty()) {
                 skipped++;
                 continue;
@@ -104,8 +114,7 @@ class MediaServerConnector {
             long runtimeTicks = runtimeTicks(item);
             if (runtimeTicks > 0) runtimes.put(key, runtimeTicks);
             var userData = item.path("UserData");
-            String lastRaw = Webhooks.str(userData.path("LastPlayedDate"));
-            OffsetDateTime last = lastRaw == null ? null : OffsetDateTime.parse(lastRaw);
+            OffsetDateTime last = TrackerBridge.parseTime(Webhooks.str(userData.path("LastPlayedDate")));
             Push push = pushes.get(key);
 
             if (userData.path("Played").asBoolean(false)) {
@@ -115,7 +124,8 @@ class MediaServerConnector {
                     continue;
                 }
                 // A played timestamp created by our own push is an echo, not a new play.
-                if (push != null && "WATCHED".equals(push.action()) && (last == null || near(last, push.pushedAt()))) {
+                if (push != null && "WATCHED".equals(push.action())
+                        && (last == null || near(last, push.pushedAt()) || near(last, push.watchedAt()))) {
                     continue;
                 }
                 plays.add(new Scrobble(source, key, Action.WATCHED, 100.0, last,
@@ -149,17 +159,20 @@ class MediaServerConnector {
                 scrobbles.suppressEcho(user, source, done.canonicalKey());
                 String played = jellyfin ? "/UserPlayedItems/" + itemId : "/Users/" + uid + "/PlayedItems/" + itemId;
                 String userDataPath = jellyfin ? "/UserItems/" + itemId + "/UserData" : "/Users/" + uid + "/Items/" + itemId + "/UserData";
-                http.post().uri(b -> b.path(played).queryParam("userId", uid).build()).retrieve().toBodilessEntity();
+                // The real watch time: without it the server's play looks new after this connection is removed and added again.
+                String playedAt = done.lastWatchedAt() == null ? null : DATE_PLAYED.format(done.lastWatchedAt());
+                http.post().uri(b -> b.path(played).queryParam("userId", uid)
+                        .queryParamIfPresent("DatePlayed", Optional.ofNullable(playedAt)).build()).retrieve().toBodilessEntity();
                 http.post().uri(b -> b.path(userDataPath).queryParam("userId", uid).build())
                         .body(Map.of("PlaybackPositionTicks", 0)).retrieve().toBodilessEntity();
-                connections.recordPush(c.id(), done.canonicalKey(), "WATCHED");
+                connections.recordPush(c.id(), done.canonicalKey(), "WATCHED", done.lastWatchedAt());
                 exported++;
             }
             for (var e : toUnplay.entrySet()) {
                 scrobbles.suppressEcho(user, source, e.getKey());
                 String played = jellyfin ? "/UserPlayedItems/" + e.getValue() : "/Users/" + uid + "/PlayedItems/" + e.getValue();
                 http.delete().uri(b -> b.path(played).queryParam("userId", uid).build()).retrieve().toBodilessEntity();
-                connections.recordPush(c.id(), e.getKey(), "UNWATCHED");
+                connections.recordPush(c.id(), e.getKey(), "UNWATCHED", null);
                 exported++;
             }
             // Episode resume points: advance an unplayed server item when ScroSync has newer progress.
@@ -175,11 +188,16 @@ class MediaServerConnector {
                 String userDataPath = jellyfin ? "/UserItems/" + itemId + "/UserData" : "/Users/" + uid + "/Items/" + itemId + "/UserData";
                 http.post().uri(b -> b.path(userDataPath).queryParam("userId", uid).build())
                         .body(Map.of("PlaybackPositionTicks", ticks)).retrieve().toBodilessEntity();
-                connections.recordPush(c.id(), mine.canonicalKey(), "PROGRESS");
+                connections.recordPush(c.id(), mine.canonicalKey(), "PROGRESS", mine.lastWatchedAt());
                 exported++;
             }
         }
         return new SyncReport(imported, exported, skipped, "OK");
+    }
+
+    /** The id if it is one, otherwise null, so the item's other ids or a skip decide instead of a failed import. */
+    static String imdb(String raw) {
+        return raw != null && raw.matches("tt\\d{1,12}") ? raw : null;
     }
 
     private static long runtimeTicks(JsonNode item) {

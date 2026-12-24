@@ -13,7 +13,17 @@ export type Precision = z.infer<typeof Precision>;
 /** ISO-8601 instant. */
 const instant = z.string().refine((s) => !Number.isNaN(Date.parse(s)), 'not an ISO timestamp');
 /** Byte fields travel as base64 (Jackson's byte[] encoding). */
-const bytes = z.string().nullish();
+const bytes = z.string().refine((s) => s.length % 4 === 0 && /^[A-Za-z0-9+/]*={0,2}$/.test(s), 'not base64').nullish();
+/** The server's INTEGER columns. */
+const int = z.int32();
+const isJson = (s: string) => {
+  try {
+    JSON.parse(s);
+    return true;
+  } catch {
+    return false;
+  }
+};
 
 export const WatchEventSchema = z.object({
   clientEventId: z.string().min(1).max(64),
@@ -24,15 +34,15 @@ export const WatchEventSchema = z.object({
   mediaType: MediaType.nullish(),
   title: z.string().nullish(),
   seriesTitle: z.string().nullish(),
-  season: z.number().int().nullish(),
-  episode: z.number().int().nullish(),
+  season: int.nullish(),
+  episode: int.nullish(),
   watchedAt: instant,
   timestampPrecision: Precision.default('exact'),
   progressPct: z.number().min(0).max(100).nullish(),
   status: EventStatus.nullish(),
-  tmdbId: z.number().int().nullish(),
+  tmdbId: int.nullish(),
   imdbId: z.string().max(16).nullish(),
-  tvdbId: z.number().int().nullish(),
+  tvdbId: int.nullish(),
   encryptedPayload: bytes,
   deleted: z.boolean().default(false),
   updatedAt: instant,
@@ -43,17 +53,17 @@ export type WatchEvent = z.infer<typeof WatchEventSchema>;
 export const MediaStateSchema = z.object({
   canonicalKey: z.string().min(1).max(128),
   mediaType: MediaType.nullish(),
-  tmdbId: z.number().int().nullish(),
+  tmdbId: int.nullish(),
   imdbId: z.string().max(16).nullish(),
-  tvdbId: z.number().int().nullish(),
-  season: z.number().int().nullish(),
-  episode: z.number().int().nullish(),
+  tvdbId: int.nullish(),
+  season: int.nullish(),
+  episode: int.nullish(),
   status: StateStatus.nullish(),
-  playCount: z.number().int().min(0).default(0),
+  playCount: int.min(0).default(0),
   maxProgressPct: z.number().min(0).max(100).nullish(),
   firstWatchedAt: instant.nullish(),
   lastWatchedAt: instant.nullish(),
-  userRating: z.number().int().min(1).max(10).nullish(),
+  userRating: int.min(1).max(10).nullish(),
   hiddenFromProgress: z.boolean().default(false),
   manualOverrideAt: instant.nullish(),
   encryptedNotes: bytes,
@@ -68,14 +78,15 @@ export const MediaStateSchema = z.object({
 });
 export type MediaState = z.infer<typeof MediaStateSchema>;
 
+export const MAX_LIST_NAME = 200;
 export const CustomListSchema = z.object({
   id: z.string().uuid(),
   slug: z.string().max(100).nullish(),
-  name: z.string().max(200).nullish(),
+  name: z.string().max(MAX_LIST_NAME).nullish(),
   description: z.string().nullish(),
   isSmart: z.boolean().default(false),
   /** JSON-encoded SmartFilter. */
-  smartFilterJson: z.string().nullish(),
+  smartFilterJson: z.string().refine(isJson, 'not JSON').nullish(),
   exposeInStremio: z.boolean().default(false),
   deleted: z.boolean().default(false),
   updatedAt: instant,
@@ -86,13 +97,21 @@ export type CustomList = z.infer<typeof CustomListSchema>;
 export const ListItemSchema = z.object({
   listId: z.string().uuid(),
   canonicalKey: z.string().min(1).max(128),
-  rankOrder: z.number().int().nullish(),
+  rankOrder: int.nullish(),
   addedAt: instant.nullish(),
   deleted: z.boolean().default(false),
   updatedAt: instant,
   syncRev: z.number().nullish(),
 });
 export type ListItem = z.infer<typeof ListItemSchema>;
+
+/** What a row must satisfy before it is sent or restored: one bad row makes the server refuse the whole push. */
+export const ROW_SCHEMAS = {
+  watch_events: WatchEventSchema,
+  canonical_media_state: MediaStateSchema,
+  custom_lists: CustomListSchema,
+  list_items: ListItemSchema,
+};
 
 export const MappingSchema = z.object({
   provider: z.string().max(32),

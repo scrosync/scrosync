@@ -8,10 +8,17 @@ description: "Scoped tokens, Stremio, Jellyfin, Emby, Plex, mpv, Kodi, trackers 
 All integration URLs carry a **scoped integration token** (You → Integrations, or `POST /api/v1/tokens`).
 A token works for exactly one scope (`STREMIO_ADDON`, `WEBHOOK_JELLYFIN`, `WEBHOOK_PLEX`, `WEBHOOK_EMBY`,
 `SCROBBLE_API`) and can be revoked without touching your password. In **Strict E2EE** mode the server cannot read
-your library, so the Stremio addon, webhooks, scrobble API and server connectors are disabled.
+your library, so the Stremio addon, webhooks, scrobble API and server connectors are disabled. Media servers, Stremio
+and trackers cannot be connected in that mode, and switching to it removes the ones you have.
 
 Plays follow the same rules everywhere: a stop at ≥ 80 % counts as watched, reports of the same title within
-5 minutes are one play, and progress pings that moved < 5 % are dropped.
+5 minutes are one play, and progress pings that moved < 5 % are dropped. A player that reports the end of one viewing
+more than once within 12 hours still adds one play; starting again before the 80 % mark counts as a rewatch. Plays from
+before you marked a title unwatched do not come back when a connected service is synced again.
+
+Webhooks from media servers carry ids of the episode, not of the show. The show is found by its exact title among the
+titles in your library that your app has synced. Without exactly one match the play is not recorded; the server
+connector still imports it.
 
 ## Stremio addon
 
@@ -49,7 +56,8 @@ Webhook plugin → *Generic Destination*:
 `?user=` keeps other household members out. Server connector (You → Integrations → Jellyfin): base URL,
 an API key, your Jellyfin user id, and a direction (`INBOUND`, `OUTBOUND`, `TWO_WAY`; defaults to `TWO_WAY`).
 Inbound sync imports played items and episode resume positions. Outbound sync marks played (and clears the resume
-point), marks unplayed, and advances episode resume positions. Webhook echoes are ignored for 2 minutes and connector
+point), marks unplayed, and advances episode resume positions. Played items get the time you watched them, not the time
+of the sync. Webhook echoes are ignored for 2 minutes and connector
 push records ignore the server's later copy of the same change, so a pushed play is never counted twice.
 Episode-level conflict rule: when different media servers report different watched timestamps, the latest timestamp
 wins; an older server play never creates another play. Explicit unwatch/manual override still beats older plays.
@@ -75,12 +83,17 @@ Resume / Stop / Watched (use the matching `event` value):
  "season":"{season_num}","episode":"{episode_num}","progress":"{progress_percent}","user":"{username}"}
 ```
 
-The server connector signs in with a Plex PIN (You → Integrations → Plex) and needs your server's URL.
+The server connector signs in with a Plex PIN (You → Integrations → Plex) and needs your server's URL. Plex has no way
+to set a watch date, so titles ScroSync marks as played get the time of the sync there.
+
+When a server shows **Reconnect**, its sign-in ended. Connect it again with the same URL and user: ScroSync keeps its
+record of what that server already has.
 
 ## mpv and Kodi
 
 - mpv: `extras/mpv/scrosync.lua` (instructions at the top of the file).
 - Kodi: zip `extras/kodi/service.scrosync` and install from zip; set the server URL and a `SCROBBLE_API` token.
+  Use an `https` URL when the server is not on your own network. The add-on warns you when it is not.
 
 Any other player can call `POST /api/v1/scrobble/{start|pause|stop}` with `Authorization: Bearer <token>` and
 `{"type":"episode","tmdbId":1399,"season":1,"episode":2,"progress":42.5,"source":"myplayer"}` (episodes use the
@@ -92,14 +105,20 @@ You → Integrations → Trackers. Trakt and SIMKL use a device code (enter it o
 it*); AniList opens its authorize page and you paste the token it shows. Tokens are stored encrypted. New connections
 default to `TWO_WAY`; the background worker syncs them with the other connections.
 
-- **Trakt:** pulls `/sync/history` (latest watched timestamp per movie/episode) and `/sync/playback` episode
-  progress; pushes new completed plays to `/sync/history` and episode resume points to `/scrobble/pause`.
+Each account has one connection per tracker. To use another Trakt, SIMKL or AniList account, remove the connection
+first, then connect again. ScroSync remembers which plays a tracker has, so a play that arrives late (an old play from
+an import, or one from while the tracker was down) is still sent, and only once. When a tracker ends your sign-in, the
+connection shows **Reconnect**; nothing is lost in the meantime.
+
+- **Trakt:** pulls `/sync/history` (latest watched timestamp per movie/episode) when it changed and once a day, and
+  `/sync/playback` episode progress; pushes new completed plays to `/sync/history` and episode resume points to
+  `/scrobble/pause`. The sign-in renews itself. Connections made before this existed ask you to reconnect once.
 - **SIMKL:** checks `/sync/activities` first, then pulls `/sync/all-items` with `date_from` (initial full library
   once, then incremental via the stored cursor), per-episode watched timestamps and `/sync/playback/episodes`;
   pushes `/sync/history` and `/scrobble/pause`.
 - **AniList:** pulls `MediaListCollection` progress and maps episodes 1..progress through an exact English/romaji
-  title match into cached TMDB episode coordinates; pushes episode progress. AniList has no per-episode timestamp, so
-  imports fill gaps only and never move an existing timestamp.
+  title match into cached TMDB episode coordinates; pushes episode progress, and never lowers the number AniList
+  has. AniList has no per-episode timestamp, so imports fill gaps only and never move an existing timestamp.
 
 Not available in Strict E2EE mode, because the server cannot see your history there. Each needs its client id in the
 server environment. Trakt/SIMKL histories that lack a matching TMDB/IMDB/TVDB id are skipped, not guessed.
@@ -108,15 +127,20 @@ server environment. Trakt/SIMKL histories that lack a matching TMDB/IMDB/TVDB id
 
 You → Import and export, on the device:
 
-- Trakt export JSON (`watched-*.json`, `history-*.json`, `watchlist-*.json`, `ratings-*.json`)
+- Trakt export JSON (`watched-*.json`, `history-*.json`, `watchlist-*.json`, `ratings-*.json`); season ratings are left out
 - Letterboxd export CSV (`diary.csv`, `watched.csv`, `ratings.csv`, `watchlist.csv`)
-- IMDb CSV (ratings or a list); maps `tt` ids on the device with the user's TMDB token, or keyless Wikidata in Hybrid mode
+- IMDb CSV (ratings or a list); maps `tt` ids on the device with the user's TMDB token, or keyless Wikidata in Hybrid mode.
+  TV episodes are left out, because the file has no season and episode numbers
 - MyDramaList CSV (exportMDL or site list export: Title, Status, Episodes watched, Total episodes, Rating, dates).
   Completed/watching/hold/dropped dramas import watched episodes as season 1 episode rows; plan-to-watch imports as
   watchlist; ratings attach to the show. Live MDL API sync needs an approved MyDramaList developer key and OAuth
   redirect (their API access requests are generally declined), so file import is the supported route; Trakt/SIMKL
   already cover many Asian dramas live.
-- ScroSync JSON (round trip of the local library)
+- ScroSync JSON (round trip of the local library; damaged rows are left out and counted)
+
+Undated plays only fill gaps: an IMDb rating, `watched.csv` or a drama without dates adds a play only when the title
+has none, and a play with a date from another file replaces it. When two files rate the same title, the newer rating
+stays, and an older one never replaces a rating you set in ScroSync.
 
 Titles are matched with the same resolver as streaming services; weak matches go to the Match Review inbox.
 `GET /api/v1/export/json` returns the server copy (Hybrid mode only).
@@ -125,13 +149,20 @@ Titles are matched with the same resolver as streaming services; weak matches go
 
 Connections default to two-way (`TWO_WAY`). The server worker reruns due connections periodically
 (`SCROSYNC_INTEGRATION_SYNC_INTERVAL_MS`, default 900000 = 15 minutes; `0` disables; CORE-only processes skip it),
-so changes flow both ways without opening the app. Manual **Sync now** also runs immediately. Hosted expired accounts
-skip scheduled syncs.
+so changes flow both ways without opening the app. Manual **Sync now** also runs immediately. A connection runs one sync
+at a time, so **Sync now** during a sync says that it is already running. Up to four accounts sync at once, the longest
+wait first. A service that does not answer for 60 seconds, or sends too much data, fails its own sync only. Hosted
+expired accounts skip scheduled syncs.
+
+Media servers on a home network address work on your own server. The hosted service refuses private and local addresses,
+because it could not reach your network; there, use the webhook instead, or give the media server a public address. If you
+run a server for other people, `SCROSYNC_BLOCK_PRIVATE_ADDRESSES=true` keeps their connections out of your network.
 
 | Variable | Purpose |
 | --- | --- |
 | `SCROSYNC_INTEGRATION_SYNC_INTERVAL_MS` | Background sync interval in milliseconds (default 900000; 0 disables). |
-| `SCROSYNC_TRAKT_CLIENT_ID`, `SCROSYNC_TRAKT_CLIENT_SECRET` | Turns on Trakt. Create an app at trakt.tv/oauth/applications. |
+| `SCROSYNC_BLOCK_PRIVATE_ADDRESSES` | `true` refuses media servers on private or local addresses (default `false`). |
+| `SCROSYNC_TRAKT_CLIENT_ID`, `SCROSYNC_TRAKT_CLIENT_SECRET` | Turns on Trakt. Create an app at trakt.tv/oauth/applications with the redirect URI `urn:ietf:wg:oauth:2.0:oob`. |
 | `SCROSYNC_SIMKL_CLIENT_ID` | Turns on SIMKL. |
 | `SCROSYNC_ANILIST_CLIENT_ID` | Turns on AniList (implicit grant). |
 
@@ -164,4 +195,6 @@ Adding a token later matches the titles that had none.
 - **OMDb:** not used by ScroSync. OMDb data is CC BY-NC 4.0 and its terms are personal, non-commercial use only,
   which is incompatible with the paid hosted product.
 - **User data:** sign-out and account deletion clear local metadata, image caches, API keys, E2EE secrets and synced
-  rows on the device; account deletion also removes the server account and cascaded data.
+  rows on the device, and on phones the streaming logins; account deletion also removes the server account and cascaded
+  data. When a session ends by itself the library stays for the same user. Signing in with another account clears it, and
+  asks first when some changes have not synced yet.

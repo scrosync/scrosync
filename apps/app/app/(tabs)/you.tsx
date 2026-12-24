@@ -8,11 +8,11 @@ import { SPONSORS_URL } from '@/lib/links';
 import { statsOf } from '@/lib/media';
 import { today, timeZone, useLibrary, useLive, useServices } from '@/storage/ServicesProvider';
 
-function syncedAgo(iso: string | null | undefined): string {
+function syncedAgo(iso: string | null | undefined, now: number): string {
   if (!iso) return 'Not synced yet';
   const ms = Date.parse(iso);
   if (Number.isNaN(ms)) return 'Not synced yet';
-  const mins = Math.max(0, Math.floor((Date.now() - ms) / 60000));
+  const mins = Math.max(0, Math.floor((now - ms) / 60000));
   if (mins < 1) return 'Synced just now';
   if (mins < 60) return `Synced ${mins} min ago`;
   const hours = Math.floor(mins / 60);
@@ -34,6 +34,15 @@ export default function You() {
       };
     }, [s.api]),
   );
+  const [now, setNow] = useState(Date.now);
+  useFocusEffect(
+    useCallback(() => {
+      const tick = () => setNow(Date.now());
+      tick();
+      const timer = setInterval(tick, 60_000);
+      return () => clearInterval(timer);
+    }, []),
+  );
   const account = useLive((s) => s.store.getMeta('account'));
   const lastSyncAt = useLive((s) => s.store.getMeta('lastSyncAt'));
   const review = useLive((s) => s.store.allDocs('match_review').then((d) => d.length));
@@ -52,7 +61,7 @@ export default function You() {
           <Txt variant="headline" numberOfLines={1} className="text-[18px]">{account ?? '?'}</Txt>
           <View className="flex-row items-center gap-1.5">
             <View className={lastSyncAt ? 'h-2 w-2 rounded-full bg-good' : 'h-2 w-2 rounded-full bg-muted'} />
-            <Txt variant="sub" tone="muted">{syncedAgo(lastSyncAt)}</Txt>
+            <Txt variant="sub" tone="muted">{syncedAgo(lastSyncAt, now)}</Txt>
           </View>
         </View>
       </View>

@@ -43,6 +43,8 @@ export const RailItemSchema = z.object({
 export type RailItem = z.infer<typeof RailItemSchema>;
 
 export interface RailSnapshot {
+  /** Whose rail this is; another profile's snapshot says nothing about this one. */
+  profileHash: string;
   takenAt: string;
   items: RailItem[];
 }
@@ -51,10 +53,11 @@ export interface RailSnapshot {
 export const CheckpointSchema = z.object({
   profileHash: z.string().nullish(),
   lastWatchedAt: z.string().nullish(),
-  lastItemId: z.string().nullish(),
   /** Backfill resumes here next session (adapter-defined, e.g. a page number); null once history is exhausted. */
   backfillCursor: z.string().nullish(),
   backfillDone: z.boolean().default(false),
+  /** Set while a backfill fills a gap: plays older than this are already read. Unset reads to the end of history. */
+  backfillUntil: z.string().nullish(),
   strikes: z.number().int().min(0).default(0),
 });
 export type Checkpoint = z.infer<typeof CheckpointSchema>;

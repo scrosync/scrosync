@@ -10,7 +10,7 @@ both clients:
 | Client | Where the adapter runs | How results come back |
 | --- | --- | --- |
 | iOS / Android | One hidden 1×1 px WebView (`apps/app/bridge/SvodHost.native.tsx`), foreground only, one provider at a time, 45 s watchdog | `window.ReactNativeWebView.postMessage`, 50-item chunks keyed by invocation id |
-| Web | A real provider tab, via the companion MV3 extension (`apps/extension`) for Chrome, Firefox and Safari, `world: 'MAIN'` | Nonced `window.postMessage` → isolated relay → background worker → app port (Chrome external port; Firefox/Safari content-script bridge) |
+| Web | A real provider tab the extension opens in the background, via the companion MV3 extension (`apps/extension`) for Chrome, Firefox and Safari, `world: 'MAIN'` | Nonced `window.postMessage` → isolated relay → background worker → app port (Chrome external port; Firefox/Safari content-script bridge) |
 
 Every request goes through the read-only guard (allowlisted paths only, no login/account/billing/DRM, no mutations, no
 header overrides), the request budget (2 requests incremental, 5 pages per backfill session, 3–7 s apart) and the
@@ -22,11 +22,12 @@ zero-retry circuit breaker. Results are matched to TMDB/IMDb by `packages/resolv
 | --- | --- | --- |
 | Netflix, Prime Video | Full history with times | No: every entry counts as watched |
 | Crunchyroll | Full history with times | Yes |
-| YouTube | The History page, by day, without Shorts | Yes |
+| YouTube | The History page, by day, without Shorts. YouTube must be set to English | Yes |
 | JioHotstar, Apple TV+ | From the day you connect | Yes |
 
-A service syncs every 6 to 12 hours while ScroSync is open, or when you tap Sync now. A long history arrives over
-several syncs. ScroSync only reads. It never changes anything in your streaming account.
+A service syncs every 6 to 12 hours while ScroSync is open, or when you tap Sync now. A long history, or
+many plays since the last sync, arrives over several syncs. ScroSync only reads. It never changes anything in your
+streaming account. A play you remove in ScroSync stays removed when a service or an imported file lists it again.
 
 ## Adapter status
 
@@ -40,7 +41,7 @@ their real pages.
 | JioHotstar | Tier 2: Continue Watching tray (`CWTrayWidget` via `/api/internal/bff/v2/pages/…/widgets/…`), headers built in-page from the site's own cookies (`sessionUserUP`, `userCountryCode`); exact last-watched times from the cards; live, sport and clips ignored. The profile picker counts as no active profile | **Yes** (2026-12-13) — `jiohotstar.json` (three days, captured shape, synthetic values); live run on desktop: 1 request, 7 items, no drift. |
 | Disney+ | Tier 2: Continue Watching rail diff; live, sport and extras ignored | **No** — `disneyplus.synthetic.json`; endpoint is a placeholder. In India `disneyplus.com` redirects to JioHotstar, so it could not be captured there; use JioHotstar. |
 | Crunchyroll | Tier 1: watch history; one in-page token mint (`/auth/v1/token`, `grant_type=etp_rt_cookie` with the page's own `device_id` cookie and `device_type=ScroSync`), then `/content/v2/{account}/watch-history` pages (100 per page) following the page's opaque cursor. The checkpoint stores only that cursor. The displayed episode number is used as an absolute number in season 1 or when it runs ahead of the in-season position; otherwise the resolver matches by episode title. Entries whose title left the catalog are skipped. The page exposes no profile id, so profiles of one account share a checkpoint | **Yes** (2026-12-13) — `crunchyroll.json` (captured shape, synthetic values); live incremental run on desktop: 2 requests, 99 items, no drift. |
-| YouTube | Reads `ytInitialData` already on the History page (`lockupViewModel` tiles, zero requests); Shorts (≤ 60 s) and previews (< 15 %) dropped; day precision from section headers | **Yes** (2026-12-13) — `youtube.json` (captured shape, synthetic values); live run on desktop: 0 requests, 16 items. |
+| YouTube | Reads `ytInitialData` already on the History page (`lockupViewModel` tiles, zero requests); Shorts (≤ 60 s) and previews (< 15 %) dropped; day precision from the English section headers, in the browser's own time zone. A header it cannot read pauses the run | **Yes** (2026-12-13) — `youtube.json` (captured shape, synthetic values); live run on desktop: 0 requests, 16 items. |
 | Apple TV+ | Tier 2: Up Next shelf (`/api/uts/v3/shelves/uts.col.ChannelUpNext…`) with the page's own MusicKit developer and user tokens; exact last-played time and progress from each item's play event | **Yes** (2026-12-13) — `appletv.json` (captured shape, synthetic values); live run on desktop: 1 request, 7 items, no drift. The run waits up to 5 s for MusicKit to finish signing in. |
 | SonyLIV, ZEE5, Max | Generic Tier 2 rail adapter | **No** — no fixture; endpoints are placeholders. A capture plus a mapper is needed before use. |
 
@@ -49,7 +50,9 @@ capture usually means a config change, not code.
 
 Tier 2 rules (a play is dated the day of the sync unless the rail carries the provider's own last-watched time, as JioHotstar and Apple TV+ do): present at ≥ 85 % → completed (once);
 vanished after 70–84 % → completed (inferred); series moved to the next episode → the previous one completed
-(inferred) unless it was already completed; vanished below 20 % → dismissed.
+(inferred) unless it was already completed; vanished below 20 % → dismissed. A finish without a time from the service is
+left out when the title already has a play since this device last read the rail, for example from your other device. Each
+profile is compared only with its own last rail.
 
 If a service changes its page, the run stops with `SCHEMA_DRIFT_PAUSED` instead of guessing. The app then says that the
 service changed something. The library keeps everything it already has.
@@ -58,6 +61,7 @@ service changed something. The library keeps everything it already has.
 
 **Phone:** You → Streaming services → Connect. Sign in on the service's own page, pick your profile and tap Done. Then
 tap Sync now. Disconnect clears the cookies of the app's browser, which signs out of every connected service.
+Signing out of ScroSync does the same.
 
 **Computer:** install the ScroSync extension and sign in to the service in a normal tab. In ScroSync open You →
 Streaming services → Connect, allow access on the extension page that opens, and tap Sync now.
@@ -88,15 +92,17 @@ SCROSYNC_ORIGINS=https://scrosync.example.com bun run --filter @scrosync/extensi
 publishing, build the web app with `EXPO_PUBLIC_EXTENSION_ID` and `EXPO_PUBLIC_EXTENSION_URL` (the store page), so people
 without the extension get an install button.
 
-The extension reuses an open provider tab only when it is not playing anything; otherwise it opens a muted background
-tab and closes it when the run ends. Lint the Firefox build with `npx web-ext lint --source-dir apps/extension/dist-firefox`.
+The extension reads in a muted background tab of its own and closes it when the run ends. It never uses a tab you have
+open. Lint the Firefox build with `npx web-ext lint --source-dir apps/extension/dist-firefox`.
 
 ## Title matching
 
 `packages/resolver`: local mappings → the server's shared catalog → TMDB search (en-US, then en-IN, hi-IN, kn-IN,
 ta-IN), or Wikidata and TVmaze when the user has no TMDB token. Score = title 0.5 + year ±1 0.3 + type 0.2 (renormalised when the provider gives no year).
-≥ 0.85 is accepted; 0.60–0.84 goes to the Match Review inbox (You → Match review: pick one of the top 3, or keep the
-raw title); below that the play is kept with its raw title.
+≥ 0.85 is accepted when the numbers in both titles agree, so a part 2 is never taken for part 1. 0.60–0.84, and titles
+with several equally good matches, go to the Match Review inbox (You → Match review: pick one of the top 3, or keep the
+raw title); below that the play is kept with its raw title. Your choice in Match Review stays yours: it is not added to
+the shared catalog.
 
 In Strict E2EE the server is never asked, and matching new plays needs your own TMDB read access token under Settings →
 Titles and artwork. Without it a play is kept with its raw title. Saving a token later matches those plays.
@@ -114,7 +120,8 @@ This is never automated, and it uses your own account:
 1. Open the service in a separate browser profile and sign in yourself. Never script a login, 2FA or a profile PIN.
 2. Load the viewing-activity page once and save one HAR to `.tmp/raw.har` (gitignored). Do not poll, reload, or page
    past page 2.
-3. Run `bun sanitize-har .tmp/raw.har packages/adapters/__fixtures__/<provider>.json`. It deletes the raw HAR.
+3. Run `bun sanitize-har .tmp/raw.har packages/adapters/__fixtures__/<provider>.json`. It deletes the raw HAR,
+   except when `<provider>` is not a known name.
 4. Replace every remaining title and id with made-up values before you commit. Fixtures in this repository are
    synthetic.
 5. Work offline against that fixture from then on.
@@ -125,5 +132,5 @@ This is never automated, and it uses your own account:
 - `packages/resolver`: scoring, tiers, episode matching, ingest, Trakt/Letterboxd/IMDb/JSON importers; `SCROSYNC_E2E_URL=http://localhost:8080`
   (`./gradlew bootTestRun`) adds the cross-device test: sync on one device → `SKIP_COOLDOWN` + pull on the other →
   Stremio Continue Watching / Watchlist catalogs.
-- `apps/extension`: background worker against a fake `chrome` (tab reuse, muted tab cleanup, nonce relay, watchdog,
+- `apps/extension`: background worker against a fake `chrome` (own muted tab and its cleanup, nonce relay, watchdog,
   restart sweep, app content-script bridge origin checks); `web-ext lint` for the Firefox manifest.

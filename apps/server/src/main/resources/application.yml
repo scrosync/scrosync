@@ -29,10 +29,12 @@ spring:
       mail.smtp.writetimeout: 10000
 
 # Direct-port server: PaaS platforms set PORT (Cloud Run, Render, Railway, Koyeb).
-# Behind an existing reverse proxy, forward X-Forwarded-Proto/Host and keep it on localhost/private network.
+# Behind an existing reverse proxy, forward X-Forwarded-For/Proto/Host and keep it on localhost/private network.
 server:
   port: ${PORT:8080}
-  forward-headers-strategy: framework
+  # Tomcat reads X-Forwarded-For from the right and stops at the first address that is not a trusted proxy,
+  # so a client cannot choose its own address. Private ranges are trusted; scrosync.trusted-proxies adds public ones.
+  forward-headers-strategy: native
   tomcat:
     accesslog:
       enabled: false
@@ -97,7 +99,11 @@ scrosync:
   registration-mode: ${SCROSYNC_REGISTRATION_MODE:OPEN}
   invite-codes: ${SCROSYNC_INVITE_CODES:}
   auth-rate-limit-per-minute: ${SCROSYNC_AUTH_RATE_LIMIT_PER_MINUTE:30}
+  # Load balancers or CDNs with public addresses in front of this server: ranges separated by spaces.
+  trusted-proxies: ${SCROSYNC_TRUSTED_PROXIES:}
   integrations:
     # Periodic two-way sync worker (milliseconds). 0 disables it; CORE-only processes skip it automatically.
     sync-interval-ms: ${SCROSYNC_INTEGRATION_SYNC_INTERVAL_MS:900000}
     sync-initial-delay-ms: ${SCROSYNC_INTEGRATION_SYNC_INITIAL_DELAY_MS:60000}
+    # Refuse media servers on private or local addresses. On by default only for the hosted service.
+    block-private-addresses: ${SCROSYNC_BLOCK_PRIVATE_ADDRESSES:${scrosync.hosted}}
