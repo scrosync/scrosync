@@ -2,6 +2,7 @@ package com.scrosync.auth;
 
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.scrosync.ApiException;
+import com.scrosync.billing.BillingService;
 import com.scrosync.crypto.KeyRing;
 import com.scrosync.crypto.UserDataKeyService;
 import java.nio.charset.StandardCharsets;
@@ -50,9 +51,11 @@ public class AuthService {
     private final Set<String> inviteCodes;
     private final KeyRing keyRing;
     private final UserDataKeyService dataKeys;
+    private final BillingService billing;
     private final TransactionTemplate tx;
 
-    AuthService(JdbcClient db, PasswordEncoder passwords, JwtEncoder jwt, KeyRing keyRing, UserDataKeyService dataKeys, TransactionTemplate tx,
+    AuthService(JdbcClient db, PasswordEncoder passwords, JwtEncoder jwt, KeyRing keyRing, UserDataKeyService dataKeys,
+                BillingService billing, TransactionTemplate tx,
                 @Value("${scrosync.registration-mode:OPEN}") String registrationMode,
                 @Value("${scrosync.invite-codes:}") String inviteCodes) {
         this.db = db;
@@ -60,6 +63,7 @@ public class AuthService {
         this.jwt = jwt;
         this.keyRing = keyRing;
         this.dataKeys = dataKeys;
+        this.billing = billing;
         this.tx = tx;
         this.dummyHash = passwords.encode(Tokens.random());
         this.registrationMode = registrationMode == null ? "OPEN" : registrationMode.trim().toUpperCase(Locale.ROOT);
@@ -95,13 +99,16 @@ public class AuthService {
         });
     }
 
-    /** Permanently removes the account and all cascaded data (library, credentials, secrets, tokens). */
-    @Transactional
+    /**
+     * Permanently removes the account and all cascaded data (library, credentials, secrets, tokens). Paid web plans are
+     * cancelled first, without a transaction: that waits for the payment provider, and an error there keeps the account.
+     */
     public void deleteAccount(UUID userId, String password) {
         var credential = db.sql("SELECT id, password_hash FROM users WHERE id = :id")
                 .param("id", userId).query((rs, row) -> new Credential(rs.getObject("id", UUID.class), rs.getString("password_hash"))).optional();
         boolean ok = credential.isPresent() && passwords.matches(password, credential.get().passwordHash());
         if (!ok) throw new ApiException(HttpStatus.UNAUTHORIZED, "INVALID_CREDENTIALS");
+        billing.endPlans(userId);
         db.sql("DELETE FROM users WHERE id = :id").param("id", userId).update();
     }
 

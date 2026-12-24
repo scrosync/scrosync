@@ -452,6 +452,53 @@ class BillingTest extends ApiTest {
     }
 
     @Test
+    void deletingAnAccountFirstCancelsItsWebPlans() throws Exception {
+        var user = new Buyer();
+        DodoTime now = DodoTime.now();
+        user.dodo("subscription.active", user.subscription("a", "pdt_monthly", now.plusMonths(1)), now);
+        user.dodo("subscription.past_due", user.subscription("b", "pdt_annual", now.plusMonths(12)), now);
+        user.dodo("subscription.expired", user.subscription("gone", "pdt_monthly", now.plusMonths(1)), now);
+        String a = "/dodo/subscriptions/" + user.key("a");
+        String b = "/dodo/subscriptions/" + user.key("b");
+        UpstreamStub.route("PATCH " + a, "{\"status\":\"cancelled\"}");
+        UpstreamStub.route("PATCH " + b, "!429");
+        UpstreamStub.route("GET " + b, "!429");
+
+        assertThat(call("DELETE", "/api/v1/account", user.access, Map.of("password", "wrong-password")).status()).isEqualTo(401);
+        assertThat(UpstreamStub.sent("PATCH", a)).isEmpty();
+        var stopped = user.delete();
+        assertThat(stopped.status()).isEqualTo(502);
+        assertThat(stopped.body().get("error").asString()).isEqualTo("PLAN_CANCEL_FAILED");
+        assertThat(user.exists()).isTrue();
+
+        // Second try: Dodo refuses to cancel a cancelled subscription, and says so when asked.
+        for (String path : List.of(a, b)) {
+            UpstreamStub.route("PATCH " + path, "!429");
+            UpstreamStub.route("GET " + path, "{\"status\":\"cancelled\"}");
+        }
+        assertThat(user.delete().status()).isEqualTo(204);
+        assertThat(user.exists()).isFalse();
+        assertThat(json.readTree(UpstreamStub.sent("PATCH", a).getFirst().body()).get("status").asString()).isEqualTo("cancelled");
+        assertThat(UpstreamStub.sent("PATCH", "/dodo/subscriptions/" + user.key("gone"))).isEmpty();
+
+        // Events for the deleted account are accepted, so the provider stops retrying them.
+        user.dodo("subscription.renewed", user.subscription("a", "pdt_monthly", now.plusMonths(2)), now.plusSeconds(5));
+        user.buyLifetime("after", now.plusSeconds(5));
+        user.iapkit("apple", "subscription.renewed", Map.of("active", true, "willRenew", true, "expiresAt", now.plusMonths(1).value.toEpochMilli()));
+    }
+
+    @Test
+    void deletingAnAccountForgetsItsStorePurchasesEvenWhenIapkitIsDown() throws Exception {
+        for (String answer : List.of("{\"ok\":true,\"jobId\":\"j\",\"status\":\"queued\"}", "!429")) {
+            var user = new Buyer();
+            user.confirm("apple", "monthly");
+            UpstreamStub.route("POST /iapkit/v2/subscriptions/user-erasure", answer);
+            assertThat(user.delete().status()).isEqualTo(204);
+            assertThat(UpstreamStub.sent("POST", "/iapkit/v2/subscriptions/user-erasure").getLast().body()).contains(user.id);
+        }
+    }
+
+    @Test
     void manyCheckoutsAtOnceDoNotExhaustTheDatabasePool() throws Exception {
         var user = new Buyer();
         try (var pool = Executors.newFixedThreadPool(30)) {

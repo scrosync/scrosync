@@ -5,6 +5,7 @@ import { Image } from 'expo-image';
 import { rematch } from '@scrosync/resolver';
 import type { Account } from '@scrosync/core';
 import { Button, Card, Field, Icon, Loading, Row, Screen, Section, Segmented, Txt, useTheme } from '@/components/ui';
+import { fetchBillingStatus } from '@/lib/billing';
 import { errorText } from '@/lib/errors';
 import { confirm } from '@/lib/media';
 import { SOURCE_URL, SPONSORS_URL } from '@/lib/links';
@@ -261,7 +262,11 @@ export default function Settings() {
           className="self-stretch"
           onPress={() =>
             void run(async () => {
-              const ok = await confirm('Delete account?', 'This permanently deletes your account, library, encrypted data, connector credentials and tokens from the server. This device is signed out and its local data is cleared.');
+              const billing = await fetchBillingStatus({ api: s.api });
+              const plans = billing?.provider
+                ? ' A web plan is cancelled now, with no refund for the time left. A plan from the App Store or Google Play keeps charging until you cancel it in the store.'
+                : '';
+              const ok = await confirm('Delete account?', `This permanently deletes your account, library, encrypted data, connector credentials and tokens from the server. This device is signed out and its local data is cleared.${plans}`);
               if (!ok) return;
               await s.api.request('DELETE', '/api/v1/account', { password: deletePass });
               setDeletePass('');

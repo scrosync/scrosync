@@ -23,6 +23,7 @@ const BY_CODE: Record<string, string> = {
   NO_BILLING_ACCOUNT: 'There is no web subscription on this account.',
   ALREADY_LIFETIME: 'This account already has lifetime access.',
   ALREADY_SUBSCRIBED: 'You already have a plan. Change or cancel it first, in Manage billing or in the store where you bought it.',
+  PLAN_CANCEL_FAILED: 'Your account was not deleted, because the payment provider did not confirm that your plan is cancelled. Try again in a few minutes.',
   ACCOUNT_EMAIL_MISSING: 'This account has no email address, so it cannot pay on the web.',
   TRACKER_NOT_CONFIGURED: 'This server is not set up for that tracker.',
   UPSTREAM_ERROR: 'The other service did not respond. Check its address and try again.',

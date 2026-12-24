@@ -26,6 +26,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
@@ -82,6 +83,8 @@ public class BillingService {
     private static final int PROVIDER_TIMEOUT_SECONDS = 20;
     private static final long DEFAULT_RETRY_MS = 30_000L;
     private static final int RENEWAL_GRACE_DAYS = 3;
+    /** Subscription statuses that can never charge again. */
+    private static final Set<String> ENDED = Set.of("cancelled", "expired", "failed");
     /** Prefix in billing_events for payment ids whose money went back. */
     private static final String REFUNDED = "refunded:";
     private static final HttpClient HTTP = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10)).build();
@@ -221,6 +224,36 @@ public class BillingService {
             path += "?return_url=" + URLEncoder.encode(settings.appUrl() + "/billing", StandardCharsets.UTF_8);
         }
         return redirect(callDodo("POST", path, Map.of()), "link");
+    }
+
+    /**
+     * Stops what an account still pays for, before the account is deleted. An exception means that a web plan may
+     * still charge, so the account must stay. Safe to repeat: a plan that has already ended counts as stopped.
+     */
+    public void endPlans(UUID userId) {
+        if (!settings.hosted()) return;
+        List<Purchase> purchases = purchases(userId);
+        for (Purchase p : purchases) {
+            if (p.provider().equals("DODO") && !p.lifetime() && !ENDED.contains(p.status())) cancelDodo(p.id());
+        }
+        // Only the customer can cancel a store plan. IAPKit forgets the account; without an answer the deletion goes on.
+        if (purchases.stream().anyMatch(p -> !p.provider().equals("DODO"))) {
+            callIapkit("POST", "/v2/subscriptions/user-erasure", Map.of("userId", userId.toString()));
+        }
+    }
+
+    private void cancelDodo(String subscriptionId) {
+        String path = "/subscriptions/" + URLEncoder.encode(subscriptionId, StandardCharsets.UTF_8);
+        if (hasEnded(callDodo("PATCH", path, Map.of("status", "cancelled")))) return;
+        // Dodo does not document its answer for a subscription that has already ended, so read its status.
+        ProviderReply current = callDodo("GET", path, null);
+        if (current.status() == 404 || hasEnded(current)) return;
+        throw new ApiException(HttpStatus.BAD_GATEWAY, "PLAN_CANCEL_FAILED");
+    }
+
+    private static boolean hasEnded(ProviderReply subscription) {
+        String status = subscription.ok() ? text(subscription.body(), "status") : null;
+        return status != null && ENDED.contains(status.toLowerCase(Locale.ROOT));
     }
 
     // ------------------------------------------------------------------ Dodo webhooks
