@@ -89,13 +89,23 @@ Billing is compiled into every server but turned on only by `docker-compose.host
 Self-hosted stacks leave it off, so every `/api/v1/billing/*` endpoint returns 404.
 
 - **Web:** set `DODO_PAYMENTS_API_KEY`, `DODO_PAYMENTS_WEBHOOK_KEY` and the monthly, annual and lifetime product ids.
-  Point Dodo's webhook at `/api/v1/billing/webhook/dodo` (Standard Webhooks signature).
+  Point Dodo's webhook at `/api/v1/billing/webhook/dodo` (Standard Webhooks signature) and send it every `payment`,
+  `refund`, `dispute` and `subscription` event. Without the webhook key, checkout stays off.
+- **Dodo dashboard, Settings > Subscriptions:**
+  - Turn off **Allow Immediate Cancellation**. It is on by default and ends access before the paid period does. Leave
+    cancellation at the next billing date on.
+  - Put the monthly and the annual product in one product collection and turn on **Allow Subscription Updates**.
+    Customers then switch between the two in the Dodo portal. The server refuses a second subscription.
 - **Mobile:** App Store and Google Play purchases use expo-iap (OpenIAP) with IAPKit verification. Set
   `IAPKIT_SECRET_KEY`, `IAPKIT_WEBHOOK_SECRET`, the IAPKit product ids and `EXPO_PUBLIC_IAP_*`. Point IAPKit lifecycle
   notifications at `/api/v1/billing/webhook/iapkit`, and configure App Store Server Notifications V2 and Google RTDN at
-  the IAPKit lifecycle URL.
+  the IAPKit lifecycle URL. Without the webhook secret, store purchases are not confirmed.
 - **Trial:** hosted plans get 7 days. When the trial or subscription ends, hosted data APIs return 402
-  `BILLING_REQUIRED`; account deletion, export and billing stay available.
+  `BILLING_REQUIRED`; account deletion, export, billing, and removing tokens and media servers stay available. A web
+  plan that renews keeps access for three more days, because some payments are confirmed that late.
+- **Account deletion:** the server first cancels the account's Dodo subscriptions through the API. If Dodo does not
+  confirm, nothing is deleted. Customers cancel App Store and Google Play plans themselves.
+- **Logs:** search the server log for `paid but not applied`. It marks a payment that matched no account or product.
 - **Password reset:** set the `SCROSYNC_SMTP_*` variables and `SCROSYNC_MAIL_FROM`, and name the email provider in the
   privacy policy (`NEXT_PUBLIC_EMAIL_PROVIDER` in `apps/web`).
 
