@@ -76,8 +76,10 @@ Design tokens are in [DESIGN.md](DESIGN.md).
 
 - Keep each pull request to one change, with tests for new behaviour.
 - Run `bun run typecheck` and `bun run test` before you push. Server changes also need the Gradle tests to pass.
-- Write commit messages as `type: what changed`, for example `fix: keep show-level library entries`. Types used here:
-  `feat`, `fix`, `ui`, `test`, `docs`, `refactor`, `chore`.
+- Write commit messages as `type: what changed`, at most 72 characters, for example
+  `fix: keep show-level library entries`. Types used here: `feat`, `fix`, `ui`, `test`, `docs`, `refactor`, `chore`.
+- Give the pull request a title in the same format. Pull requests are squash merged, so the title becomes the commit
+  message; a check fails until it fits.
 - User-facing text is short, plain English: say what happened and what the user can do.
 
 ## Running the Hosted configuration

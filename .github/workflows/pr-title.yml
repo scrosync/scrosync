@@ -1,0 +1,17 @@
+# Pull requests are squash merged with their title as the commit message, so the title follows CONTRIBUTING.md.
+name: PR title
+on:
+  pull_request:
+    types: [opened, edited, reopened, synchronize]
+permissions: {}
+jobs:
+  title:
+    runs-on: ubuntu-24.04
+    steps:
+      - env:
+          TITLE: ${{ github.event.pull_request.title }}
+        run: |
+          if (( ${#TITLE} > 72 )) || [[ ! $TITLE =~ ^(feat|fix|ui|test|docs|refactor|chore):\ [^\ ] ]]; then
+            echo "::error::Use 'type: what changed', at most 72 characters. Types: feat, fix, ui, test, docs, refactor, chore."
+            exit 1
+          fi
