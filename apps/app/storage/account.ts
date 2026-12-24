@@ -32,14 +32,25 @@ export async function openSession(onSignedOut: () => void, server?: string): Pro
   return openServices(onSignedOut);
 }
 
-/** Changes that exist only on this device: not sent yet, or notes that wait for a passphrase. */
+/** Changes that exist only on this device: not sent yet, refused by the server, or notes that wait for a passphrase. */
 export async function unsentChanges(s: Services): Promise<number> {
   const notes = s.keys() ? [] : (await s.store.states()).filter((x) => !x.deleted && x.notes && !x.encryptedNotes);
-  return (await s.store.outboxSize()) + notes.length;
+  return (await s.store.outboxSize()) + (await s.store.allDocs('sync_set_aside')).length + notes.length;
 }
 
 /** Signs in on a fresh session. The library stays for its owner; for anyone else the device is emptied first. */
 export async function signInTo(s: Services, c: Credentials): Promise<void> {
+  try {
+    await enter(s, c);
+  } catch (e) {
+    // The library here still belongs to its server: a mistyped address must not stay for the next start.
+    const server = await s.store.getMeta('accountServer');
+    if (server) await secrets.set('serverUrl', server);
+    throw e;
+  }
+}
+
+async function enter(s: Services, c: Credentials): Promise<void> {
   await s.api.signIn(c.email, c.password, c.register, c.inviteCode);
   const account = await s.api.request<Account>('GET', '/api/v1/account');
   const owns = await ownsLibrary(s, account);

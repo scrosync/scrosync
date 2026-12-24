@@ -100,6 +100,22 @@ it('also asks when notes were never sent because no passphrase is set', async ()
   expect(await unsentChanges(a)).toBe(1);
 });
 
+it('also asks when the server refused a change', async () => {
+  const a = await signedInAsA();
+  await a.store.write('canonical_media_state', [{ ...movie(9), userRating: 99 }]);
+  await a.engine.sync();
+  expect(await a.store.outboxSize()).toBe(0);
+  expect(await unsentChanges(a)).toBe(1);
+});
+
+it('a failed sign-in on a mistyped server leaves the library with its own server', async () => {
+  await signedInAsA();
+  server.intercept = (url) => (url.startsWith('https://typo.test') ? new Response('<html>', { status: 404 }) : undefined);
+  const s = await openSession(signedOut, 'https://typo.test');
+  await expect(signInTo(s, A)).rejects.toThrow();
+  expect(device.keychain.get('serverUrl')).toBe('http://localhost:8080');
+});
+
 it.each([
   ['other capitals and a trailing slash', 'HTTP://LocalHost:8080/', { ...A, email: ' A@X.Test' }],
   ['the same account under a new address', 'https://scrosync.home.test', A],
