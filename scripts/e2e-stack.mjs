@@ -311,7 +311,7 @@ async function main() {
       headers: { 'openiap-timestamp': iapTs, 'openiap-signature': 'v1=' + '0'.repeat(64) },
       expected: 401,
     });
-    // Valid signature reaches IAPKit's entitlement read; without IAPKIT_SECRET_KEY it returns 503, proving auth passed.
+    // A valid signature gets past the 401 above; the entitlement read behind it needs an IAPKIT_SECRET_KEY that this run does not have.
     const iapValid = await request('POST', `${apiBase}/api/v1/billing/webhook/iapkit`, {
       body: JSON.parse(iapBody),
       headers: { 'openiap-timestamp': iapTs, 'openiap-signature': iapSig },

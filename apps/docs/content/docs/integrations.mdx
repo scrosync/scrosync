@@ -86,10 +86,14 @@ Resume / Stop / Watched (use the matching `event` value):
 The server connector signs in with a Plex PIN (You → Integrations → Plex) and needs your server's URL. Plex has no way
 to set a watch date, so titles ScroSync marks as played get the time of the sync there.
 
+When a server shows **Reconnect**, its sign-in ended. Connect it again with the same URL and user: ScroSync keeps its
+record of what that server already has.
+
 ## mpv and Kodi
 
 - mpv: `extras/mpv/scrosync.lua` (instructions at the top of the file).
 - Kodi: zip `extras/kodi/service.scrosync` and install from zip; set the server URL and a `SCROBBLE_API` token.
+  Use an `https` URL when the server is not on your own network. The add-on warns you when it is not.
 
 Any other player can call `POST /api/v1/scrobble/{start|pause|stop}` with `Authorization: Bearer <token>` and
 `{"type":"episode","tmdbId":1399,"season":1,"episode":2,"progress":42.5,"source":"myplayer"}` (episodes use the

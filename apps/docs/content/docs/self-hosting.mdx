@@ -43,6 +43,10 @@ Keep all four together. Without the keys the credentials in the database cannot 
 - The `db` volume, for example with `docker compose exec db pg_dump -U scrosync scrosync > scrosync.sql`.
 - The `openbao-data` and `openbao-keys` volumes.
 
+After you restore a backup, your devices send back what they synced since then. Open ScroSync first on the device that
+synced last and let it finish. Then open the others and start your players again: if something else changes the library
+first, a device can miss that the server went back.
+
 ### Update it
 
 ```bash
@@ -100,7 +104,7 @@ server {
     location / {
         proxy_pass http://127.0.0.1:8080;
         proxy_set_header Host $host;
-        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-For $remote_addr;   # behind a CDN: $proxy_add_x_forwarded_for
         proxy_set_header X-Forwarded-Proto $scheme;
     }
 }
