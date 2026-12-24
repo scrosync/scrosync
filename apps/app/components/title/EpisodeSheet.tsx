@@ -110,6 +110,7 @@ export function EpisodeSheet({ showKey, season, episode, onClose, fromDetail }: 
           <Chip
             key={n}
             label={String(n)}
+            accessibilityLabel={`Rate ${n} out of 10`}
             active={state?.userRating === n}
             onPress={() => void s.library.update(epKey, { userRating: state?.userRating === n ? null : n })}
           />

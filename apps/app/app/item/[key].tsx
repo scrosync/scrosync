@@ -281,6 +281,7 @@ export default function Item() {
             <Chip
               key={n}
               label={String(n)}
+              accessibilityLabel={`Rate ${n} out of 10`}
               active={state?.userRating === n}
               onPress={() => void s.library.update(key, { userRating: state?.userRating === n ? null : n })}
             />

@@ -52,6 +52,7 @@ export default function ListScreen() {
           sub={list.exposeInStremio ? 'Shown in Stremio' : 'Hidden from Stremio'}
           right={
             <Switch
+              accessibilityLabel="Show in Stremio"
               value={!!list.exposeInStremio}
               onValueChange={(v) => void save({ name: list.name ?? '', exposeInStremio: v })}
               trackColor={{ false: t.border, true: t.good }}
