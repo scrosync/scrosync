@@ -92,6 +92,14 @@ export default function Billing() {
     void load();
   }, [load]);
 
+  // Sync stops while the plan is over. Once there is access again, by whatever way, it goes on.
+  const { sync } = s;
+  const hasAccess = status?.hasAccess;
+  const locked = s.lastError?.code === 'BILLING_REQUIRED';
+  useEffect(() => {
+    if (hasAccess && locked) void sync();
+  }, [hasAccess, locked, sync]);
+
   const checkout = checkoutResult(params, status);
 
   // The payment provider sends the customer back before its webhook reaches our server, so ask for a minute.
