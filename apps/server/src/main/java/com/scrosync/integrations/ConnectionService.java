@@ -62,14 +62,23 @@ public class ConnectionService {
     }
 
     /**
-     * credentials: a JSON object such as {"token": "..."} or {"authKey": "..."}. Connecting a tracker again replaces its
-     * sign-in and keeps the record of what was already sent.
+     * credentials: a JSON object such as {"token": "..."} or {"authKey": "..."}. Connecting a tracker or the same media
+     * server again replaces its sign-in and keeps the record of what was already sent.
      */
     public Connection create(UUID user, String type, String baseUrl, JsonNode credentials, String externalUserId, String direction) {
         if (baseUrl != null) {
             if (!baseUrl.matches("https?://.+")) throw new ApiException(HttpStatus.BAD_REQUEST, "INVALID_BASE_URL");
             guard.check(uri(baseUrl));
         }
+        String url = baseUrl == null ? null : baseUrl.replaceAll("/+$", "");
+        byte[] sealed = dataKeys.encrypt(user, json.writeValueAsString(credentials));
+        String dir = direction == null ? "TWO_WAY" : direction;
+        var known = db.sql("""
+                UPDATE external_connections SET encrypted_credentials = :creds, sync_direction = :dir, status = 'NEW', last_attempt_at = NULL
+                WHERE user_id = :user AND type = :type AND base_url = :url AND external_user_id IS NOT DISTINCT FROM :ext RETURNING id
+                """).param("creds", sealed).param("dir", dir).param("user", user).param("type", type).param("url", url, Types.VARCHAR)
+                .param("ext", externalUserId, Types.VARCHAR).query(UUID.class).list();
+        if (!known.isEmpty()) return get(user, known.getFirst());
         // FOR SHARE: a switch to Strict E2EE that runs right now must not leave a connection behind.
         UUID id = db.sql("""
                 INSERT INTO external_connections (id, user_id, type, base_url, encrypted_credentials, external_user_id, sync_direction, status)
@@ -78,9 +87,8 @@ public class ConnectionService {
                     DO UPDATE SET encrypted_credentials = EXCLUDED.encrypted_credentials, status = 'NEW', last_attempt_at = NULL
                 RETURNING id
                 """).param("id", UUID.randomUUID()).param("user", user).param("type", type)
-                .param("url", baseUrl == null ? null : baseUrl.replaceAll("/+$", ""))
-                .param("creds", dataKeys.encrypt(user, json.writeValueAsString(credentials))).param("ext", externalUserId)
-                .param("dir", direction == null ? "TWO_WAY" : direction).query(UUID.class).optional()
+                .param("url", url).param("creds", sealed).param("ext", externalUserId)
+                .param("dir", dir).query(UUID.class).optional()
                 .orElseThrow(() -> new ApiException(HttpStatus.CONFLICT, "E2EE_ENABLED"));
         return get(user, id);
     }
@@ -203,7 +211,8 @@ public class ConnectionService {
         if (plays.isEmpty()) return;
         db.sql("""
                 INSERT INTO media_server_pushes AS p (connection_id, canonical_key, action, pushed_at, watched_at)
-                SELECT :connection, e.key, 'WATCHED', now(), CAST(e.value AS timestamptz) FROM jsonb_each_text(CAST(:plays AS jsonb)) e
+                SELECT c.id, e.key, 'WATCHED', now(), CAST(e.value AS timestamptz) FROM external_connections c, jsonb_each_text(CAST(:plays AS jsonb)) e
+                WHERE c.id = :connection FOR KEY SHARE OF c
                 ON CONFLICT (connection_id, canonical_key) DO UPDATE SET action = 'WATCHED', pushed_at = now(),
                     watched_at = CASE WHEN p.action = 'WATCHED' THEN GREATEST(p.watched_at, EXCLUDED.watched_at) ELSE EXCLUDED.watched_at END
                 """).param("connection", connectionId).param("plays", json.writeValueAsString(plays)).update();

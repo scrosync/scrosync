@@ -3,12 +3,23 @@ package com.scrosync;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.scrosync.stremio.WatchedBitField;
+import com.scrosync.sync.ScrobbleService;
+import com.scrosync.sync.ScrobbleService.Action;
+import com.scrosync.sync.ScrobbleService.Scrobble;
 import java.time.Instant;
+import java.time.OffsetDateTime;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
 
 class ConnectorsTest extends ApiTest {
+
+    @Autowired
+    ScrobbleService scrobbles;
 
     @Test
     void jellyfinPullsPlaysPushesWatchedAndSuppressesTheEcho() throws Exception {
@@ -56,9 +67,7 @@ class ConnectorsTest extends ApiTest {
         assertThat(call("POST", "/api/v1/integrations/servers/" + id + "/sync", access, null).body().get("imported").asInt()).isZero();
 
         // Unwatched in ScroSync after Jellyfin's last play: Jellyfin gets unmarked and the old play is not re-imported.
-        String later = Instant.now().plusSeconds(1).toString();
-        push(access, Map.of("deviceId", "d", "mediaStates", List.of(Map.of("canonicalKey", "movie:tmdb:603", "playCount", 0,
-                "manualOverrideAt", later, "updatedAt", later))));
+        unwatch(access, "movie:tmdb:603");
         UpstreamStub.route("DELETE /jf/UserPlayedItems/m1", "{}");
         call("POST", "/api/v1/integrations/servers/" + id + "/sync", access, null);
         assertThat(UpstreamStub.sent("DELETE", "/jf/UserPlayedItems/m1")).hasSize(1);
@@ -225,14 +234,13 @@ class ConnectorsTest extends ApiTest {
     void stremioUnwatchClearsMovieAndEpisodeBits() throws Exception {
         String access = accessToken();
         seedMetadata(access);
-        String now = Instant.now().toString();
-        String later = Instant.now().plusSeconds(2).toString();
         String ttg = "tt0944947";
         var videos = List.of(ttg + ":1:1", ttg + ":1:2");
         String watched = WatchedBitField.empty(videos).with(ttg + ":1:1").encode();
-        push(access, Map.of("deviceId", "d", "mediaStates", List.of(
-                Map.of("canonicalKey", "movie:tmdb:603", "playCount", 0, "manualOverrideAt", later, "updatedAt", later),
-                Map.of("canonicalKey", "show:tmdb:1399:s1:e1", "playCount", 0, "manualOverrideAt", later, "updatedAt", later))));
+        var before = OffsetDateTime.parse("2026-11-05T10:00:00Z");
+        scrobbles.apply(userId(access), List.of(new Scrobble("kodi", "movie:tmdb:603", Action.WATCHED, 100.0, before, "The Matrix", "exact"),
+                new Scrobble("kodi", "show:tmdb:1399:s1:e1", Action.WATCHED, 100.0, before, "Winter Is Coming", "exact")));
+        unwatch(access, "movie:tmdb:603", "show:tmdb:1399:s1:e1");
         UpstreamStub.route("GET /stremio-link/api/v2/create", "{\"result\":{\"code\":\"U1\",\"link\":\"https://link.stremio.com/?code=U1\"}}");
         UpstreamStub.route("GET /stremio-link/api/v2/read", "{\"result\":{\"authKey\":\"stremio-unwatch\"}}");
         UpstreamStub.route("POST /stremio-api/api/datastoreGet", """
@@ -297,6 +305,36 @@ class ConnectorsTest extends ApiTest {
             assertThat(UpstreamStub.sent("POST", played).getFirst().query()).contains("DatePlayed=20261001200030");
             assertThat(state(access, "movie:tmdb:603").get("playCount").asInt()).isEqualTo(1);
         }
+    }
+
+    /** Plex dates a title ScroSync marks at the time of the mark, so only the record of that mark tells it from a play. */
+    @Test
+    void plexNeverTurnsAMarkFromScroSyncIntoAPlay() throws Exception {
+        String access = accessToken();
+        UUID user = userId(access);
+        scrobbles.apply(user, List.of(new Scrobble("kodi", "movie:tmdb:603", Action.WATCHED, 100.0, OffsetDateTime.now().minusDays(30), "The Matrix", "exact")));
+        var marked = new AtomicReference<>("");
+        UpstreamStub.route("GET /plex4/library/sections", "{\"MediaContainer\":{\"Directory\":[{\"key\":\"1\",\"type\":\"movie\"}]}}");
+        UpstreamStub.ROUTES.put("GET /plex4/library/sections/1/all", (q, b) -> """
+                {"MediaContainer":{"totalSize":1,"Metadata":[{"ratingKey":"9","title":"The Matrix",%s"Guid":[{"id":"tmdb://603"}]}]}}""".formatted(marked.get()));
+        // Plex marks the title, but its answer is lost on the way.
+        UpstreamStub.ROUTES.put("GET /plex4/:/scrobble", (q, b) -> {
+            marked.set("\"viewCount\":1,\"lastViewedAt\":" + Instant.now().getEpochSecond() + ",");
+            return "!504";
+        });
+        var server = Map.of("type", "PLEX", "baseUrl", UpstreamStub.baseUrl() + "/plex4/", "token", "old", "syncDirection", "TWO_WAY");
+        String id = call("POST", "/api/v1/integrations/servers", access, server).body().get("id").asString();
+        call("POST", "/api/v1/integrations/servers/" + id + "/sync", access, null);
+        db.sql("DELETE FROM echo_suppressions WHERE user_id = :user").param("user", user).update();
+        assertThat(call("POST", "/api/v1/integrations/servers/" + id + "/sync", access, null).body().get("imported").asInt()).isZero();
+
+        // A new sign-in to the same server keeps that record.
+        var again = new HashMap<String, Object>(server);
+        again.put("token", "new");
+        assertThat(call("POST", "/api/v1/integrations/servers", access, again).body().get("id").asString()).isEqualTo(id);
+        assertThat(call("POST", "/api/v1/integrations/servers/" + id + "/sync", access, null).body().get("imported").asInt()).isZero();
+        assertThat(UpstreamStub.sent("GET", "/plex4/library/sections").getLast().headers().getFirst("X-Plex-Token")).isEqualTo("new");
+        assertThat(state(access, "movie:tmdb:603").get("playCount").asInt()).isEqualTo(1);
     }
 
     @Test

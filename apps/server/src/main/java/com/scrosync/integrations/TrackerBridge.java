@@ -169,13 +169,13 @@ class TrackerBridge {
 
     SyncReport sync(UUID user, Connection c, JsonNode creds) {
         String token = c.type().equals("TRAKT") ? traktToken(user, c, creds) : creds.path("token").asString();
-        RestClient http = switch (c.type()) {
+        RestClient http = Http.patient(switch (c.type()) {
             case "TRAKT" -> Http.client(traktUrl, Map.of("Authorization", "Bearer " + token,
                     "trakt-api-version", "2", "trakt-api-key", traktId));
             case "SIMKL" -> Http.client(simklUrl, Map.of("Authorization", "Bearer " + token,
                     "simkl-api-key", simklId, "User-Agent", "scrosync/1.0"));
             default -> Http.client(anilistUrl, Map.of("Authorization", "Bearer " + token));
-        };
+        });
         Map<String, OffsetDateTime> importedLatest = new HashMap<>();
         Map<String, Double> pulledProgress = new HashMap<>();
         List<Scrobble> imports = new ArrayList<>();
@@ -230,7 +230,7 @@ class TrackerBridge {
         if (known == null || !known.action().equals("WATCHED") || known.watchedAt() == null) return true;
         return switch (play.precision()) {
             case "exact" -> play.lastWatchedAt().isAfter(known.watchedAt().plus(SAME_PLAY));
-            case "day_only" -> play.lastWatchedAt().isAfter(known.watchedAt().plusDays(1));
+            case "day_only" -> !play.lastWatchedAt().isBefore(known.watchedAt().plusDays(1));
             default -> false;
         };
     }

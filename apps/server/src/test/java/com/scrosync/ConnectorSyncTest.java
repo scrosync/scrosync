@@ -99,6 +99,33 @@ class ConnectorSyncTest extends ApiTest {
     }
 
     @Test
+    void aUserWithManySlowServersTakesOneTurnLikeEverybodyElse() throws Exception {
+        String many = accessToken(), one = accessToken();
+        var release = new CountDownLatch(1);
+        List<String> slow = List.of("/slow1", "/slow2");
+        for (String path : slow) {
+            UpstreamStub.ROUTES.put("GET " + path + "/Items", (q, b) -> {
+                try {
+                    release.await();
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+                return ONE_MOVIE;
+            });
+            jellyfin(many, path);
+        }
+        UpstreamStub.route("GET /quick2/Items", ONE_MOVIE);
+        String quick = jellyfin(one, "/quick2");
+        scheduler.syncDueConnections();
+        await("the other user's connection synced", () -> "OK".equals(row(quick).get("status")));
+        release.countDown();
+        await("the user's first server synced", () -> db.sql("SELECT count(*) FROM external_connections WHERE status = 'OK'").query(Long.class).single() == 2);
+        assertThat(slow.stream().mapToInt(p -> UpstreamStub.sent("GET", p + "/Items").size()).sum()).as("one server per turn").isEqualTo(1);
+        scheduler.syncDueConnections();
+        await("the second server synced", () -> db.sql("SELECT count(*) FROM external_connections WHERE status = 'OK'").query(Long.class).single() == 3);
+    }
+
+    @Test
     void aClaimLeftByAStoppedProcessEndsByItself() throws Exception {
         String access = accessToken();
         UpstreamStub.route("GET /claimed/Items", ONE_MOVIE);

@@ -5,6 +5,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.stream.IntStream;
 import org.junit.jupiter.api.Test;
 
 class TrackersTest extends ApiTest {
@@ -194,6 +196,42 @@ class TrackersTest extends ApiTest {
         assertThat(sync(access, id).body().get("exported").asInt()).isZero();
         playedAt(access, "movie:tmdb:603", Instant.now().toString());
         assertThat(sync(access, id).body().get("exported").asInt()).isEqualTo(1);
+    }
+
+    @Test
+    void aSyncWaitsWhenTraktAsksForFewerRequests() throws Exception {
+        String access = accessToken();
+        traktRoutes("{\"access_token\":\"t\",\"refresh_token\":\"r\",\"expires_in\":86400}");
+        String now = Instant.now().toString();
+        push(access, Map.of("deviceId", "d", "mediaStates", IntStream.range(1, 4).mapToObj(i -> Map.of("canonicalKey", "show:tmdb:920" + i + ":s1:e1",
+                "status", "in_progress", "playCount", 0, "maxProgressPct", 40.0, "lastWatchedAt", now, "updatedAt", now)).toList()));
+        // The real limit is one POST per second.
+        var last = new AtomicLong(Long.MIN_VALUE);
+        UpstreamStub.ROUTES.put("POST /trakt/scrobble/pause", (q, b) -> {
+            long t = System.nanoTime();
+            if (last.get() != Long.MIN_VALUE && t - last.get() < 900_000_000L) return "!429";
+            last.set(t);
+            return "{}";
+        });
+        var report = sync(access, connect(access, "TRAKT", Map.of("deviceCode", "d"))).body();
+        assertThat(report.get("status").asString()).isEqualTo("OK");
+        assertThat(report.get("exported").asInt()).isEqualTo(3);
+    }
+
+    @Test
+    void aFilmWatchedOnTwoDaysInARowIsSentTwice() throws Exception {
+        String access = accessToken();
+        traktRoutes("{\"access_token\":\"t\",\"refresh_token\":\"r\",\"expires_in\":86400}");
+        String id = connect(access, "TRAKT", Map.of("deviceCode", "d"));
+        for (String day : List.of("2026-12-01T00:00:00Z", "2026-12-02T00:00:00Z")) {
+            push(access, Map.of("deviceId", "d",
+                    "watchEvents", List.of(Map.of("clientEventId", day, "canonicalKey", "movie:tmdb:701", "watchedAt", day, "timestampPrecision", "day_only",
+                            "status", "completed", "updatedAt", Instant.now().toString())),
+                    "mediaStates", List.of(Map.of("canonicalKey", "movie:tmdb:701", "status", "completed", "playCount", 1, "lastWatchedAt", day,
+                            "updatedAt", Instant.now().toString()))));
+            assertThat(sync(access, id).body().get("exported").asInt()).as(day).isEqualTo(1);
+            assertThat(sync(access, id).body().get("exported").asInt()).as(day).isZero();
+        }
     }
 
     @Test

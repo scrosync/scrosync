@@ -31,7 +31,7 @@ import tools.jackson.databind.JsonNode;
 @Component
 class PlexConnector {
 
-    private static final int PAGE = 1000;
+    private static final int PAGE = 500;
 
     record Pin(long id, String code, String authUrl) {}
 
@@ -119,9 +119,10 @@ class PlexConnector {
                 String ratingKey = ctx.unwatched().get(done.canonicalKey());
                 if (ratingKey == null) continue;
                 scrobbles.suppressEcho(user, "plex", done.canonicalKey());
+                // First, because Plex may mark the title although its answer gets lost. A title it did not mark is sent again.
+                connections.recordPush(c.id(), done.canonicalKey(), "WATCHED", done.lastWatchedAt());
                 http.get().uri(b -> b.path("/:/scrobble").queryParam("identifier", "com.plexapp.plugins.library").queryParam("key", ratingKey).build())
                         .retrieve().toBodilessEntity();
-                connections.recordPush(c.id(), done.canonicalKey(), "WATCHED", done.lastWatchedAt());
                 exported++;
             }
             for (var e : ctx.toUnscrobble().entrySet()) {
@@ -200,7 +201,8 @@ class PlexConnector {
             var page = http.get().uri(b -> b.path("/library/sections/{key}/all").queryParam("type", type).queryParam("includeGuids", 1)
                             .queryParam("X-Plex-Container-Start", start).queryParam("X-Plex-Container-Size", PAGE).build(section))
                     .retrieve().body(JsonNode.class).path("MediaContainer");
-            page.path("Metadata").forEach(items::add);
+            page.path("Metadata").forEach(m -> items.add(Http.only(m, "ratingKey", "grandparentRatingKey", "title", "parentIndex", "index", "Guid",
+                    "viewCount", "lastViewedAt", "viewOffset", "duration")));
             if (items.size() == start || items.size() >= page.path("totalSize").asInt(0)) return items;
         }
     }

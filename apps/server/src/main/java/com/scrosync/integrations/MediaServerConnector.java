@@ -70,7 +70,8 @@ class MediaServerConnector {
                     .queryParam("IncludeItemTypes", "Movie,Episode").queryParam("Fields", "ProviderIds")
                     .queryParam("EnableUserData", true).queryParam("StartIndex", from).queryParam("Limit", PAGE).build())
                     .retrieve().body(JsonNode.class);
-            page.path("Items").forEach(items::add);
+            page.path("Items").forEach(i -> items.add(Http.only(i, "Id", "Type", "Name", "SeriesId", "ProviderIds", "ParentIndexNumber", "IndexNumber",
+                    "RunTimeTicks", "MediaSources", "UserData")));
             if (page.path("Items").size() < PAGE || items.size() >= page.path("TotalRecordCount").asInt()) break;
         }
         // Episodes carry episode-level provider ids; the show's ids come from the series items.
@@ -81,7 +82,7 @@ class MediaServerConnector {
         for (int i = 0; i < ids.size(); i += 100) {
             String chunk = String.join(",", ids.subList(i, Math.min(i + 100, ids.size())));
             http.get().uri(b -> b.path(itemsPath).queryParam("userId", uid).queryParam("Ids", chunk).queryParam("Fields", "ProviderIds").build())
-                    .retrieve().body(JsonNode.class).path("Items").forEach(s -> series.put(s.path("Id").asString(), s));
+                    .retrieve().body(JsonNode.class).path("Items").forEach(s -> series.put(s.path("Id").asString(), Http.only(s, "ProviderIds")));
         }
 
         Map<String, Push> pushes = connections.pushes(c.id());
@@ -196,7 +197,7 @@ class MediaServerConnector {
 
     /** The id if it is one, otherwise null, so the item's other ids or a skip decide instead of a failed import. */
     static String imdb(String raw) {
-        return raw != null && raw.matches("tt\\d{1,14}") ? raw : null;
+        return raw != null && raw.matches("tt\\d{1,12}") ? raw : null;
     }
 
     private static long runtimeTicks(JsonNode item) {

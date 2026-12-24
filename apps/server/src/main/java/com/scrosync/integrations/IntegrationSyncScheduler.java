@@ -2,15 +2,14 @@ package com.scrosync.integrations;
 
 import com.scrosync.ApiException;
 import com.scrosync.integrations.ConnectionService.Due;
-import java.util.ArrayList;
-import java.util.LinkedHashMap;
-import java.util.List;
+import jakarta.annotation.PreDestroy;
 import java.util.Locale;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
@@ -35,7 +34,7 @@ public class IntegrationSyncScheduler {
     private final long intervalMs;
     private final String role;
     private final ExecutorService workers = Executors.newFixedThreadPool(WORKERS, Thread.ofVirtual().name("connector-sync-", 0).factory());
-    /** Users waiting for or on a worker. One worker per user, so nobody can fill the pool with slow servers. */
+    /** Users waiting for or on a worker. One connection at a time per user, so a row of slow servers cannot fill the pool. */
     private final Set<UUID> busy = ConcurrentHashMap.newKeySet();
 
     IntegrationSyncScheduler(ConnectionService connections, IntegrationSyncService sync,
@@ -51,18 +50,23 @@ public class IntegrationSyncScheduler {
     public void syncDueConnections() {
         if (intervalMs <= 0 || "CORE".equals(role)) return;
         long staleSeconds = Math.max(60, intervalMs / 1000);
-        var byUser = new LinkedHashMap<UUID, List<Due>>();
-        for (var due : connections.dueForSync(staleSeconds)) byUser.computeIfAbsent(due.userId(), u -> new ArrayList<>()).add(due);
-        byUser.forEach((user, due) -> {
-            if (!busy.add(user)) return;
+        for (var due : connections.dueForSync(staleSeconds)) {
+            if (!busy.add(due.userId())) continue;
             workers.execute(() -> {
                 try {
-                    due.forEach(d -> syncOne(d, staleSeconds));
+                    syncOne(due, staleSeconds);
                 } finally {
-                    busy.remove(user);
+                    busy.remove(due.userId());
                 }
             });
-        });
+        }
+    }
+
+    /** Ends the runs while the database is still open, so that a restart leaves no connection claimed. */
+    @PreDestroy
+    void stop() throws InterruptedException {
+        workers.shutdownNow();
+        workers.awaitTermination(5, TimeUnit.SECONDS);
     }
 
     private void syncOne(Due due, long staleSeconds) {
