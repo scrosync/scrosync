@@ -135,6 +135,26 @@ class ImportTest extends ApiTest {
     }
 
     @Test
+    void leavingTheWatchlistOrUndoingAMarkIsNotAnUnwatch() throws Exception {
+        String access = accessToken();
+        UUID user = userId(access);
+        scrobbles.watchlist(user, "movie:tmdb:1", true);
+        scrobbles.watchlist(user, "movie:tmdb:1", false);
+        // Marked by mistake, then Undo in the app: the play is removed and the title pinned.
+        push(access, Map.of("deviceId", "phone", "watchEvents", List.of(Map.of("clientEventId", "oops", "canonicalKey", "movie:tmdb:2", "provider", "manual",
+                "status", "completed", "watchedAt", Instant.now().toString(), "updatedAt", Instant.now().toString()))));
+        unwatch(access, "movie:tmdb:2");
+        // A play that was really there and removed.
+        scrobbles.apply(user, List.of(play("trakt", "movie:tmdb:3", NOVEMBER)));
+        unwatch(access, "movie:tmdb:3");
+
+        // Media servers get "unplayed" only for the last one, and only its old play stays away.
+        assertThat(scrobbles.manuallyUnwatched(user)).containsOnlyKeys("movie:tmdb:3");
+        var results = scrobbles.apply(user, List.of(play("trakt", "movie:tmdb:1", NOVEMBER), play("trakt", "movie:tmdb:2", NOVEMBER), play("trakt", "movie:tmdb:3", NOVEMBER)));
+        assertThat(results).extracting(Result::status).containsExactly("RECORDED", "RECORDED", "IGNORED_UNWATCHED");
+    }
+
+    @Test
     void aServerWithAWrongClockCannotDateAPlayYearsAhead() throws Exception {
         String access = accessToken();
         UUID user = userId(access);
@@ -147,12 +167,15 @@ class ImportTest extends ApiTest {
     }
 
     @Test
-    void aServerThatDatesAPlayByItsStartMatchesTheWebhookSentAtItsEnd() throws Exception {
+    void aServerThatDatesAPlayByItsStartOrLaterMatchesItsWebhook() throws Exception {
         String access = accessToken();
         UUID user = userId(access);
         scrobbles.scrobble(user, Scrobble.live("jellyfin", "movie:tmdb:1", Action.START, 0.0, null));
         scrobbles.scrobble(user, Scrobble.live("jellyfin", "movie:tmdb:1", Action.STOP, 100.0, null));
         scrobbles.apply(user, List.of(play("jellyfin", "movie:tmdb:1", OffsetDateTime.now().minusHours(2))));
+        assertThat(state(access, "movie:tmdb:1").get("playCount").asInt()).isEqualTo(1);
+        // Plex dates it when the credits end, minutes after Tautulli reported it as watched.
+        scrobbles.apply(user, List.of(play("jellyfin", "movie:tmdb:1", OffsetDateTime.now().plusMinutes(20))));
         assertThat(state(access, "movie:tmdb:1").get("playCount").asInt()).isEqualTo(1);
         // Yesterday's play is another viewing.
         scrobbles.apply(user, List.of(play("jellyfin", "movie:tmdb:1", OffsetDateTime.now().minusHours(30))));
@@ -165,22 +188,6 @@ class ImportTest extends ApiTest {
 
     private long rev(String access) throws Exception {
         return pullAll(access).get("currentRev").asLong();
-    }
-
-    /** What the app sends for "unwatch": every play of the title removed, the title pinned unwatched. */
-    private void unwatch(String access, String... keys) throws Exception {
-        String now = Instant.now().toString();
-        List<Map<String, Object>> events = new ArrayList<>(), states = new ArrayList<>();
-        for (String key : keys) {
-            for (JsonNode e : pullAll(access).get("watchEvents")) {
-                if (!key.equals(e.get("canonicalKey").asString())) continue;
-                var gone = new HashMap<String, Object>(Map.of("deleted", true, "updatedAt", now));
-                for (String f : List.of("clientEventId", "canonicalKey", "provider", "status", "watchedAt", "timestampPrecision")) gone.put(f, e.get(f).asString());
-                events.add(gone);
-            }
-            states.add(Map.of("canonicalKey", key, "playCount", 0, "maxProgressPct", 0, "manualOverrideAt", now, "updatedAt", now));
-        }
-        push(access, Map.of("deviceId", "phone", "watchEvents", events, "mediaStates", states));
     }
 
     private List<String> openSessions(String access) throws Exception {

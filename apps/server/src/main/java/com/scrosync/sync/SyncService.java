@@ -183,6 +183,7 @@ public class SyncService {
         db.sql("DELETE FROM canonical_media_state WHERE user_id = :user").param("user", userId).update();
         db.sql("DELETE FROM custom_lists WHERE user_id = :user").param("user", userId).update();
         db.sql("DELETE FROM media_metadata_cache WHERE user_id = :user").param("user", userId).update();
+        db.sql("DELETE FROM echo_suppressions WHERE user_id = :user").param("user", userId).update();
         // Strict E2EE cannot use server-side connector or tracker credentials. Remove them instead of
         // leaving encrypted secrets at rest that later mode switches could revive.
         if ("E2EE".equals(mode)) {

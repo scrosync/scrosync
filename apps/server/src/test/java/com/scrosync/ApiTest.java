@@ -12,6 +12,9 @@ import java.net.http.HttpHeaders;
 import java.net.http.HttpRequest;
 import java.net.http.HttpRequest.BodyPublishers;
 import java.net.http.HttpResponse.BodyHandlers;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -164,6 +167,22 @@ abstract class ApiTest {
         var r = call("GET", "/api/v1/sync/pull?sinceRev=0&limit=1000", access, null);
         assertThat(r.status()).isEqualTo(200);
         return r.body();
+    }
+
+    /** What the app sends for "unwatch": every play of the title removed, the title pinned unwatched. */
+    void unwatch(String access, String... keys) throws Exception {
+        String now = Instant.now().toString();
+        List<Map<String, Object>> events = new ArrayList<>(), states = new ArrayList<>();
+        for (String key : keys) {
+            for (JsonNode e : pullAll(access).get("watchEvents")) {
+                if (!key.equals(e.get("canonicalKey").asString())) continue;
+                var gone = new HashMap<String, Object>(Map.of("deleted", true, "updatedAt", now));
+                for (String f : List.of("clientEventId", "canonicalKey", "provider", "status", "watchedAt", "timestampPrecision")) gone.put(f, e.get(f).asString());
+                events.add(gone);
+            }
+            states.add(Map.of("canonicalKey", key, "playCount", 0, "maxProgressPct", 0, "manualOverrideAt", now, "updatedAt", now));
+        }
+        push(access, Map.of("deviceId", "phone", "watchEvents", events, "mediaStates", states));
     }
 
     void cacheMetadata(String access, Map<String, ?> body) throws Exception {

@@ -233,7 +233,7 @@ class AccountAndMetadataTest extends ApiTest {
     }
 
     @Test
-    void switchingToE2eeRemovesServerSideConnectorCredentials() throws Exception {
+    void switchingToE2eeRemovesWhatConnectorsStored() throws Exception {
         String access = accessToken();
         var created = call("POST", "/api/v1/integrations/servers", access, Map.of(
                 "type", "JELLYFIN", "baseUrl", "https://jellyfin.example", "token", "jf-secret", "externalUserId", "u1"));
@@ -241,10 +241,16 @@ class AccountAndMetadataTest extends ApiTest {
         assertThat(db.sql("SELECT count(*) FROM external_connections WHERE user_id = CAST(:id AS uuid)")
                 .param("id", accessUserId(access)).query(Integer.class).single()).isEqualTo(1);
 
+        // The note that a title was marked on the media server names the title too.
+        db.sql("INSERT INTO echo_suppressions (user_id, source, canonical_key, expires_at) VALUES (CAST(:id AS uuid), 'jellyfin', 'movie:tmdb:603', now())")
+                .param("id", accessUserId(access)).update();
+
         String salt = Base64.getEncoder().encodeToString(new byte[16]);
         assertThat(call("PUT", "/api/v1/account/privacy", access, Map.of("privacyMode", "E2EE", "e2eeSalt", salt)).status()).isEqualTo(204);
-        assertThat(db.sql("SELECT count(*) FROM external_connections WHERE user_id = CAST(:id AS uuid)")
-                .param("id", accessUserId(access)).query(Integer.class).single()).isZero();
+        for (String table : List.of("external_connections", "echo_suppressions")) {
+            assertThat(db.sql("SELECT count(*) FROM " + table + " WHERE user_id = CAST(:id AS uuid)")
+                    .param("id", accessUserId(access)).query(Integer.class).single()).as(table).isZero();
+        }
     }
 
     @Test

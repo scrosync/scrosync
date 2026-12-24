@@ -209,12 +209,17 @@ public class ScrobbleService {
         return new Result("RECORDED", key);
     }
 
-    /** Titles the user explicitly marked unwatched (manual override, no plays), for pushing "unplayed" outward. */
+    /**
+     * Titles whose plays the user removed, for pushing "unplayed" outward. Taking a title off the watchlist or undoing a
+     * mark made a moment ago leaves the same state, but says nothing about plays elsewhere.
+     */
     public java.util.Map<String, OffsetDateTime> manuallyUnwatched(UUID user) {
         var out = new java.util.HashMap<String, OffsetDateTime>();
         db.sql("""
                 SELECT canonical_key, manual_override_at FROM canonical_media_state
                 WHERE user_id = :user AND NOT deleted AND status IS NULL AND play_count = 0 AND manual_override_at IS NOT NULL
+                  AND EXISTS (SELECT 1 FROM watch_events e WHERE e.user_id = :user AND e.canonical_key = canonical_media_state.canonical_key AND e.deleted
+                              AND NOT (e.provider = 'manual' AND e.watched_at > manual_override_at - interval '1 minute'))
                 """).param("user", user).query((rs, i) -> out.put(rs.getString(1), rs.getObject(2, OffsetDateTime.class))).list();
         return out;
     }
@@ -286,20 +291,21 @@ public class ScrobbleService {
             if (state != null && "completed".equals(state.status()) && !state.deleted() && state.lastWatchedAt() != null
                     && !s.at().isAfter(state.lastWatchedAt())) return true;
         }
-        // A media server may date a play by its start, hours before the end its webhook reported.
+        // A media server may date a play by its start, or minutes after its webhook already reported it as watched.
         return stored.playedBetween(s.at().minus(DEDUPE_WINDOW), s.at().plus(DEDUPE_WINDOW))
-                || (!live && isMediaServer(s.source()) && stored.playedBetween(s.source(), s.at(), s.at().plus(SESSION_WINDOW)));
+                || (!live && isMediaServer(s.source()) && stored.playedBetween(s.source(), s.at().minus(SESSION_WINDOW), s.at().plus(SESSION_WINDOW)));
     }
 
     /** True for an imported report from before the user unwatched the title: the other service still has it, the user removed it. */
     private static boolean unwatchedSince(Scrobble s, Stored stored) {
         var state = stored.state();
         if (state == null || state.manualOverrideAt() == null) return false;
-        // Watchlisted and dropped titles carry an override too, but their older plays are still history.
-        boolean removed = stored.events().stream().anyMatch(e -> e.deleted() && "completed".equals(e.status()));
+        // Watchlisted and dropped titles, and a mark undone right away, carry an override too, but older plays are still history.
+        boolean removed = stored.events().stream().anyMatch(e -> e.deleted() && (state.status() == null || "completed".equals(e.status()))
+                && !("manual".equals(e.source()) && e.at().isAfter(state.manualOverrideAt().minusMinutes(1))));
         // Unknown precision holds no time for this item (now, or that of the whole show); only Stremio dates its films.
         boolean dated = s.precision().equals("exact") || (s.source().equals("stremio") && s.key().startsWith("movie:"));
-        return dated ? !s.at().isAfter(state.manualOverrideAt()) && (removed || state.status() == null) : removed;
+        return removed && (!dated || !s.at().isAfter(state.manualOverrideAt()));
     }
 
     private void execute(UUID user, long rev, Scrobble s, Plan plan) {
