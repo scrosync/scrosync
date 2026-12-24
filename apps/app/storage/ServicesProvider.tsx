@@ -1,9 +1,11 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
-import { AppState } from 'react-native';
+import { AppState, View } from 'react-native';
 import { localDateBucket, type Metadata, type MediaState, type WatchEvent, type CustomList, type ListItem } from '@scrosync/core';
+import { Button, Txt } from '@/components/ui';
 import { errorCode, errorText } from '@/lib/errors';
 import { openServices, openSession, signInTo, signOutOf, type Credentials } from './account';
 import { maintainLocalCache } from './compliance';
+import { AlreadyOpenError } from './driver';
 import { syncMetadataKeys } from './metadataKeys';
 import { ensureMetadata, type Services } from './services';
 import { syncSecrets } from './secretsSync';
@@ -30,21 +32,46 @@ async function syncAll(s: Services): Promise<void> {
 
 const Ctx = createContext<AppServices | null>(null);
 
+/** Shown in place of the app when the library on this device cannot be opened. */
+function OpenFailed({ error, retry }: { error: unknown; retry: () => Promise<void> }) {
+  const [busy, setBusy] = useState(false);
+  const otherTab = error instanceof AlreadyOpenError;
+  return (
+    <View className="flex-1 items-center justify-center gap-3 bg-bg p-6">
+      <Txt variant="section" center accessibilityRole="header">{otherTab ? 'ScroSync is open in another tab' : 'ScroSync could not open your library'}</Txt>
+      <Txt tone="muted" center>{otherTab ? 'Use that tab, or close it and try again here.' : errorText(error)}</Txt>
+      <Button
+        label="Retry"
+        busy={busy}
+        onPress={() => {
+          setBusy(true);
+          void retry().finally(() => setBusy(false));
+        }}
+      />
+    </View>
+  );
+}
+
 export function ServicesProvider({ children }: { children: ReactNode }) {
   const [services, setServices] = useState<Services | null>(null);
+  const [openError, setOpenError] = useState<unknown>(null);
   const [signedIn, setSignedIn] = useState(false);
   const [syncing, setSyncing] = useState(false);
   const [lastError, setLastError] = useState<AppServices['lastError']>(null);
   const queue = useRef<ReturnType<typeof createSyncQueue> | null>(null);
 
   const load = useCallback(async () => {
-    const s = await openServices(() => setSignedIn(false));
-    await maintainLocalCache(s).catch(() => undefined);
-    // Offline-first: a previous sign-in keeps the local library usable even when the server is unreachable.
-    // Resolve it before publishing services so route guards do not redirect deep links while auth loads.
-    const signedIn = (await s.store.getMeta('account')) != null;
-    setSignedIn(signedIn);
-    setServices(s);
+    try {
+      const s = await openServices(() => setSignedIn(false));
+      await maintainLocalCache(s).catch(() => undefined);
+      // Offline-first: a previous sign-in keeps the local library usable even when the server is unreachable.
+      // Resolve it before publishing services so route guards do not redirect deep links while auth loads.
+      const signedIn = (await s.store.getMeta('account')) != null;
+      setSignedIn(signedIn);
+      setServices(s);
+    } catch (e) {
+      setOpenError(e);
+    }
   }, []);
 
   useEffect(() => {
@@ -88,7 +115,7 @@ export function ServicesProvider({ children }: { children: ReactNode }) {
   }, [services, signedIn]);
   const sync = useCallback(async () => await queue.current?.now(), []);
 
-  if (!services) return null;
+  if (!services) return openError ? <OpenFailed error={openError} retry={load} /> : null;
   const value: AppServices = {
     ...services,
     signedIn,
