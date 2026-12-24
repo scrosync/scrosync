@@ -15,27 +15,44 @@ export interface ReviewEntry {
 
 export const reviewKey = (i: SvodItem) => `${titleKey(i).provider}|${titleKey(i).providerItemId}`;
 
-/** Sources that are files. Their undated plays only say "watched at some time". */
+/** Sources that are files. Only their plays can be undated, which says "watched at some time before this import". */
 const FILES = new Set<string | null | undefined>(['trakt', 'letterboxd', 'imdb', 'mydramalist'] satisfies ImportSource[]);
+const isDated = (e: WatchEvent) => e.timestampPrecision !== 'unknown';
 
 /**
- * The plays worth recording. One the user removed stays removed until it is watched again. Undated plays from files only
- * fill gaps: one is left out when its title has a play or the user removed it, and makes way for a dated one.
+ * The plays worth recording. One the user removed stays removed until it is watched again. Undated plays only fill gaps:
+ * one is left out when its title has a play or the user removed it, and makes way for a dated one.
  */
 export async function wantedPlays(store: LocalStore, events: WatchEvent[]): Promise<WatchEvent[]> {
   const out: WatchEvent[] = [];
-  for (const e of events) {
+  const planned = new Set<string>(); // ids and titles in `out`
+  const remove = (plays: WatchEvent[]) => store.write('watch_events', plays.map((o) => ({ ...o, deleted: true, updatedAt: store.now(o.updatedAt) })));
+  // Dated plays first, so that the undated ones of the same file fill only the gaps they leave.
+  for (const e of [...events.filter(isDated), ...events.filter((x) => !isDated(x))]) {
+    if (!isDated(e) && planned.has(e.clientEventId)) continue;
     const stored = await store.get('watch_events', e.clientEventId);
+    if (stored && !isDated(e) && (stored.deleted || stored.canonicalKey === e.canonicalKey)) continue;
     if (stored?.deleted && Date.parse(e.watchedAt) <= Date.parse(stored.updatedAt)) continue;
-    const others = e.canonicalKey && FILES.has(e.provider) ? (await store.eventsFor(e.canonicalKey)).filter((o) => o.clientEventId !== e.clientEventId) : [];
-    const undated = others.filter((o) => FILES.has(o.provider) && o.timestampPrecision === 'unknown');
-    if (e.timestampPrecision !== 'unknown') {
-      await store.write('watch_events', undated.filter((o) => !o.deleted).map((o) => ({ ...o, deleted: true, updatedAt: store.now(o.updatedAt) })));
-    } else if (others.some((o) => !o.deleted && o.status === 'completed') || undated.some((o) => o.deleted && o.provider === e.provider)) continue;
+    const others = e.canonicalKey ? (await store.eventsFor(e.canonicalKey)).filter((o) => o.clientEventId !== e.clientEventId) : [];
+    const undated = others.filter((o) => !isDated(o));
+    if (isDated(e)) {
+      // A streaming play from after the import is another viewing.
+      await remove(undated.filter((o) => !o.deleted && (FILES.has(e.provider) || (e.status === 'completed' && Date.parse(e.watchedAt) <= Date.parse(o.watchedAt)))));
+    } else if (planned.has(e.canonicalKey ?? '') || others.some((o) => !o.deleted && o.status === 'completed') || undated.some((o) => o.deleted && o.provider === e.provider)) {
+      // It was stored without a title and turns out to be one that has a play.
+      if (stored) await remove([stored]);
+      continue;
+    }
+    planned.add(e.clientEventId);
+    if (e.canonicalKey && e.status === 'completed') planned.add(e.canonicalKey);
     out.push(e);
   }
   return out;
 }
+
+/** The id of an undated play holds no day: it is the same play in every import. */
+const eventId = (i: SvodItem, timeZone: string) =>
+  i.precision === 'unknown' ? svodEventId(i.provider, i.providerItemId, i.profileHash, '1970-01-01', 'UTC') : svodEventId(i.provider, i.providerItemId, i.profileHash, i.watchedAt, timeZone);
 
 /**
  * Writes resolved adapter output into the local store (and so the outbox). Every play becomes a watch event, keyed or
@@ -48,7 +65,7 @@ export async function ingest(library: Library, store: LocalStore, results: Resol
     const i = r.item;
     if (i.status === 'watchlist') continue;
     events.push({
-      clientEventId: svodEventId(i.provider, i.providerItemId, i.profileHash, i.watchedAt, timeZone),
+      clientEventId: eventId(i, timeZone),
       canonicalKey: r.canonicalKey,
       provider: i.provider,
       providerItemId: i.providerItemId,

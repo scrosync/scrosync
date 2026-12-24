@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { Library, LocalStore } from '@scrosync/core';
+import { Library, LocalStore, type Mapping } from '@scrosync/core';
 import { nodeDriver } from '../../core/test/nodeDriver';
-import { Resolver, applyImport, exportScroSync, importScroSync, parseCsv, parseImdb, parseImportFile, parseLetterboxd, parseMyDramaList, parseTrakt, type SearchHit, type TmdbSource } from '../src';
+import { Resolver, applyImport, exportScroSync, importScroSync, ingest, parseCsv, parseImdb, parseImportFile, parseLetterboxd, parseMyDramaList, parseTrakt, rematch, resolveReview, type ReviewEntry, type SearchHit, type TmdbSource } from '../src';
 
 // Synthetic export files in each service's documented column layout.
 const TRAKT_HISTORY = [
@@ -185,6 +185,48 @@ describe('applying imports', () => {
       vi.setSystemTime(Date.parse('2026-12-08T12:00:00Z'));
       expect((await run()).plays).toBe(0);
       expect((await store.all('watch_events')).filter((e) => !e.deleted).map((e) => e.canonicalKey)).toEqual(['show:tmdb:900:s1:e1']);
+    });
+
+    const source = (hits: SearchHit[]): TmdbSource => ({ search: async () => hits, details: async () => ({ imdbId: null, tvdbId: null, episodes: [] }) });
+    const using = (l3: TmdbSource) => new Resolver({ l1: { get: async () => undefined, put: async () => undefined }, l3 });
+    const liveAll = async (store: LocalStore) => (await store.all('watch_events')).filter((e) => !e.deleted);
+
+    it('a drama without a match stays one set of plays, whenever its file is read and whatever is chosen for it', async () => {
+      vi.useFakeTimers({ toFake: ['Date'], now: Date.parse('2026-12-01T12:00:00Z') });
+      const { store, library } = await fresh();
+      const drama = () => parseMyDramaList('Title,Status,Episodes watched,Total episodes,Show type,Rating,Started on,Ended on\nGoblin,Watching,4,16,Drama,,,\n');
+      const twins = source([1, 2].map((n) => ({ tmdbId: 900 + n, mediaType: 'series', title: 'Goblin', year: 2010 + n })));
+      const run = (l3: TmdbSource) => applyImport(library, store, 'mydramalist', drama(), { resolver: using(l3), timeZone: 'Asia/Kolkata' });
+      for (const [day, l3] of [['01', source([])], ['02', source([])], ['03', twins], ['04', twins]] as const) {
+        vi.setSystemTime(Date.parse(`2026-12-${day}T12:00:00Z`));
+        await run(l3);
+        expect(await liveAll(store)).toHaveLength(4);
+      }
+      const [entry] = await store.allDocs<ReviewEntry>('match_review');
+      const known = new Map<string, Mapping>();
+      const l1 = { get: async (p: string, i: string) => known.get(`${p}|${i}`), put: async (m: Mapping) => void known.set(`${m.provider}|${m.providerItemId}`, m) };
+      await resolveReview(new Resolver({ l1, l3: twins }), library, store, entry!.key, 901, 'Asia/Kolkata');
+      expect((await liveAll(store)).map((e) => e.canonicalKey).sort()).toEqual([1, 2, 3, 4].map((n) => `show:tmdb:901:s1:e${n}`));
+      expect((await store.get('canonical_media_state', 'show:tmdb:901:s1:e1'))?.playCount).toBe(1);
+    });
+
+    it('files read without a TMDB token count one viewing once when they are matched later', async () => {
+      const { store, library } = await fresh();
+      const none = { resolver: using(source([])), timeZone: 'UTC' };
+      await applyImport(library, store, 'letterboxd', parseLetterboxd('diary.csv', LB_DIARY), none);
+      await applyImport(library, store, 'letterboxd', parseLetterboxd('watched.csv', LB_WATCHED), none);
+      await rematch(using(l3), library, store, 'UTC');
+      expect((await store.get('canonical_media_state', 'movie:tmdb:194'))?.playCount).toBe(1);
+      expect((await liveAll(store)).map((e) => [e.canonicalKey, e.timestampPrecision]).sort()).toEqual([['movie:tmdb:194', 'day_only'], ['movie:tmdb:496243', 'day_only']]);
+    });
+
+    it.each([['2026-10-01T20:00:00Z', 1], ['2026-11-20T20:00:00Z', 2]])('a streaming play from %s after an IMDb rating makes %i', async (watchedAt, count) => {
+      const { store, library } = await fresh();
+      await applyImport(library, store, 'imdb', parseImdb(IMDB), { resolver: resolver(), timeZone: 'UTC', findImdb: async (id) => (id === 'tt0133093' ? 603 : null) });
+      const film = source([{ tmdbId: 603, mediaType: 'movie', title: 'The Matrix', year: 1999 }]);
+      await ingest(library, store, await using(film).resolve([{ provider: 'netflix', providerItemId: 'm', profileHash: 'p', kind: 'movie', title: 'The Matrix', watchedAt, precision: 'exact', status: 'completed' }]), 'UTC');
+      expect((await store.get('canonical_media_state', 'movie:tmdb:603'))?.playCount).toBe(count);
+      expect(await live(store, 'movie:tmdb:603')).toHaveLength(count);
     });
   });
 
