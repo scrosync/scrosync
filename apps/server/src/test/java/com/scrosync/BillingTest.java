@@ -420,6 +420,27 @@ class BillingTest extends ApiTest {
     }
 
     @Test
+    void aRenewingPlanBlocksASecondCheckoutButNotLifetime() throws Exception {
+        var user = new Buyer();
+        DodoTime now = DodoTime.now();
+        user.dodo("subscription.active", user.subscription("m", "pdt_monthly", now.plusMonths(1)), now);
+        var second = user.checkout("annual");
+        assertThat(second.status()).isEqualTo(409);
+        assertThat(second.body().get("error").asString()).isEqualTo("ALREADY_SUBSCRIBED");
+        assertThat(user.checkout("lifetime").status()).isEqualTo(200);
+
+        // A failed renewal can still be retried and charged, so it blocks as well.
+        user.dodo("subscription.on_hold", user.subscription("m", "pdt_monthly", now.plusMonths(1)), now.plusSeconds(1));
+        assertThat(user.checkout("monthly").status()).isEqualTo(409);
+
+        var cancelling = user.subscription("m", "pdt_monthly", now.plusMonths(1));
+        cancelling.put("cancel_at_next_billing_date", true);
+        user.dodo("subscription.updated", cancelling, now.plusSeconds(2));
+        assertThat(user.status().get("cancelAtPeriodEnd").asBoolean()).isTrue();
+        assertThat(user.checkout("annual").status()).isEqualTo(200);
+    }
+
+    @Test
     void aWebRenewalHasThreeDaysToArrive() throws Exception {
         var user = new Buyer();
         DodoTime now = DodoTime.now();

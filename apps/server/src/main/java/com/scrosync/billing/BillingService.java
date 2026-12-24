@@ -136,6 +136,11 @@ public class BillingService {
         return p.status().equals("on_hold") || p.status().equals("paused");
     }
 
+    /** Can charge again without a new checkout. That includes a failed or paused plan: a retry or resume charges it. */
+    static boolean renews(Purchase p, OffsetDateTime now) {
+        return !p.lifetime() && !p.cancelAtPeriodEnd() && (grantsAccess(p, now) || canRecover(p));
+    }
+
     /** The web customer whose portal helps most: a plan that can still charge comes before a finished one. */
     private static String dodoCustomer(List<Purchase> purchases, OffsetDateTime now) {
         return purchases.stream().filter(p -> p.provider().equals("DODO") && p.customerId() != null && !p.customerId().isBlank())
@@ -158,6 +163,9 @@ public class BillingService {
         List<Purchase> purchases = purchases(userId);
         if (purchases.stream().anyMatch(p -> p.lifetime() && grantsAccess(p, now))) {
             throw new ApiException(HttpStatus.CONFLICT, "ALREADY_LIFETIME");
+        }
+        if (!plan.equals("lifetime") && purchases.stream().anyMatch(p -> renews(p, now))) {
+            throw new ApiException(HttpStatus.CONFLICT, "ALREADY_SUBSCRIBED");
         }
         String productId = settings.dodoProductId(plan);
         if (settings.dodoApiKey().isBlank() || productId.isBlank()) {
@@ -294,9 +302,9 @@ public class BillingService {
             case "subscription.past_due":
                 return new SubscriptionState("past_due", pastDueEnd != null ? pastDueEnd : nextBilling, cancelNext);
             case "subscription.on_hold":
-                return new SubscriptionState("on_hold", nextBilling, false);
+                return new SubscriptionState("on_hold", nextBilling, cancelNext);
             case "subscription.paused":
-                return new SubscriptionState("paused", nextBilling, false);
+                return new SubscriptionState("paused", nextBilling, cancelNext);
             case "subscription.expired":
                 return new SubscriptionState("expired", eventAt, false);
             case "subscription.cancelled":
@@ -318,8 +326,8 @@ public class BillingService {
         return switch (s) {
             case "active" -> new SubscriptionState("active", nextBilling, cancelNext);
             case "past_due" -> new SubscriptionState("past_due", pastDueEnd != null ? pastDueEnd : nextBilling, cancelNext);
-            case "on_hold" -> new SubscriptionState("on_hold", nextBilling, false);
-            case "paused" -> new SubscriptionState("paused", nextBilling, false);
+            case "on_hold" -> new SubscriptionState("on_hold", nextBilling, cancelNext);
+            case "paused" -> new SubscriptionState("paused", nextBilling, cancelNext);
             case "cancelled" -> {
                 if (cancelNext && nextBilling != null && nextBilling.isAfter(eventAt)) {
                     yield new SubscriptionState("active", nextBilling, true);
