@@ -5,6 +5,7 @@ import { secrets } from './secrets';
 
 export const TMDB_TOKEN = 'secret:tmdbToken';
 const SYNCED_AT = 'metadataKeysUpdatedAt';
+/** Not sent yet: '1' for a new token, 'removed' when the user took it away. */
 const DIRTY = 'metadataKeysDirty';
 const VERSION = 'metadataKeysVersion';
 
@@ -50,10 +51,13 @@ export async function syncMetadataKeys(s: Services): Promise<void> {
   const enc = s.keys();
   if (!enc) return;
   const local = await localApiKeys();
-  if ((await s.store.getMeta(DIRTY)) === '1') {
+  const dirty = await s.store.getMeta(DIRTY);
+  if (dirty === 'removed' || (dirty && local.tmdbToken)) {
     await push(s, local);
     return;
   }
+  // A new token that is gone was lost with its browser tab, not removed: take the server's copy.
+  if (dirty) await s.store.setMeta(DIRTY, null);
   const remote = await s.api.request('GET', '/api/v1/account/metadata-keys', undefined, EnvelopeSchema);
   const syncedAt = await s.store.getMeta(SYNCED_AT);
   const remoteAt = remote.updatedAt ? Date.parse(remote.updatedAt) : NaN;
@@ -72,7 +76,7 @@ export async function syncMetadataKeys(s: Services): Promise<void> {
     if (local.tmdbToken) await push(s, local);
     return;
   }
-  if (remote.updatedAt != null && !remoteNewer) return;
+  if (remote.updatedAt != null && !remoteNewer && local.tmdbToken) return;
   try {
     const parsed = PayloadSchema.parse(JSON.parse(open(enc, remote.sealed)));
     await writeLocal(s, { tmdbToken: parsed.tmdbToken ?? null });
@@ -97,7 +101,7 @@ export async function saveTmdbToken(s: Services, value: string | null): Promise<
   const clean = value?.replace(/\s+/g, '') || null;
   if (clean) await checkTmdbToken(clean);
   await writeLocal(s, { tmdbToken: clean });
-  await s.store.setMeta(DIRTY, '1');
+  await s.store.setMeta(DIRTY, clean ? '1' : 'removed');
   await bump(s);
   if (s.keys()) await syncMetadataKeys(s).catch(() => undefined);
 }

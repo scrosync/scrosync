@@ -15,6 +15,7 @@ const NAME_RE = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 const INDEX = 'secretSync:names';
 const VERSION = 'secretSyncVersion';
 const syncedAtKey = (name: string) => `secretSync:${name}:updatedAt`;
+/** Not sent yet: '1' for a new value, 'removed' when the user took it away. */
 const dirtyKey = (name: string) => `secretSync:${name}:dirty`;
 const localKey = (name: string) => `secret:user:${name}`;
 
@@ -83,7 +84,7 @@ export async function saveSyncedSecret(s: Services, name: string, value: string 
   assertName(name);
   const clean = value == null || value === '' ? null : value;
   await writeLocal(s, name, clean);
-  await s.store.setMeta(dirtyKey(name), '1');
+  await s.store.setMeta(dirtyKey(name), clean ? '1' : 'removed');
   await bump(s);
   if (s.keys()) await syncSecrets(s).catch(() => undefined);
 }
@@ -106,11 +107,16 @@ export async function syncSecrets(s: Services): Promise<void> {
 
   const dirty = new Set<string>();
   for (const name of await localNames(s)) {
-    if ((await s.store.getMeta(dirtyKey(name))) === '1') dirty.add(name);
-  }
-  for (const name of dirty) {
+    const mark = await s.store.getMeta(dirtyKey(name));
+    if (!mark) continue;
     const value = await secrets.get(localKey(name));
-    await push(s, name, value);
+    if (mark === 'removed' || value != null) {
+      dirty.add(name);
+      await push(s, name, value);
+    } else {
+      // A new value that is gone was lost with its browser tab, not removed: take the server's copy.
+      await s.store.setMeta(dirtyKey(name), null);
+    }
   }
 
   const remote = await s.api.request('GET', '/api/v1/account/secrets', undefined, ListSchema);
@@ -120,7 +126,7 @@ export async function syncSecrets(s: Services): Promise<void> {
     const localValue = await secrets.get(localKey(entry.name));
     const remoteNewer = entry.updatedAt != null && (!localAt || entry.updatedAt > localAt);
     if (entry.sealed != null) {
-      if (!remoteNewer) continue;
+      if (!remoteNewer && localValue != null) continue;
       try {
         const opened = openSecret(keys, entry.name, entry.sealed);
         await writeLocal(s, entry.name, opened);
