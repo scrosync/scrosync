@@ -1,7 +1,9 @@
 import { Badge, Button, Card, Row, Txt } from '@/components/ui';
 
-export function PlanCard({ label, price, per, sub, note, featured, cta, busy, disabled, onPress }: {
-  label: string; price: string; per?: string; sub?: string; note?: string; featured?: boolean;
+export const LIFETIME_WARNING = 'Lifetime does not stop your current plan. Cancel that plan too, or it keeps charging.';
+
+export function PlanCard({ label, price, per, sub, note, warning, featured, cta, busy, disabled, onPress }: {
+  label: string; price: string; per?: string; sub?: string; note?: string; warning?: string; featured?: boolean;
   cta: string; busy?: boolean; disabled?: boolean; onPress: () => void;
 }) {
   return (
@@ -16,6 +18,7 @@ export function PlanCard({ label, price, per, sub, note, featured, cta, busy, di
       </Row>
       {sub ? <Txt tone="text" weight={600}>{sub}</Txt> : null}
       {note ? <Txt variant="sub" tone="muted">{note}</Txt> : null}
+      {warning ? <Txt variant="sub" tone="danger">{warning}</Txt> : null}
       <Button
         label={cta}
         kind={featured ? 'primary' : 'outline'}

@@ -6,7 +6,7 @@ import {
   type PurchaseConfirmation, type RequestPurchaseProps,
 } from 'expo-iap';
 import { Button, Txt } from '@/components/ui';
-import { PlanCard } from '@/components/BillingPlanCard';
+import { LIFETIME_WARNING, PlanCard } from '@/components/BillingPlanCard';
 import { IAP_LIFETIME_ID, IAP_MONTHLY_ID } from '@/lib/billing';
 import { errorText } from '@/lib/errors';
 
@@ -14,9 +14,11 @@ import { errorText } from '@/lib/errors';
  * Native Apple/Google store billing: expo-iap (OpenIAP) buys; our server confirms through IAPKit.
  * Kept in a native-only component so web never mounts the IAP hook.
  */
-export function BillingIap({ userId, api, onEntitled }: {
+export function BillingIap({ userId, api, hasPlan, onEntitled }: {
   userId: string | null;
   api: ApiClient;
+  /** A plan that still renews, from the web or a store: a second one would charge twice. */
+  hasPlan: boolean;
   onEntitled: () => void;
 }) {
   const [busy, setBusy] = useState<'monthly' | 'lifetime' | 'restore' | null>(null);
@@ -65,7 +67,9 @@ export function BillingIap({ userId, api, onEntitled }: {
           setError(`Purchase could not be verified${status.reason ? ` (${status.reason})` : ''}.`);
           break;
         case 'failed':
-          setError(errorText(status.error));
+          // The store has charged already; only our own confirmation did not go through.
+          setMessage(null);
+          setError('Payment received, not verified yet. Tap Restore purchases.');
           break;
         default:
           break;
@@ -185,25 +189,28 @@ export function BillingIap({ userId, api, onEntitled }: {
 
   return (
     <>
-      <Txt variant="section">Choose a mobile plan</Txt>
+      <Txt variant="section">{hasPlan ? 'Switch to lifetime' : 'Choose a mobile plan'}</Txt>
       <View className="gap-3">
-        <PlanCard
-          label="Mobile · Monthly"
-          price={monthlyProduct?.displayPrice ?? '$1.50'}
-          per="/month"
-          sub={monthlyProduct ? 'Billed by Apple / Google · local store price' : '₹149/month'}
-          note="Same monthly price across web, iOS and Android."
-          featured
-          cta="Subscribe monthly"
-          busy={busy === 'monthly'}
-          disabled={busyNow || !monthlyProduct}
-          onPress={() => void buyMonthly()}
-        />
+        {hasPlan ? null : (
+          <PlanCard
+            label="Mobile · Monthly"
+            price={monthlyProduct?.displayPrice ?? '$1.50'}
+            per="/month"
+            sub={monthlyProduct ? 'Billed by Apple / Google · local store price' : '₹149/month'}
+            note="Same monthly price across web, iOS and Android."
+            featured
+            cta="Subscribe monthly"
+            busy={busy === 'monthly'}
+            disabled={busyNow || !monthlyProduct}
+            onPress={() => void buyMonthly()}
+          />
+        )}
         <PlanCard
           label="Lifetime · one-time"
           price={lifetimeProduct?.displayPrice ?? '$59'}
           sub={lifetimeProduct ? 'Billed by Apple / Google · local store price' : '₹4,999 one-time'}
           note="Pay once, keep hosted access."
+          {...(hasPlan ? { warning: LIFETIME_WARNING } : {})}
           cta="Get lifetime"
           busy={busy === 'lifetime'}
           disabled={busyNow || !lifetimeProduct}
