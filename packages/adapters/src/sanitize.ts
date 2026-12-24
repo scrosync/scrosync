@@ -24,11 +24,11 @@ export interface SanitizeStats {
 /** Keys whose values are credentials: dropped outright, with everything below them. */
 const SECRET_KEY = /pass(word)?|secret|token|auth|cookie|session|csrf|xsrf|signature|api_?key|bearer|credential|nonce|otp|pin$/i;
 /** Keys holding personal data: dropped the same way. */
-const PII_KEY = /e-?mail|phone|mobile|msisdn|(first|last|full|given|family|middle|sur|user|profile|nick)_?name|address|street|^line_?\d$|^city$|zip|post_?code|postal|birth|dob|gender|avatar|ip_?addr/i;
+const PII_KEY = /e-?mail|phone|mobile|msisdn|(first|last|full|given|family|middle|sur|user|profile|nick|screen)_?name|address|street|^line_?\d$|^city$|zip|post_?code|postal|birth|dob|gender|avatar|ip_?addr|latitude|longitude|card_?holder|last_?4$/i;
 /** Account-scoped identifiers: replaced by stable pseudonyms so relationships inside the fixture survive. */
 const ID_KEY = /^(guid|esn|uuid)$|(account|profile|user|customer|device|member|household|subscriber|owner)_?(id|guid|uuid)s?$/i;
 /** A person, or a device of theirs: names below it are personal data... */
-const PERSON_KEY = /(account|profile|user|customer|device|member|household|subscriber|owner|viewer)(s|_?(info|data|details|settings|list))?$/i;
+const PERSON_KEY = /^(me|self|person|kids?)$|(account|profile|user|customer|device|member|household|subscriber|owner|viewer)(s|_?(info|data|details|settings|list))?$/i;
 const NAME_KEY = /^(?!__type).*names?$|^(alias|initials|label)$/i;
 /** ...until a title or a part of the page begins, whose name an adapter needs. */
 const CONTENT_KEY = /(title|genre|movie|show|series|season|episode|video|program|template|widget)s?$/i;
@@ -38,6 +38,8 @@ const KEEP_KEY = /^(sha256Hash|operationName|query)$/;
 const JWT = /eyJ[\w-]{8,}\.[\w-]{8,}\.[\w-]{8,}/g;
 const EMAIL = /[\w.+-]+@[\w-]+\.[\w.-]+/g;
 const IPV4 = /\b(?:\d{1,3}\.){3}\d{1,3}\b/g;
+/** Full, or shortened with "::". A time such as 12:30:45 has too few parts. */
+const IPV6 = /\b(?:[0-9a-f]{1,4}:){5,7}[0-9a-f]{1,4}\b|\b(?:[0-9a-f]{1,4}:){1,7}:(?:[0-9a-f]{1,4}(?::[0-9a-f]{1,4})*)?/gi;
 const OPAQUE = /^[A-Za-z0-9+/_=-]{40,}$/;
 
 /** Patterns that must never appear in a written fixture. */
@@ -118,8 +120,15 @@ type Above = '[REDACTED]' | '[PII]' | 'person' | null;
 function redact(value: unknown, ctx: Ctx, key = '', above: Above = null): unknown {
   if (Array.isArray(value)) return value.map((v) => redactField(key, v, ctx, above));
   if (value && typeof value === 'object') {
-    // A person's own "id" is an account id like "userId".
-    return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, redactField(k === 'id' && PERSON_KEY.test(key) ? 'userId' : k, v, ctx, above)]));
+    const person = PERSON_KEY.test(key);
+    return Object.fromEntries(
+      Object.entries(value).map(([k, v]) => [
+        // {"profiles": {"<account id>": {...}}}
+        person && k.length >= 6 && /\d/.test(k) && v && typeof v === 'object' ? pseudonym(k, ctx) : k,
+        // A person's own "id" is an account id like "userId".
+        redactField(k === 'id' && person ? 'userId' : k, v, ctx, above),
+      ]),
+    );
   }
   return typeof value === 'string' ? redactString(value, ctx) : value;
 }
@@ -144,7 +153,14 @@ function redactField(key: string, value: unknown, ctx: Ctx, above: Above = null)
 }
 
 function redactString(s: string, ctx: Ctx): string {
-  let out = s.replace(JWT, () => (ctx.stats.redacted++, '[JWT]')).replace(EMAIL, () => (ctx.stats.redacted++, '[EMAIL]')).replace(IPV4, () => (ctx.stats.redacted++, '[IP]'));
+  if (/^\s*[[{]/.test(s)) {
+    try {
+      return JSON.stringify(redact(JSON.parse(s), ctx)); // JSON in a string, such as GraphQL variables in a URL
+    } catch {
+      // Only looks like JSON.
+    }
+  }
+  let out = s.replace(JWT, () => (ctx.stats.redacted++, '[JWT]')).replace(EMAIL, () => (ctx.stats.redacted++, '[EMAIL]')).replace(IPV4, () => (ctx.stats.redacted++, '[IP]')).replace(IPV6, () => (ctx.stats.redacted++, '[IP]'));
   if (OPAQUE.test(out) && !/^[0-9a-f]{64}$/.test(out)) {
     ctx.stats.redacted++;
     out = '[TOKEN]';

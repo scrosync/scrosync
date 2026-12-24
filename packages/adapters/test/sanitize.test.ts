@@ -130,6 +130,28 @@ it('redacts everything inside a private list or object, and the names of people 
   });
 });
 
+it('redacts people under short keys, ids used as keys, places, cards, IPv6 and JSON inside strings', () => {
+  expect(
+    clean({
+      me: { name: 'Alice', screenName: 'al' },
+      profiles: { 'QX7PROFILE42': { name: 'Alice', profileId: 'QX7PROFILE42' } },
+      place: { latitude: 12.3, longitude: 76.6 },
+      payment: { cardholder: 'Alice Doe', last4: '4242' },
+      seenFrom: '2001:db8:0:1:2:3:4:5 and 2001:db8::7 at 12:30:45',
+      variables: '{"userId":"u-1","titleId":7}',
+      theme: { name: 'Dark' },
+    }),
+  ).toEqual({
+    me: { name: '[PII]', screenName: '[PII]' },
+    profiles: { '[ID-1]': { name: '[PII]', profileId: '[ID-1]' } },
+    place: { latitude: '[PII]', longitude: '[PII]' },
+    payment: { cardholder: '[PII]', last4: '[PII]' },
+    seenFrom: '[IP] and [IP] at 12:30:45',
+    variables: '{"userId":"[ID-2]","titleId":7}',
+    theme: { name: 'Dark' },
+  });
+});
+
 it('keeps what an adapter is written from: titles, genres and content ids, also below a profile', () => {
   const body = {
     genres: [{ id: 'g1', name: 'Drama' }],
