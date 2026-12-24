@@ -56,6 +56,10 @@ class BillingRulesTest {
         assertThat(BillingService.best(List.of(ended, onHold, apple, annual, lifetime), NOW)).isSameAs(lifetime);
         assertThat(BillingService.best(List.of(ended, onHold, apple, annual), NOW)).isSameAs(annual);
         assertThat(BillingService.best(List.of(ended, onHold, apple), NOW)).isSameAs(apple);
+        // The page must show the plan that charges, not the longer one that was cancelled.
+        Purchase cancelledAnnual = purchase("DODO", "annual", "active", 300, true);
+        assertThat(BillingService.best(List.of(cancelledAnnual, apple), NOW)).isSameAs(apple);
+        assertThat(BillingService.best(List.of(cancelledAnnual, onHold), NOW)).isSameAs(cancelledAnnual);
         assertThat(BillingService.best(List.of(ended, onHold), NOW)).isSameAs(onHold);
         assertThat(BillingService.best(List.of(), NOW)).isNull();
     }
@@ -65,7 +69,7 @@ class BillingRulesTest {
             "{'product_id':'pdt_m','metadata':{'plan':'lifetime'}}                    | monthly",
             "{'product_cart':[{'product_id':'pdt_l'}],'metadata':{'plan':'monthly'}}  | lifetime",
             "{'product_cart':[{'product_id':'pdt_other'}],'metadata':{'plan':'lifetime'}} | -",
-            "{'metadata':{'plan':'annual'}}                                           | annual",
+            "{'metadata':{'plan':'lifetime'},'total_amount':0}                        | -",
             "{'product_cart':[],'metadata':{'plan':'free'}}                           | -",
     })
     void theProductDecidesThePlan(String data, String plan) {

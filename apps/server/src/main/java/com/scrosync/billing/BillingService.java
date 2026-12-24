@@ -140,10 +140,13 @@ public class BillingService {
         return p.currentPeriodEnd().plusDays(renewing ? RENEWAL_GRACE_DAYS : 0).isAfter(now);
     }
 
-    /** The purchase that decides access: lifetime, then the longest paid one, then one the user can still repair. */
+    /**
+     * The purchase that decides access: lifetime, then a plan that renews, then a cancelled one that still runs, then one
+     * the user can repair. A cancelled plan never hides one that still charges, however much longer it runs.
+     */
     static Purchase best(List<Purchase> purchases, OffsetDateTime now) {
         return purchases.stream().min(Comparator
-                .comparingInt((Purchase p) -> grantsAccess(p, now) ? (p.lifetime() ? 0 : 1) : canRecover(p) ? 2 : 3)
+                .comparingInt((Purchase p) -> grantsAccess(p, now) ? (p.lifetime() ? 0 : p.cancelAtPeriodEnd() ? 2 : 1) : canRecover(p) ? 3 : 4)
                 .thenComparing(Purchase::currentPeriodEnd, Comparator.nullsFirst(Comparator.reverseOrder()))
                 .thenComparing(Purchase::lastEventAt, Comparator.reverseOrder())).orElse(null);
     }
@@ -324,13 +327,11 @@ public class BillingService {
     }
 
     /**
-     * The plan that was paid for. The product decides, because a customer can put any metadata on a static payment
-     * link. Metadata counts only when Dodo names no product at all.
+     * The plan that was paid for. Only the product decides: a customer can put any metadata on a static payment link,
+     * and a payment without a product, such as a changed card, buys nothing.
      */
     String dodoPlan(JsonNode data) {
-        String productId = firstNonBlank(text(data, "product_id"), text(data.path("product_cart").path(0), "product_id"));
-        if (productId != null && !productId.isBlank()) return settings.dodoPlanForProduct(productId);
-        return normalPlan(text(object(data, "metadata"), "plan"));
+        return settings.dodoPlanForProduct(firstNonBlank(text(data, "product_id"), text(data.path("product_cart").path(0), "product_id")));
     }
 
     /** One payment can start several subscriptions; Dodo then fills only the list. */
@@ -849,12 +850,6 @@ public class BillingService {
         } catch (IllegalArgumentException e) {
             return null;
         }
-    }
-
-    private static String normalPlan(String plan) {
-        if (plan == null) return null;
-        String p = plan.trim().toLowerCase(Locale.ROOT);
-        return p.equals("monthly") || p.equals("annual") || p.equals("lifetime") ? p : null;
     }
 
     private static String firstNonBlank(String a, String b) {
