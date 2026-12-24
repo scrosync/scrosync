@@ -165,19 +165,6 @@
         "zod": "^4.6.7",
       },
     },
-    "packages/stremio-codec": {
-      "name": "@scrosync/stremio-codec",
-      "version": "0.0.0",
-      "dependencies": {
-        "@scrosync/core": "workspace:*",
-        "fflate": "^0.8.3",
-      },
-      "devDependencies": {
-        "@types/node": "^24",
-        "typescript": "~6.0.3",
-        "vitest": "^5.1.2",
-      },
-    },
   },
   "trustedDependencies": [
     "esbuild",
@@ -783,8 +770,6 @@
 
     "@scrosync/server": ["@scrosync/server@workspace:apps/server"],
 
-    "@scrosync/stremio-codec": ["@scrosync/stremio-codec@workspace:packages/stremio-codec"],
-
     "@scrosync/web": ["@scrosync/web@workspace:apps/web"],
 
     "@shikijs/types": ["@shikijs/types@4.8.2", "", { "dependencies": { "@shikijs/vscode-textmate": "^10.1.0", "@types/hast": "^3.0.5" } }, "sha512-j1C8J7ZlbQSzjye9hN28dYqO5NZw4D3ri8MQ8GdAThSqpk7Ib1QEKaV6s9LB3RZJfwFGeH4CGnaIWX8pBG90yA=="],
@@ -1252,8 +1237,6 @@
     "fdir": ["fdir@6.5.0", "", { "peerDependencies": { "picomatch": "^3 || ^4" }, "optionalPeers": ["picomatch"] }, "sha512-tIbYtZbucOs0BRGqPJkshJUYdL+SDH7dVM8gjy+ERp3WAUjLEFJE+02kanyHtwjWOnwrKYBiwAmM0p4kLJAnXg=="],
 
     "fetch-nodeshim": ["fetch-nodeshim@0.4.12", "", {}, "sha512-DxrjbMfYLxVX6jxRDewznK5LqRftGWVt+BWCmz/07iQZ4YswOOiIclmyWfzACC9/f/lShnBqVky+HBMSrVvy0g=="],
-
-    "fflate": ["fflate@0.8.4", "", {}, "sha512-31zLjOeUJqsPvFbeH42HtJbWsD1yuoqmx8qkBr34rC7FbWbN8R8wdFydoXLcT2zM+LjOdXZxUQ6e7lcub5vuoQ=="],
 
     "finalhandler": ["finalhandler@1.1.2", "", { "dependencies": { "debug": "2.6.9", "encodeurl": "~1.0.2", "escape-html": "~1.0.3", "on-finished": "~2.3.0", "parseurl": "~1.3.3", "statuses": "~1.5.0", "unpipe": "~1.0.0" } }, "sha512-aAWcW57uxVNrQZqFXjITpW3sIUQmHGG3qSb9mUah9MgMC4NeWhNOlNjXEYq3HjRAvL6arUviZGGJsBg6z0zsWA=="],
 

@@ -14,7 +14,6 @@ import java.util.zip.Inflater;
  * bit i = byte[i/8] >> (i%8) & 1 for the i-th video of the series' video list. The anchor (last watched video when it
  * was written) realigns the bits when episodes were inserted before it since. Video ids contain colons, so the string
  * is split from the right. If the anchor is not in the current video list the alignment is unknown and decoding fails.
- * Mirrors packages/stremio-codec.
  */
 public record WatchedBitField(List<String> videoIds, boolean[] bits) {
 

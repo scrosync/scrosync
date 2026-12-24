@@ -47,7 +47,7 @@ Mobile E2E with Maestro is described in [the docs](apps/docs/content/docs/mobile
 | `apps/server/` | Spring Boot and Postgres API, built as a GraalVM native image |
 | `apps/web/` | Landing page (Next.js and Tailwind) |
 | `apps/docs/` | Documentation site (Fumadocs) |
-| `packages/` | Shared TypeScript: `core`, `adapters`, `resolver`, `stremio-codec` |
+| `packages/` | Shared TypeScript: `core`, `adapters`, `resolver` |
 | `extras/` | Kodi service and mpv script |
 | `scripts/` | HAR sanitizer, E2E runners, `init-env.sh` |
 | `deploy/` | OpenBao setup for the compose files |
