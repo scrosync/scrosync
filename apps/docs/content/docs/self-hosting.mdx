@@ -233,47 +233,67 @@ repository, for each `v*` tag. Point `SCROSYNC_SERVER_IMAGE` and `SCROSYNC_WEB_I
 ## Optional: split core API and connector worker
 
 Run the same image twice with `SCROSYNC_ROLE=CORE` and `SCROSYNC_ROLE=WORKER`. Both need the same
-database, `SCROSYNC_JWT_KEY`, and key-ring configuration. `ALL` (default) keeps everything in one process.
+database, JWT key, e-mail pepper and key-ring configuration. `ALL` (default) keeps everything in one process.
 
 | Role | Serves |
 | --- | --- |
-| `CORE` | `/api/v1/auth/**`, `/api/v1/account/**`, `/api/v1/tokens/**`, `/api/v1/sync/**`, `/api/v1/library/**`, `/api/v1/catalog/**`, `/api/v1/metadata/**`, `/api/v1/export/**`, `/healthz` |
+| `CORE` | `/api/v1/auth/**`, `/api/v1/account/**`, `/api/v1/tokens/**`, `/api/v1/sync/**`, `/api/v1/library/**`, `/api/v1/catalog/**`, `/api/v1/metadata/**`, `/api/v1/providers/**`, `/api/v1/export/**`, `/api/v1/billing/**`, `/healthz` |
 | `WORKER` | `/api/v1/integrations/**` (servers, trackers, Plex PIN, Stremio link), `/api/v1/integrations/webhook/**`, `/api/v1/scrobble/**`, `/stremio/**`, `/healthz` |
 
-Example two-container compose core/worker (no Caddy, direct ports; put your reverse proxy in front):
+Example two-container compose core/worker (no Caddy, direct ports; put your reverse proxy in front). Create `.env` with
+`./scripts/init-env.sh`, then set `SCROSYNC_MASTER_KEYS=1:<openssl rand -base64 32>` and `SCROSYNC_ACTIVE_KEY_ID=1` in it:
 
 ```yaml
 services:
-  db: { image: postgres:18-alpine, environment: { POSTGRES_DB: scrosync, POSTGRES_USER: scrosync, POSTGRES_PASSWORD: ${POSTGRES_PASSWORD} } }
+  db:
+    image: postgres:18-alpine
+    environment:
+      POSTGRES_DB: scrosync
+      POSTGRES_USER: scrosync
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+    volumes: ["db:/var/lib/postgresql"]
+    restart: unless-stopped
   core:
     build: apps/server
     environment:
       PORT: 8080
       SCROSYNC_ROLE: CORE
-      SCROSYNC_JWT_KEY: ${SCROSYNC_JWT_KEY}
+      SCROSYNC_JWT_KEY_B64: ${SCROSYNC_JWT_KEY_B64}
+      SCROSYNC_EMAIL_PEPPER: ${SCROSYNC_EMAIL_PEPPER}
+      SCROSYNC_KMS_PROVIDER: LOCAL
       SCROSYNC_MASTER_KEYS: ${SCROSYNC_MASTER_KEYS}
       SCROSYNC_ACTIVE_KEY_ID: ${SCROSYNC_ACTIVE_KEY_ID}
       SPRING_DATASOURCE_URL: jdbc:postgresql://db:5432/scrosync
       SPRING_DATASOURCE_USERNAME: scrosync
       SPRING_DATASOURCE_PASSWORD: ${POSTGRES_PASSWORD}
     ports: ["127.0.0.1:8080:8080"]
+    restart: unless-stopped
   worker:
     build: apps/server
     environment:
       PORT: 8081
       SCROSYNC_ROLE: WORKER
-      SCROSYNC_JWT_KEY: ${SCROSYNC_JWT_KEY}
+      SCROSYNC_JWT_KEY_B64: ${SCROSYNC_JWT_KEY_B64}
+      SCROSYNC_EMAIL_PEPPER: ${SCROSYNC_EMAIL_PEPPER}
+      SCROSYNC_KMS_PROVIDER: LOCAL
       SCROSYNC_MASTER_KEYS: ${SCROSYNC_MASTER_KEYS}
       SCROSYNC_ACTIVE_KEY_ID: ${SCROSYNC_ACTIVE_KEY_ID}
       SPRING_DATASOURCE_URL: jdbc:postgresql://db:5432/scrosync
       SPRING_DATASOURCE_USERNAME: scrosync
       SPRING_DATASOURCE_PASSWORD: ${POSTGRES_PASSWORD}
     ports: ["127.0.0.1:8081:8081"]
+    restart: unless-stopped
+
+volumes:
+  db:
 ```
 
 Proxy routing: send `/api/v1/integrations/**`, `/api/v1/scrobble/**`, `/stremio/**` to `127.0.0.1:8081`;
-everything else `/api/*` to `127.0.0.1:8080`. Both roles expose `/healthz`. Generate `SCROSYNC_JWT_KEY` once
-and share it. Single-container hosted/simple self-host keeps `SCROSYNC_ROLE=ALL` and needs no proxy path split.
+everything else `/api/*` to `127.0.0.1:8080`. Both roles expose `/healthz`. Single-container hosted/simple self-host
+keeps `SCROSYNC_ROLE=ALL` and needs no proxy path split.
+
+If you already run this setup without `SCROSYNC_EMAIL_PEPPER`, do not add one now, and keep key `1` in
+`SCROSYNC_MASTER_KEYS`: a new pepper changes the lookup hash, and nobody could sign in.
 
 ## Environment reference
 
