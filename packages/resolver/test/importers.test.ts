@@ -202,6 +202,78 @@ describe('applying imports', () => {
     expect(await both()).toEqual(['movie:tmdb:496243', 'show:tmdb:1399:s1:e2']);
   });
 
+  describe('ratings', () => {
+    const rated = (rated_at: string, rating: number, more = {}) => ({ rated_at, rating, type: 'movie', movie: { title: 'The Matrix', year: 1999, ids: { tmdb: 603 } }, ...more });
+    const run = async (f: Awaited<ReturnType<typeof fresh>>, source: 'trakt' | 'letterboxd', rows: ReturnType<typeof parseTrakt>) =>
+      applyImport(f.library, f.store, source, rows, { resolver: resolver(), timeZone: 'UTC' });
+    const rating = async (f: Awaited<ReturnType<typeof fresh>>, key: string) => (await f.store.get('canonical_media_state', key))?.userRating;
+
+    it('the newest one wins: over older files, whichever file comes first, and never over a later choice here', async () => {
+      const f = await fresh();
+      await run(f, 'letterboxd', parseLetterboxd('diary.csv', LB_DIARY)); // 4.5 stars on 5 November
+      await run(f, 'letterboxd', parseLetterboxd('ratings.csv', 'Date,Name,Year,Letterboxd URI,Rating\n2026-11-20,"Amélie",2001,https://boxd.it/f1,3\n'));
+      expect(await rating(f, 'movie:tmdb:194')).toBe(6);
+      await run(f, 'letterboxd', parseLetterboxd('diary.csv', LB_DIARY));
+      expect(await rating(f, 'movie:tmdb:194')).toBe(6);
+
+      await run(f, 'trakt', parseTrakt([rated('2026-11-03T10:00:00Z', 9), rated('2015-01-01T10:00:00Z', 6)]));
+      expect(await rating(f, 'movie:tmdb:603')).toBe(9);
+      await f.library.update('movie:tmdb:603', { userRating: 4 });
+      expect((await run(f, 'trakt', parseTrakt([rated('2026-11-03T10:00:00Z', 9)]))).ratings).toBe(0);
+      expect(await rating(f, 'movie:tmdb:603')).toBe(4);
+    });
+
+    it('one of a season is not given to its show', async () => {
+      const f = await fresh();
+      const show = { title: 'Game of Thrones', year: 2011, ids: { tmdb: 1399 } };
+      await run(f, 'trakt', parseTrakt([{ rated_at: '2026-11-03T10:00:00Z', rating: 3, type: 'season', season: { number: 8 }, show }]));
+      expect(await rating(f, 'show:tmdb:1399')).toBeUndefined();
+    });
+
+    it('one of a drama lands on the show, and an unsure drama is one search and one review', async () => {
+      const f = await fresh();
+      const searches: string[] = [];
+      const r = new Resolver({
+        l1: { get: async () => undefined, put: async () => undefined },
+        languages: ['en-US'],
+        l3: {
+          search: async (q) => (searches.push(q), q === 'Goblin' ? [{ tmdbId: 900, mediaType: 'series', title: q, year: 2016 }] : [1, 2].map((tmdbId) => ({ tmdbId, mediaType: 'series' as const, title: q, year: 2010 + tmdbId }))),
+          details: async () => ({ imdbId: null, tvdbId: null, episodes: [] }),
+        },
+      });
+      const csv = 'Title,Status,Episodes watched,Total episodes,Show type,Rating,Started on,Ended on\nGoblin,Completed,16,16,Drama,9.0,2016-12-02,2017-01-21\nSame Name,Completed,16,16,Drama,8.0,2016-12-02,2017-01-21\n';
+      const report = await applyImport(f.library, f.store, 'mydramalist', parseMyDramaList(csv), { resolver: r, timeZone: 'UTC' });
+      expect(await rating(f, 'show:tmdb:900')).toBe(9);
+      expect(searches).toEqual(['Goblin', 'Same Name']);
+      const reviews = await f.store.allDocs<{ items: unknown[] }>('match_review');
+      expect(reviews.map((d) => d.data.items.length)).toEqual([16]);
+      expect(report).toMatchObject({ plays: 32, ratings: 1, unmatched: 1 });
+    });
+  });
+
+  it('Trakt watched-shows.json: one play per episode, at the time it was last watched', async () => {
+    const { store, library } = await fresh();
+    const show = { title: 'Game of Thrones', year: 2011, ids: { tmdb: 1399 } };
+    const watched = [{ plays: 3, last_watched_at: '2026-11-02T21:00:00.000Z', show, seasons: [{ number: 1, episodes: [{ number: 1, plays: 1, last_watched_at: '2026-11-01T21:00:00.000Z' }, { number: 2, plays: 2, last_watched_at: '2026-11-02T21:00:00.000Z' }] }] }];
+    await applyImport(library, store, 'trakt', parseTrakt(TRAKT_HISTORY), { resolver: resolver(), timeZone: 'UTC' });
+    await applyImport(library, store, 'trakt', parseTrakt(watched), { resolver: resolver(), timeZone: 'UTC' });
+    expect((await store.all('watch_events')).map((e) => [e.canonicalKey, e.watchedAt]).sort()).toEqual([
+      ['movie:tmdb:603', '2026-11-01T20:00:00.000Z'],
+      ['show:tmdb:1399:s1:e1', '2026-11-01T21:00:00.000Z'],
+      ['show:tmdb:1399:s1:e2', '2026-11-02T21:00:00.000Z'],
+    ]);
+  });
+
+  it('IMDb: TV movies, specials, videos and shorts count as movies, and each id is looked up once', async () => {
+    const { store, library } = await fresh();
+    const types = ['TV Movie', 'TV Special', 'Video', 'Short', 'TV Short', 'TV Mini Series'];
+    const csv = `Const,Your Rating,Date Rated,Title,Title Type,Year\n${types.map((t, i) => `tt000000${i},7,2026-11-08,Title ${i},${t},2001`).join('\n')}\n`;
+    const asked: string[] = [];
+    await applyImport(library, store, 'imdb', parseImdb(csv), { resolver: resolver(), timeZone: 'UTC', findImdb: async (id) => (asked.push(id), null) });
+    expect((await store.states()).map((s) => [s.canonicalKey, s.userRating, s.playCount]).sort()).toEqual(types.map((t, i) => [`${t === 'TV Mini Series' ? 'show' : 'movie'}:imdb:tt000000${i}`, 7, t === 'TV Mini Series' ? 0 : 1]).sort());
+    expect(asked).toHaveLength(types.length);
+  });
+
   it('ScroSync backup round-trips into another device', async () => {
     const a = await fresh();
     await applyImport(a.library, a.store, 'trakt', parseTrakt(TRAKT_HISTORY), { resolver: resolver(), timeZone: 'UTC' });

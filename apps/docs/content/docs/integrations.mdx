@@ -123,9 +123,10 @@ server environment. Trakt/SIMKL histories that lack a matching TMDB/IMDB/TVDB id
 
 You → Import and export, on the device:
 
-- Trakt export JSON (`watched-*.json`, `history-*.json`, `watchlist-*.json`, `ratings-*.json`)
+- Trakt export JSON (`watched-*.json`, `history-*.json`, `watchlist-*.json`, `ratings-*.json`); season ratings are left out
 - Letterboxd export CSV (`diary.csv`, `watched.csv`, `ratings.csv`, `watchlist.csv`)
-- IMDb CSV (ratings or a list); maps `tt` ids on the device with the user's TMDB token, or keyless Wikidata in Hybrid mode
+- IMDb CSV (ratings or a list); maps `tt` ids on the device with the user's TMDB token, or keyless Wikidata in Hybrid mode.
+  TV episodes are left out, because the file has no season and episode numbers
 - MyDramaList CSV (exportMDL or site list export: Title, Status, Episodes watched, Total episodes, Rating, dates).
   Completed/watching/hold/dropped dramas import watched episodes as season 1 episode rows; plan-to-watch imports as
   watchlist; ratings attach to the show. Live MDL API sync needs an approved MyDramaList developer key and OAuth
@@ -134,7 +135,8 @@ You → Import and export, on the device:
 - ScroSync JSON (round trip of the local library; damaged rows are left out and counted)
 
 Undated plays only fill gaps: an IMDb rating, `watched.csv` or a drama without dates adds a play only when the title
-has none, and a play with a date from another file replaces it.
+has none, and a play with a date from another file replaces it. When two files rate the same title, the newer rating
+stays, and an older one never replaces a rating you set in ScroSync.
 
 Titles are matched with the same resolver as streaming services; weak matches go to the Match Review inbox.
 `GET /api/v1/export/json` returns the server copy (Hybrid mode only).
