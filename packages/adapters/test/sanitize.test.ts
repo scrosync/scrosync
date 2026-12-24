@@ -85,6 +85,14 @@ describe('HAR sanitizer', () => {
     expect(existsSync(raw)).toBe(false);
     expect(existsSync(join(dir, 'netflix.json'))).toBe(false);
   });
+
+  it('CLI refuses a mistyped provider name before it touches the raw HAR', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'har-'));
+    const raw = join(dir, 'raw.har');
+    writeFileSync(raw, JSON.stringify(har));
+    expect(() => execFileSync(process.execPath, [resolve(__dirname, '../../../scripts/sanitize-har.ts'), raw, join(dir, 'netflx.json')], { stdio: 'pipe' })).toThrow(/unknown provider "netflx"/);
+    expect(existsSync(raw)).toBe(true);
+  });
 });
 
 /** One synthetic response body through the sanitizer. */

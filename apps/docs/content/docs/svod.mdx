@@ -119,7 +119,8 @@ This is never automated, and it uses your own account:
 1. Open the service in a separate browser profile and sign in yourself. Never script a login, 2FA or a profile PIN.
 2. Load the viewing-activity page once and save one HAR to `.tmp/raw.har` (gitignored). Do not poll, reload, or page
    past page 2.
-3. Run `bun sanitize-har .tmp/raw.har packages/adapters/__fixtures__/<provider>.json`. It deletes the raw HAR.
+3. Run `bun sanitize-har .tmp/raw.har packages/adapters/__fixtures__/<provider>.json`. It deletes the raw HAR,
+   except when `<provider>` is not a known name.
 4. Replace every remaining title and id with made-up values before you commit. Fixtures in this repository are
    synthetic.
 5. Work offline against that fixture from then on.

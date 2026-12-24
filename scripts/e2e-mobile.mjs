@@ -10,7 +10,7 @@
  *   bun scripts/e2e-mobile.mjs [--platform ios|android] [--device <udid>] [--server-url <url>] [--api-url <url>]
  *
  * The app must already be installed on a booted simulator/emulator, Metro must be serving it, and the
- * ScroSync server must be running. See docs/mobile-e2e.md.
+ * ScroSync server must be running. See apps/docs/content/docs/mobile-e2e.mdx.
  */
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
