@@ -53,10 +53,7 @@ export class SyncEngine {
 
   async sync(releaseLease?: LeaseRelease): Promise<SyncReport> {
     const { privacyMode, email } = await this.account();
-    if (this.api.clockSkewMs != null) {
-      this.store.setClockSkew(this.api.clockSkewMs);
-      await this.store.clampUnsent();
-    }
+    await this.correctClock();
     const known = await this.store.getMeta('privacyMode');
     const syncedAs = await this.store.getMeta('syncedAs');
     const sameAccount = (syncedAs ?? email) === email;
@@ -77,6 +74,16 @@ export class SyncEngine {
     const { pulled, rev } = pushed === 0 && currentRev === since ? { pulled: 0, rev: since } : await this.pull(privacyMode, keys);
     await this.store.setMeta('lastSyncAt', new Date().toISOString());
     return { pushed, pulled, rev, privacyMode };
+  }
+
+  /** The server's clock decides, unless it went back since the last sync: then it is the wrong one and would move true dates. */
+  private async correctClock(): Promise<void> {
+    if (this.api.clockSkewMs == null) return;
+    const serverNow = Date.now() + this.api.clockSkewMs;
+    if (serverNow < Number((await this.store.getMeta('serverTime')) ?? 0) - 60_000) return;
+    this.store.setClockSkew(this.api.clockSkewMs);
+    await this.store.clampUnsent();
+    await this.store.setMeta('serverTime', String(serverNow));
   }
 
   private async serverRev(since: number): Promise<number> {

@@ -68,8 +68,8 @@ export function mergeMediaState(cur: MediaState | undefined, inc: MediaState): M
     userRating: incWins ? inc.userRating : cur.userRating,
     hiddenFromProgress: incWins ? inc.hiddenFromProgress : cur.hiddenFromProgress,
     // Pulled rows arrive with notes already decrypted from encryptedNotes (see sync.ts). Without readable text, the local
-    // note goes only when its synced copy was changed or cleared elsewhere, not when it was never sent.
-    notes: incWins ? (inc.notes ?? (cur.encryptedNotes == null || cur.encryptedNotes === inc.encryptedNotes ? cur.notes : null)) : cur.notes,
+    // note goes only when another device wrote, changed or cleared the synced copy after it.
+    notes: incWins ? (inc.notes ?? ((cur.encryptedNotes ?? null) === (inc.encryptedNotes ?? null) ? cur.notes : null)) : cur.notes,
     encryptedNotes: incWins ? inc.encryptedNotes : cur.encryptedNotes,
     encryptedPayload: incWins ? inc.encryptedPayload : cur.encryptedPayload,
     deleted: incWins ? inc.deleted : cur.deleted,

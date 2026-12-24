@@ -71,6 +71,20 @@ describe('private notes', () => {
     expect((await state(phone))?.notes).toBe('edited while locked');
   });
 
+  it('written later on another device win over an older one from before the passphrase', async () => {
+    const server = new FakeServer();
+    const [phone, web] = [await server.device('phone'), await server.device('web', KEYS)];
+    await phone.lib.update(MOVIE, { notes: 'older' });
+    await web.lib.update(MOVIE, { notes: 'newer' });
+    await phone.engine.sync();
+    await web.engine.sync();
+    await phone.engine.sync();
+    phone.unlocked.keys = KEYS;
+    await phone.engine.unlockNotes();
+    for (const d of [phone, web, phone]) await d.engine.sync();
+    for (const d of [phone, web]) expect((await state(d))?.notes).toBe('newer');
+  });
+
   it('follow the latest edit in Strict E2EE, a cleared one included', async () => {
     const server = new FakeServer();
     server.mode = 'E2EE';
@@ -276,6 +290,18 @@ describe('a wrong device clock', () => {
     }
     await web.lib.markUnwatched(MOVIE);
     expect(await state(web)).toMatchObject({ status: null, playCount: 0 });
+  });
+
+  it('of the server that went back does not change when something was watched', async () => {
+    const phone = await server.device('phone');
+    at(NOW);
+    await phone.engine.sync();
+    at(NOW + 48 * HOUR);
+    await phone.lib.markWatched({ mediaType: 'movie', tmdbId: 603 }, new Date(NOW + 40 * HOUR).toISOString());
+    server.now = () => NOW - 72 * HOUR;
+    await phone.engine.sync();
+    expect([...server.events.values()][0]!.watchedAt).toBe(new Date(NOW + 40 * HOUR).toISOString());
+    expect(phone.store.now()).toBe(new Date(NOW + 48 * HOUR).toISOString());
   });
 
   it('that is set right while the app is open is believed again', async () => {
