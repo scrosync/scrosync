@@ -3,7 +3,6 @@ package com.scrosync.billing;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.scrosync.ApiException;
 import com.scrosync.crypto.UserDataKeyService;
-import java.io.IOException;
 import java.net.URI;
 import java.net.URLEncoder;
 import java.net.http.HttpClient;
@@ -28,6 +27,12 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
@@ -60,13 +65,21 @@ public class BillingService {
 
     private record StoredEmail(String plain, byte[] encrypted) {}
 
-    private record SubscriptionState(String status, OffsetDateTime periodEnd, boolean cancelAtPeriodEnd) {}
+    record SubscriptionState(String status, OffsetDateTime periodEnd, boolean cancelAtPeriodEnd) {}
 
-    private record ProviderReply(int status, JsonNode body, long retryAfterMs) {}
+    /** Status 0: the provider could not be reached or took too long. */
+    private record ProviderReply(int status, JsonNode body, long retryAfterMs) {
+
+        boolean ok() {
+            return status >= 200 && status < 300;
+        }
+    }
 
     private record Entitlements(boolean ok, List<String> productIds, OffsetDateTime matchingExpiry, Boolean willRenew,
                                 Long retryAfterMs) {}
 
+    private static final Logger log = LoggerFactory.getLogger(BillingService.class);
+    private static final int PROVIDER_TIMEOUT_SECONDS = 20;
     private static final long DEFAULT_RETRY_MS = 30_000L;
     private static final int RENEWAL_GRACE_DAYS = 3;
     /** Prefix in billing_events for payment ids whose money went back. */
@@ -159,6 +172,11 @@ public class BillingService {
         if (plan == null || !(plan.equals("monthly") || plan.equals("annual") || plan.equals("lifetime"))) {
             throw new ApiException(HttpStatus.BAD_REQUEST, "INVALID_PLAN");
         }
+        String productId = settings.dodoProductId(plan);
+        // Without the webhook key a customer would pay and never get the plan.
+        if (settings.dodoApiKey().isBlank() || settings.dodoWebhookKey().isBlank() || productId.isBlank()) {
+            throw new ApiException(HttpStatus.SERVICE_UNAVAILABLE, "BILLING_UNAVAILABLE");
+        }
         OffsetDateTime now = OffsetDateTime.now();
         List<Purchase> purchases = purchases(userId);
         if (purchases.stream().anyMatch(p -> p.lifetime() && grantsAccess(p, now))) {
@@ -166,10 +184,6 @@ public class BillingService {
         }
         if (!plan.equals("lifetime") && purchases.stream().anyMatch(p -> renews(p, now))) {
             throw new ApiException(HttpStatus.CONFLICT, "ALREADY_SUBSCRIBED");
-        }
-        String productId = settings.dodoProductId(plan);
-        if (settings.dodoApiKey().isBlank() || productId.isBlank()) {
-            throw new ApiException(HttpStatus.SERVICE_UNAVAILABLE, "BILLING_UNAVAILABLE");
         }
         String email = accountEmail(userId);
         if (email == null || email.isBlank()) throw new ApiException(HttpStatus.CONFLICT, "ACCOUNT_EMAIL_MISSING");
@@ -193,10 +207,7 @@ public class BillingService {
             body.put("cancel_url", settings.appUrl() + "/billing?checkout=cancelled");
         }
 
-        JsonNode response = postDodo("/checkouts", body);
-        String url = text(response, "checkout_url");
-        if (url == null || url.isBlank()) throw new ApiException(HttpStatus.BAD_GATEWAY, "BILLING_PROVIDER_ERROR");
-        return new Redirect(url);
+        return redirect(callDodo("POST", "/checkouts", body), "checkout_url");
     }
 
     public Redirect portal(UUID userId) {
@@ -206,14 +217,10 @@ public class BillingService {
         if (settings.dodoApiKey().isBlank()) throw new ApiException(HttpStatus.SERVICE_UNAVAILABLE, "BILLING_UNAVAILABLE");
         String path = "/customers/" + URLEncoder.encode(customerId, StandardCharsets.UTF_8)
                 + "/customer-portal/session";
-        Map<String, Object> body = new LinkedHashMap<>();
         if (!settings.appUrl().isBlank()) {
             path += "?return_url=" + URLEncoder.encode(settings.appUrl() + "/billing", StandardCharsets.UTF_8);
         }
-        JsonNode response = postDodo(path, body);
-        String url = text(response, "link");
-        if (url == null || url.isBlank()) throw new ApiException(HttpStatus.BAD_GATEWAY, "BILLING_PROVIDER_ERROR");
-        return new Redirect(url);
+        return redirect(callDodo("POST", path, Map.of()), "link");
     }
 
     // ------------------------------------------------------------------ Dodo webhooks
@@ -229,14 +236,17 @@ public class BillingService {
         JsonNode data = object(event, "data");
         if (data == null) return true;
 
-        UUID userId = uuid(text(object(data, "metadata"), "user_id"));
+        UUID userId = account(text(object(data, "metadata"), "user_id"));
         String customerId = text(object(data, "customer"), "customer_id");
         String paymentId = text(data, "payment_id");
         String plan = dodoPlan(data);
 
         if ("payment.succeeded".equals(type)) {
             // One-time lifetime purchase. Subscription payments are driven by subscription.* events.
-            if (paymentId != null && userId != null && "lifetime".equals(plan) && !paysForSubscription(data)) {
+            if (paysForSubscription(data)) return true;
+            if (paymentId == null || userId == null || !"lifetime".equals(plan)) {
+                log.warn("Dodo payment {} was paid but not applied: {}", paymentId, userId == null ? "no such account" : "not a lifetime product");
+            } else {
                 boolean refunded = db.sql("SELECT count(*) FROM billing_events WHERE event_id = :id")
                         .param("id", REFUNDED + paymentId).query(Integer.class).single() > 0;
                 upsert(userId, "DODO", customerId, paymentId, "lifetime", refunded ? "expired" : "active",
@@ -267,10 +277,14 @@ public class BillingService {
             // A product that left the configuration must not end a subscription that is still paid.
             if (plan == null) plan = known.plan();
         }
-        if (userId == null || (!"monthly".equals(plan) && !"annual".equals(plan))) return true;
-
         SubscriptionState state = resolveDodoSubscription(type, data, eventAt);
         if (state == null) return true;
+        if (userId == null || (!"monthly".equals(plan) && !"annual".equals(plan))) {
+            if (state.status().equals("active")) {
+                log.warn("Dodo subscription {} is paid but not applied: {}", subscriptionId, userId == null ? "no such account" : "unknown product");
+            }
+            return true;
+        }
         upsert(userId, "DODO", customerId, subscriptionId, plan, state.status(), state.periodEnd(),
                 state.cancelAtPeriodEnd(), eventAt);
         return true;
@@ -280,18 +294,18 @@ public class BillingService {
      * The plan that was paid for. The product decides, because a customer can put any metadata on a static payment
      * link. Metadata counts only when Dodo names no product at all.
      */
-    private String dodoPlan(JsonNode data) {
+    String dodoPlan(JsonNode data) {
         String productId = firstNonBlank(text(data, "product_id"), text(data.path("product_cart").path(0), "product_id"));
         if (productId != null && !productId.isBlank()) return settings.dodoPlanForProduct(productId);
         return normalPlan(text(object(data, "metadata"), "plan"));
     }
 
     /** One payment can start several subscriptions; Dodo then fills only the list. */
-    private static boolean paysForSubscription(JsonNode data) {
+    static boolean paysForSubscription(JsonNode data) {
         return text(data, "subscription_id") != null || !data.path("subscription_ids").isEmpty() || text(data, "charge_type") != null;
     }
 
-    private SubscriptionState resolveDodoSubscription(String type, JsonNode data, OffsetDateTime eventAt) {
+    static SubscriptionState resolveDodoSubscription(String type, JsonNode data, OffsetDateTime eventAt) {
         OffsetDateTime nextBilling = instant(text(data, "next_billing_date"));
         OffsetDateTime pastDueEnd = instant(text(data, "past_due_ends_at"));
         boolean cancelNext = bool(data, "cancel_at_next_billing_date");
@@ -320,7 +334,7 @@ public class BillingService {
         }
     }
 
-    private SubscriptionState mapRawSubscriptionStatus(String status, OffsetDateTime nextBilling, OffsetDateTime pastDueEnd,
+    private static SubscriptionState mapRawSubscriptionStatus(String status, OffsetDateTime nextBilling, OffsetDateTime pastDueEnd,
                                                        boolean cancelNext, OffsetDateTime eventAt) {
         String s = status == null ? "active" : status.toLowerCase(Locale.ROOT);
         return switch (s) {
@@ -358,7 +372,10 @@ public class BillingService {
         }
         String plan = settings.iapkitPlanForProduct(productId);
         if (plan == null) throw new ApiException(HttpStatus.BAD_REQUEST, "INVALID_PRODUCT");
-        if (settings.iapkitSecretKey().isBlank()) throw new ApiException(HttpStatus.SERVICE_UNAVAILABLE, "BILLING_UNAVAILABLE");
+        // Without the webhook secret a renewal would never reach the account.
+        if (settings.iapkitSecretKey().isBlank() || settings.iapkitWebhookSecret().isBlank()) {
+            throw new ApiException(HttpStatus.SERVICE_UNAVAILABLE, "BILLING_UNAVAILABLE");
+        }
 
         Map<String, Object> verifyBody = new LinkedHashMap<>();
         verifyBody.put("store", normalizedStore);
@@ -378,7 +395,7 @@ public class BillingService {
             }
             throw new ApiException(HttpStatus.BAD_GATEWAY, "BILLING_PROVIDER_ERROR");
         }
-        if (verifyReply.status() < 200 || verifyReply.status() >= 300 || verifyReply.body() == null) {
+        if (!verifyReply.ok() || verifyReply.body() == null) {
             throw new ApiException(HttpStatus.BAD_GATEWAY, "BILLING_PROVIDER_ERROR");
         }
         JsonNode verified = verifyReply.body();
@@ -417,7 +434,7 @@ public class BillingService {
         if (bindReply.status() == 429 || bindReply.status() == 503) {
             return new Confirmation("verification_delayed", null, null, reportRetry(bindReply.retryAfterMs()));
         }
-        if (bindReply.status() < 200 || bindReply.status() >= 300 || bindReply.body() == null) {
+        if (!bindReply.ok() || bindReply.body() == null) {
             throw new ApiException(HttpStatus.BAD_GATEWAY, "BILLING_PROVIDER_ERROR");
         }
         String bindReason = text(bindReply.body(), "reason");
@@ -507,7 +524,7 @@ public class BillingService {
         if (reply.status() == 429 || reply.status() == 503) {
             return new Entitlements(false, List.of(), null, null, reportRetry(reply.retryAfterMs()));
         }
-        if (reply.status() < 200 || reply.status() >= 300 || reply.body() == null) {
+        if (!reply.ok() || reply.body() == null) {
             throw new ApiException(HttpStatus.BAD_GATEWAY, "BILLING_PROVIDER_ERROR");
         }
         JsonNode body = reply.body();
@@ -553,10 +570,16 @@ public class BillingService {
         if (eventId == null || eventId.isBlank()) throw new ApiException(HttpStatus.BAD_REQUEST, "INVALID_PAYLOAD");
         if (eventType == null) eventType = "unknown";
         if (!recordEvent("iapkit:" + eventId, eventType)) return false;
-        UUID userId = uuid(text(event, "userId"));
-        if (userId == null) return true;
-        String productId = text(event, "productId");
-        String plan = settings.iapkitPlanForProduct(productId);
+        // A purchase that no account has confirmed yet names no user: the app confirms it.
+        if (uuid(text(event, "userId")) == null) return true;
+        UUID userId = account(text(event, "userId"));
+        String plan = settings.iapkitPlanForProduct(text(event, "productId"));
+        if (userId == null || plan == null) {
+            if (bool(object(event, "subscription"), "active")) {
+                log.warn("Store event {} is paid but not applied: {}", eventId, userId == null ? "no such account" : "unknown product");
+            }
+            return true;
+        }
         // shortcut: a refunded store lifetime purchase keeps access, handle it once OpenIAP has a one-time refund event.
         if (!"monthly".equals(plan)) return true;
         String store = text(event, "store");
@@ -637,6 +660,12 @@ public class BillingService {
                 .param("id", eventId).param("type", type).update() == 1;
     }
 
+    /** The account a provider event names, or null when there is none, for example after it was deleted. */
+    private UUID account(String userId) {
+        UUID id = uuid(userId);
+        return id == null ? null : db.sql("SELECT id FROM users WHERE id = :id").param("id", id).query(UUID.class).optional().orElse(null);
+    }
+
     private List<Purchase> purchases(UUID userId) {
         return db.sql("SELECT * FROM billing_purchases WHERE user_id = :user").param("user", userId)
                 .query(BillingService::purchase).list();
@@ -664,68 +693,63 @@ public class BillingService {
 
     // ------------------------------------------------------------------ outbound HTTP
 
-    private JsonNode postDodo(String path, Object body) {
-        try {
-            String payload = json.writeValueAsString(body);
-            HttpRequest request = HttpRequest.newBuilder(URI.create(settings.dodoBaseUrl() + path))
-                    .timeout(Duration.ofSeconds(20))
-                    .header("Authorization", "Bearer " + settings.dodoApiKey())
-                    .header("Content-Type", "application/json")
-                    .POST(HttpRequest.BodyPublishers.ofString(payload))
-                    .build();
-            HttpResponse<String> response = HTTP.send(request, HttpResponse.BodyHandlers.ofString());
-            if (response.statusCode() < 200 || response.statusCode() >= 300) {
-                throw new ApiException(HttpStatus.BAD_GATEWAY, "BILLING_PROVIDER_ERROR");
-            }
-            String text = response.body();
-            if (text == null || text.isBlank()) throw new ApiException(HttpStatus.BAD_GATEWAY, "BILLING_PROVIDER_ERROR");
-            return json.readTree(text);
-        } catch (IOException e) {
-            throw new ApiException(HttpStatus.BAD_GATEWAY, "BILLING_PROVIDER_ERROR");
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            throw new ApiException(HttpStatus.BAD_GATEWAY, "BILLING_PROVIDER_ERROR");
-        }
+    private ProviderReply callDodo(String method, String path, Object body) {
+        return call(settings.dodoBaseUrl(), settings.dodoApiKey(), method, path, body);
     }
 
     private ProviderReply callIapkit(String method, String path, Object body) {
+        return call(settings.iapkitBaseUrl(), settings.iapkitSecretKey(), method, path, body);
+    }
+
+    private ProviderReply call(String baseUrl, String key, String method, String path, Object body) {
+        HttpRequest request = HttpRequest.newBuilder(URI.create(baseUrl + path))
+                .header("Authorization", "Bearer " + key)
+                .header("Accept", "application/json")
+                .header("Content-Type", "application/json")
+                .method(method, body == null ? HttpRequest.BodyPublishers.noBody()
+                        : HttpRequest.BodyPublishers.ofString(json.writeValueAsString(body)))
+                .build();
+        // Provider ids name a customer, so they stay out of the log.
+        String endpoint = method + " " + request.uri().getPath().replaceAll("[^/]*_[^/]*", "*");
+        CompletableFuture<HttpResponse<String>> exchange = HTTP.sendAsync(request, HttpResponse.BodyHandlers.ofString());
+        HttpResponse<String> response;
         try {
-            HttpRequest.Builder builder = HttpRequest.newBuilder(URI.create(settings.iapkitBaseUrl() + path))
-                    .timeout(Duration.ofSeconds(20))
-                    .header("Authorization", "Bearer " + settings.iapkitSecretKey())
-                    .header("Accept", "application/json");
-            if (body != null) {
-                builder.header("Content-Type", "application/json")
-                        .method(method, HttpRequest.BodyPublishers.ofString(json.writeValueAsString(body)));
-            } else {
-                builder.method(method, HttpRequest.BodyPublishers.noBody());
-            }
-            HttpResponse<String> response = HTTP.send(builder.build(), HttpResponse.BodyHandlers.ofString());
-            JsonNode parsed = null;
-            if (response.body() != null && !response.body().isBlank()) {
-                try {
-                    parsed = json.readTree(response.body());
-                } catch (RuntimeException ignored) {
-                    parsed = null;
-                }
-            }
-            long retryAfter = DEFAULT_RETRY_MS;
-            String retryHeader = response.headers().firstValue("Retry-After").orElse(null);
-            if (retryHeader != null) {
-                try {
-                    long seconds = Long.parseLong(retryHeader.trim());
-                    if (seconds > 0) retryAfter = seconds * 1000L;
-                } catch (NumberFormatException ignored) {
-                    // keep default
-                }
-            }
-            return new ProviderReply(response.statusCode(), parsed, retryAfter);
-        } catch (IOException e) {
-            throw new ApiException(HttpStatus.BAD_GATEWAY, "BILLING_PROVIDER_ERROR");
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            throw new ApiException(HttpStatus.BAD_GATEWAY, "BILLING_PROVIDER_ERROR");
+            // HttpRequest.timeout ends with the headers, so a body that stops half way would block for good.
+            response = exchange.get(PROVIDER_TIMEOUT_SECONDS, TimeUnit.SECONDS);
+        } catch (ExecutionException | TimeoutException | InterruptedException e) {
+            exchange.cancel(true);
+            if (e instanceof InterruptedException) Thread.currentThread().interrupt();
+            log.warn("{} got no answer: {}", endpoint, (e.getCause() == null ? e : e.getCause()).getClass().getSimpleName());
+            return new ProviderReply(0, null, DEFAULT_RETRY_MS);
         }
+        JsonNode parsed = null;
+        if (response.body() != null && !response.body().isBlank()) {
+            try {
+                parsed = json.readTree(response.body());
+            } catch (RuntimeException ignored) {
+                parsed = null;
+            }
+        }
+        long retryAfter = DEFAULT_RETRY_MS;
+        String retryHeader = response.headers().firstValue("Retry-After").orElse(null);
+        if (retryHeader != null) {
+            try {
+                long seconds = Long.parseLong(retryHeader.trim());
+                if (seconds > 0) retryAfter = seconds * 1000L;
+            } catch (NumberFormatException ignored) {
+                // keep default
+            }
+        }
+        ProviderReply reply = new ProviderReply(response.statusCode(), parsed, retryAfter);
+        if (!reply.ok()) log.warn("{} answered {}", endpoint, reply.status());
+        return reply;
+    }
+
+    /** The hosted page a provider answers with. */
+    private static Redirect redirect(ProviderReply reply, String field) {
+        String url = reply.ok() ? text(reply.body(), field) : null;
+        if (url == null || url.isBlank()) throw new ApiException(HttpStatus.BAD_GATEWAY, "BILLING_PROVIDER_ERROR");
+        return new Redirect(url);
     }
 
     private void requireHosted() {
