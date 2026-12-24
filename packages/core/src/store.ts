@@ -79,6 +79,9 @@ const mergeOf: { [E in Entity]: (cur: EntityRow[E] | undefined, inc: EntityRow[E
   list_items: (c, i) => lww<ListItem>(c, i),
 };
 
+/** Listeners reload whole tables, so a burst of writes tells them at most this often. */
+const NOTIFY_MS = 100;
+
 const TIMESTAMPS = ['watchedAt', 'updatedAt', 'firstWatchedAt', 'lastWatchedAt', 'manualOverrideAt', 'addedAt'] as const;
 
 /** One timestamp spelling everywhere, so local and server copies of a row compare equal. */
@@ -101,6 +104,8 @@ export interface OutboxEntry {
 
 export class LocalStore {
   private listeners = new Set<() => void>();
+  private quiet: ReturnType<typeof setTimeout> | undefined;
+  private missed = false;
 
   constructor(readonly db: SqlDriver) {}
 
@@ -114,7 +119,23 @@ export class LocalStore {
     return () => this.listeners.delete(fn);
   }
 
+  /** The first change is told at once, later ones together when the quiet time ends. */
   private emit() {
+    if (this.quiet) {
+      this.missed = true;
+      return;
+    }
+    this.notify();
+    this.quiet = setTimeout(() => {
+      this.quiet = undefined;
+      if (this.missed) this.emit();
+    }, NOTIFY_MS);
+  }
+
+  private notify() {
+    clearTimeout(this.quiet);
+    this.quiet = undefined;
+    this.missed = false;
     for (const fn of this.listeners) fn();
   }
 
@@ -269,7 +290,7 @@ export class LocalStore {
     await this.db.tx(async (db) => {
       for (const t of [...ENTITIES, 'media_metadata_cache', 'catalog_mappings', 'rail_snapshots', 'match_review', 'sync_outbox', 'meta']) await db.run(`DELETE FROM ${t}`);
     });
-    this.emit();
+    this.notify(); // at once, and nothing follows after sign-out
   }
 
   /** Every media state, including deleted tombstones; callers filter. */
