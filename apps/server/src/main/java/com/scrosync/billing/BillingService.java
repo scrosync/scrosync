@@ -187,31 +187,20 @@ public class BillingService {
         if (data == null) return true;
 
         String metadataUserId = text(object(data, "metadata"), "user_id");
-        String metadataPlan = text(object(data, "metadata"), "plan");
         String customerId = text(object(data, "customer"), "customer_id");
-        String productId = text(data, "product_id");
-        String plan = normalPlan(metadataPlan != null ? metadataPlan : settings.dodoPlanForProduct(productId));
+        String plan = dodoPlan(data);
 
         if ("payment.succeeded".equals(type)) {
             // One-time lifetime purchase. Subscription payments are driven by subscription.* events.
-            if ("lifetime".equals(plan)) {
-                UUID userId = uuid(metadataUserId);
-                if (userId != null) {
-                    upsert(userId, "DODO", customerId, null, "lifetime", "active", null, false, eventAt);
-                }
-            } else {
-                UUID userId = uuid(metadataUserId);
-                if (userId != null && customerId != null) {
-                    db.sql("UPDATE billing_accounts SET provider_customer_id = coalesce(provider_customer_id, :customer), updated_at = now() WHERE user_id = :user AND provider = 'DODO'")
-                            .param("customer", customerId).param("user", userId).update();
-                }
+            UUID userId = uuid(metadataUserId);
+            if (userId != null && "lifetime".equals(plan) && !paysForSubscription(data)) {
+                upsert(userId, "DODO", customerId, null, "lifetime", "active", null, false, eventAt);
             }
             return true;
         }
         if ("refund.succeeded".equals(type) || "dispute.lost".equals(type)) {
             UUID userId = uuid(metadataUserId);
-            String refundPlan = normalPlan(metadataPlan);
-            if (userId != null && "lifetime".equals(refundPlan)) {
+            if (userId != null && "lifetime".equals(normalPlan(text(object(data, "metadata"), "plan")))) {
                 upsert(userId, "DODO", customerId, null, "lifetime", "expired", eventAt, false, eventAt);
             }
             return true;
@@ -237,6 +226,21 @@ public class BillingService {
         upsert(userId, "DODO", customerId, subscriptionId, plan, state.status(), state.periodEnd(),
                 state.cancelAtPeriodEnd(), eventAt);
         return true;
+    }
+
+    /**
+     * The plan that was paid for. The product decides, because a customer can put any metadata on a static payment
+     * link. Metadata counts only when Dodo names no product at all.
+     */
+    private String dodoPlan(JsonNode data) {
+        String productId = firstNonBlank(text(data, "product_id"), text(data.path("product_cart").path(0), "product_id"));
+        if (productId != null && !productId.isBlank()) return settings.dodoPlanForProduct(productId);
+        return normalPlan(text(object(data, "metadata"), "plan"));
+    }
+
+    /** One payment can start several subscriptions; Dodo then fills only the list. */
+    private static boolean paysForSubscription(JsonNode data) {
+        return text(data, "subscription_id") != null || !data.path("subscription_ids").isEmpty() || text(data, "charge_type") != null;
     }
 
     private SubscriptionState resolveDodoSubscription(String type, JsonNode data, OffsetDateTime eventAt) {

@@ -289,6 +289,21 @@ class BillingTest extends ApiTest {
     }
 
     @Test
+    void aPortalPlanChangeFollowsTheProductNotTheOldMetadata() throws Exception {
+        var user = new Buyer();
+        DodoTime now = DodoTime.now();
+        user.dodo("subscription.active", user.subscription("s", "pdt_monthly", now.plusMonths(1)), now);
+        var changed = user.subscription("s", "pdt_annual", now.plusMonths(12));
+        changed.put("metadata", Map.of("user_id", user.id, "plan", "monthly"));
+        user.dodo("subscription.plan_changed", changed, now.plusSeconds(1));
+        assertThat(user.status().get("plan").asString()).isEqualTo("annual");
+        // A product that left the configuration keeps the plan the subscription already had.
+        user.dodo("subscription.renewed", user.subscription("s", "pdt_retired", now.plusMonths(24)), now.plusSeconds(2));
+        assertThat(user.status().get("plan").asString()).isEqualTo("annual");
+        assertThat(user.status().get("currentPeriodEnd").asString()).startsWith(now.plusMonths(24).toString().substring(0, 10));
+    }
+
+    @Test
     void aDeclinedCardChangesNothing() throws Exception {
         var user = new Buyer();
         DodoTime now = DodoTime.now();
@@ -301,6 +316,22 @@ class BillingTest extends ApiTest {
         user.dodo("subscription.active", user.subscription("paid", "pdt_annual", now.plusMonths(12)), now.plusSeconds(1));
         user.dodo("subscription.failed", user.subscription("declined2", "pdt_monthly", now.plusMonths(1)), now.plusSeconds(2));
         assertThat(user.status().get("state").asString()).isEqualTo("ACTIVE");
+    }
+
+    @Test
+    void onlyALifetimeProductGrantsLifetime() throws Exception {
+        var user = new Buyer();
+        DodoTime now = DodoTime.now();
+        // Metadata can be set by the customer through a static payment link, so it proves nothing.
+        user.dodo("payment.succeeded", user.payment("p1", Map.of("subscription_id", "sub_x", "charge_type", "new")), now);
+        user.dodo("payment.succeeded", user.payment("p2", Map.of("subscription_ids", List.of("sub_x", "sub_y"))), now);
+        user.dodo("payment.succeeded", user.payment("p3", Map.of("product_cart", List.of(Map.of("product_id", "pdt_other", "quantity", 1)))), now);
+        assertThat(user.status().get("state").asString()).isEqualTo("TRIALING");
+        user.dodo("subscription.active", user.subscription("cheap", "pdt_other", now.plusMonths(12)), now);
+        assertThat(user.status().get("state").asString()).isEqualTo("TRIALING");
+
+        user.buyLifetime("p4", now);
+        assertThat(user.status().get("state").asString()).isEqualTo("LIFETIME");
     }
 
     @Test
