@@ -12,6 +12,9 @@ import { STATUS_LABEL, idsOf, shareTitle, stremioUrl, titleOf } from '@/lib/medi
 import { refreshMetadata } from '@/storage/metadata';
 import { today, useLibrary, useServices } from '@/storage/ServicesProvider';
 
+/** The local day of a play. One known only by its date is stored as midnight UTC, which is the day before in the Americas. */
+const dayOf = (iso: string) => new Date(iso).toLocaleDateString(undefined, Date.parse(iso) % 86_400_000 === 0 ? { timeZone: 'UTC' } : undefined);
+
 export default function Item() {
   const { key } = useLocalSearchParams<{ key: string }>();
   const s = useServices();
@@ -78,7 +81,7 @@ export default function Item() {
   const eyebrow = [kindLabel, year, genres].filter(Boolean).join(' · ');
   const seasonCount = seasons.length;
   const heroMeta = [meta?.runtimeMins ? `${meta.runtimeMins} min` : null, isShow && seasonCount ? `${seasonCount} season${seasonCount > 1 ? 's' : ''}` : null].filter(Boolean).join(' · ');
-  const statusLine = [STATUS_LABEL[state?.status ?? ''] ?? 'Not in library', state?.playCount ? `${state.playCount} play${state.playCount > 1 ? 's' : ''}` : null, state?.lastWatchedAt ? `last ${new Date(state.lastWatchedAt).toLocaleDateString()}` : null].filter(Boolean).join(' · ');
+  const statusLine = [STATUS_LABEL[state?.status ?? ''] ?? 'Not in library', state?.playCount ? `${state.playCount} play${state.playCount > 1 ? 's' : ''}` : null, state?.lastWatchedAt ? `last ${dayOf(state.lastWatchedAt)}` : null].filter(Boolean).join(' · ');
 
   // Primary watch action: a movie marks itself watched; a show marks its next aired, unwatched episode (specials skipped).
   const nextEp = isShow && meta ? meta.episodes.find((e) => e.season > 0 && aired(e) && !episodeStates.has(`${e.season}:${e.episode}`)) ?? null : null;
