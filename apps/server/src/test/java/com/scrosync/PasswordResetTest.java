@@ -1,17 +1,26 @@
 package com.scrosync;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doAnswer;
 
+import com.scrosync.crypto.KeyRing;
+import com.zaxxer.hikari.HikariDataSource;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse.BodyHandlers;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.regex.Pattern;
+import javax.sql.DataSource;
 import org.junit.jupiter.api.Test;
+import org.mockito.stubbing.Answer;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.containers.wait.strategy.Wait;
 import tools.jackson.databind.JsonNode;
@@ -29,6 +38,12 @@ class PasswordResetTest extends ApiTest {
 
     private static final Pattern LINK = Pattern.compile("(http://localhost:8080/reset-password\\?token=)([A-Za-z0-9_-]+)");
     private final HttpClient http = HttpClient.newHttpClient();
+
+    @Autowired
+    DataSource dataSource;
+
+    @MockitoSpyBean
+    KeyRing keyRing;
 
     @DynamicPropertySource
     static void smtp(DynamicPropertyRegistry registry) {
@@ -74,6 +89,26 @@ class PasswordResetTest extends ApiTest {
         assertThat(db.sql("SELECT count(*) FROM password_resets WHERE user_id = :u").param("u", user).query(Integer.class).single()).isEqualTo(3);
         mailTo(email, 3);
         assertThat(search(unknown).get("messages_count").asInt()).isZero();
+    }
+
+    @Test
+    void theKeyStoreIsNeverCalledWithADatabaseConnectionInHand() throws Exception {
+        var pool = dataSource.unwrap(HikariDataSource.class).getHikariPoolMXBean();
+        var busy = new CopyOnWriteArrayList<Integer>();
+        Answer<Object> watched = call -> {
+            busy.add(pool.getActiveConnections());
+            return call.callRealMethod();
+        };
+        doAnswer(watched).when(keyRing).wrap(any(), any(), any());
+        doAnswer(watched).when(keyRing).unwrap(any(), any(), any());
+
+        String email = email();
+        String access = register(email).get("accessToken").asString();
+        assertThat(call("GET", "/api/v1/account", access, null).body().get("email").asString()).isEqualTo(email);
+        assertThat(call("POST", "/api/v1/integrations/servers", access, Map.of("type", "JELLYFIN", "baseUrl", "https://jellyfin.example",
+                "token", "jf-secret", "externalUserId", "u1")).status()).isEqualTo(201);
+        assertThat(call("POST", "/api/v1/auth/register", null, Map.of("email", email, "password", PASSWORD)).status()).isEqualTo(409);
+        assertThat(busy).hasSizeGreaterThanOrEqualTo(3).containsOnly(0);
     }
 
     /** Waits until the inbox holds count messages for this address and returns the newest one's text. */

@@ -8,6 +8,9 @@ import java.util.Base64;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import java.util.stream.IntStream;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 
@@ -32,6 +35,20 @@ class AccountAndMetadataTest extends ApiTest {
         var pulled = pullAll(access);
         assertThat(pulled.get("mediaStates").size()).isZero();
         assertThat(pulled.get("currentRev").asLong()).isEqualTo(2);
+    }
+
+    @Test
+    void manyDevicesCanReadTheAccountAtOnce() throws Exception {
+        String email = email();
+        String access = register(email).get("accessToken").asString();
+        try (var pool = Executors.newVirtualThreadPerTaskExecutor()) {
+            var calls = IntStream.range(0, 40).mapToObj(i -> pool.submit(() -> call("GET", "/api/v1/account", access, null))).toList();
+            for (var c : calls) {
+                var r = c.get(20, TimeUnit.SECONDS);
+                assertThat(r.status()).isEqualTo(200);
+                assertThat(r.body().get("email").asString()).isEqualTo(email);
+            }
+        }
     }
 
     @Test

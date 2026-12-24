@@ -7,7 +7,6 @@ import org.springframework.boot.ApplicationArguments;
 import org.springframework.boot.ApplicationRunner;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Component;
-import org.springframework.transaction.annotation.Transactional;
 
 /** One-time upgrade path for accounts created before e-mail encryption: hash + encrypt, clear plaintext. */
 @Component
@@ -24,7 +23,6 @@ class EmailBackfill implements ApplicationRunner {
     }
 
     @Override
-    @Transactional
     public void run(ApplicationArguments args) {
         var rows = db.sql("SELECT id, email FROM users WHERE email IS NOT NULL")
                 .query((rs, row) -> new Object[] {rs.getObject("id", UUID.class), rs.getString("email")}).list();

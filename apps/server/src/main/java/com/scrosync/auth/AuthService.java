@@ -23,6 +23,7 @@ import org.springframework.security.oauth2.jwt.JwtEncoder;
 import org.springframework.security.oauth2.jwt.JwtEncoderParameters;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
 @Service
 public class AuthService {
@@ -48,8 +49,9 @@ public class AuthService {
     private final Set<String> inviteCodes;
     private final KeyRing keyRing;
     private final UserDataKeyService dataKeys;
+    private final TransactionTemplate tx;
 
-    AuthService(JdbcClient db, PasswordEncoder passwords, JwtEncoder jwt, KeyRing keyRing, UserDataKeyService dataKeys,
+    AuthService(JdbcClient db, PasswordEncoder passwords, JwtEncoder jwt, KeyRing keyRing, UserDataKeyService dataKeys, TransactionTemplate tx,
                 @Value("${scrosync.registration-mode:OPEN}") String registrationMode,
                 @Value("${scrosync.invite-codes:}") String inviteCodes) {
         this.db = db;
@@ -57,6 +59,7 @@ public class AuthService {
         this.jwt = jwt;
         this.keyRing = keyRing;
         this.dataKeys = dataKeys;
+        this.tx = tx;
         this.dummyHash = passwords.encode(Tokens.random());
         this.registrationMode = registrationMode == null ? "OPEN" : registrationMode.trim().toUpperCase(Locale.ROOT);
         if (!this.registrationMode.equals("OPEN") && !this.registrationMode.equals("INVITE") && !this.registrationMode.equals("CLOSED")) {
@@ -66,7 +69,6 @@ public class AuthService {
                 .map(String::trim).filter(s -> !s.isEmpty()).collect(Collectors.toUnmodifiableSet());
     }
 
-    @Transactional
     public Session register(String email, String password, String inviteCode) {
         if (registrationMode.equals("CLOSED")) throw new ApiException(HttpStatus.FORBIDDEN, "REGISTRATION_CLOSED");
         if (registrationMode.equals("INVITE") && !validInvite(inviteCode)) {
@@ -74,18 +76,22 @@ public class AuthService {
         }
         UUID id = UUID.randomUUID();
         String emailHash = keyRing.emailHash(email);
-        int inserted = db.sql("""
-                        INSERT INTO users (id, email_hash, password_hash)
-                        VALUES (:id, :hash, :passwordHash)
-                        ON CONFLICT (email_hash) DO NOTHING
-                        """)
-                .param("id", id).param("hash", emailHash).param("passwordHash", passwords.encode(password)).update();
-        if (inserted == 0) throw new ApiException(HttpStatus.CONFLICT, "EMAIL_TAKEN");
-        db.sql("INSERT INTO user_sync_state (user_id) VALUES (:id)").param("id", id).update();
-        // DEK row references users, so encrypt the e-mail after the user row exists (same transaction).
-        db.sql("UPDATE users SET email_encrypted = :encrypted WHERE id = :id")
-                .param("encrypted", dataKeys.encryptEmail(id, email)).param("id", id).update();
-        return issue(id, UUID.randomUUID());
+        String passwordHash = passwords.encode(password);
+        // Made before the transaction opens: no database connection waits for the key store.
+        var key = dataKeys.newKey(id);
+        return tx.execute(status -> {
+            int inserted = db.sql("""
+                            INSERT INTO users (id, email_hash, email_encrypted, password_hash)
+                            VALUES (:id, :hash, :encrypted, :passwordHash)
+                            ON CONFLICT (email_hash) DO NOTHING
+                            """)
+                    .param("id", id).param("hash", emailHash).param("encrypted", dataKeys.encryptEmail(key, email))
+                    .param("passwordHash", passwordHash).update();
+            if (inserted == 0) throw new ApiException(HttpStatus.CONFLICT, "EMAIL_TAKEN");
+            db.sql("INSERT INTO user_sync_state (user_id) VALUES (:id)").param("id", id).update();
+            dataKeys.store(key);
+            return issue(id, UUID.randomUUID());
+        });
     }
 
     /** Permanently removes the account and all cascaded data (library, credentials, secrets, tokens). */
