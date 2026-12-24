@@ -3,7 +3,10 @@ package com.scrosync.integrations;
 import com.scrosync.ApiException;
 import com.scrosync.crypto.UserDataKeyService;
 import java.time.OffsetDateTime;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.simple.JdbcClient;
@@ -34,8 +37,8 @@ public class ConnectionService {
 
     public record ProgressState(String canonicalKey, double progressPct, OffsetDateTime lastWatchedAt) {}
 
-    /** A connection with its owner, for the background two-way sync worker. */
-    public record OwnedConnection(UUID userId, Connection connection) {}
+    /** A connection that is due, with its owner, for the background two-way sync worker. */
+    public record Due(UUID userId, UUID id) {}
 
     private static final String COLUMNS = "id, type, base_url, external_user_id, sync_direction, last_synced_at, status, sync_cursor, created_at";
 
@@ -51,17 +54,24 @@ public class ConnectionService {
         this.json = json;
     }
 
-    /** credentials: a JSON object such as {"token": "..."} or {"authKey": "..."}. */
+    /**
+     * credentials: a JSON object such as {"token": "..."} or {"authKey": "..."}. Connecting a tracker again replaces its
+     * sign-in and keeps the record of what was already sent.
+     */
     public Connection create(UUID user, String type, String baseUrl, JsonNode credentials, String externalUserId, String direction) {
         if (baseUrl != null && !baseUrl.matches("https?://.+")) throw new ApiException(HttpStatus.BAD_REQUEST, "INVALID_BASE_URL");
-        UUID id = UUID.randomUUID();
-        db.sql("""
+        // FOR SHARE: a switch to Strict E2EE that runs right now must not leave a connection behind.
+        UUID id = db.sql("""
                 INSERT INTO external_connections (id, user_id, type, base_url, encrypted_credentials, external_user_id, sync_direction, status)
-                VALUES (:id, :user, :type, :url, :creds, :ext, :dir, 'NEW')
-                """).param("id", id).param("user", user).param("type", type)
+                SELECT :id, id, :type, :url, :creds, :ext, :dir, 'NEW' FROM users WHERE id = :user AND privacy_mode <> 'E2EE' FOR SHARE
+                ON CONFLICT (user_id, type) WHERE type IN ('TRAKT', 'SIMKL', 'ANILIST')
+                    DO UPDATE SET encrypted_credentials = EXCLUDED.encrypted_credentials, status = 'NEW', last_attempt_at = NULL
+                RETURNING id
+                """).param("id", UUID.randomUUID()).param("user", user).param("type", type)
                 .param("url", baseUrl == null ? null : baseUrl.replaceAll("/+$", ""))
                 .param("creds", dataKeys.encrypt(user, json.writeValueAsString(credentials))).param("ext", externalUserId)
-                .param("dir", direction == null ? "TWO_WAY" : direction).update();
+                .param("dir", direction == null ? "TWO_WAY" : direction).query(UUID.class).optional()
+                .orElseThrow(() -> new ApiException(HttpStatus.CONFLICT, "E2EE_ENABLED"));
         return get(user, id);
     }
 
@@ -70,15 +80,28 @@ public class ConnectionService {
                 .param("user", user).query(Connection.class).list();
     }
 
-    /** Connections whose last sync is null or older than the given interval; used by the periodic two-way worker. */
-    public List<OwnedConnection> dueForSync(long staleSeconds) {
-        return db.sql("SELECT user_id, " + COLUMNS + " FROM external_connections WHERE last_synced_at IS NULL OR last_synced_at < now() - make_interval(secs => :seconds)")
-                .param("seconds", staleSeconds)
-                .query((rs, row) -> new OwnedConnection(rs.getObject("user_id", UUID.class), new Connection(
-                        rs.getObject("id", UUID.class), rs.getString("type"), rs.getString("base_url"),
-                        rs.getString("external_user_id"), rs.getString("sync_direction"),
-                        rs.getObject("last_synced_at", OffsetDateTime.class), rs.getString("status"),
-                        rs.getString("sync_cursor"), rs.getObject("created_at", OffsetDateTime.class)))).list();
+    /**
+     * Connections whose last run is older than the given interval, longest wait first. One that needs a new sign-in is
+     * tried once a day, in case the other service only refused it for a while.
+     */
+    public List<Due> dueForSync(long staleSeconds) {
+        return db.sql("""
+                SELECT user_id, id FROM external_connections
+                WHERE last_attempt_at IS NULL OR last_attempt_at <= now() - GREATEST(make_interval(secs => :seconds),
+                    CASE WHEN status = 'NEEDS_REAUTH' THEN interval '1 day' END)
+                ORDER BY last_attempt_at NULLS FIRST
+                """).param("seconds", staleSeconds)
+                .query((rs, row) -> new Due(rs.getObject("user_id", UUID.class), rs.getObject("id", UUID.class))).list();
+    }
+
+    /** Takes the connection for one run. Empty when another run has it, or ran less than minAgeSeconds ago. */
+    public Optional<Connection> claim(UUID user, UUID id, long minAgeSeconds) {
+        return db.sql("""
+                UPDATE external_connections SET claimed_until = now() + interval '30 minutes', last_attempt_at = now()
+                WHERE id = :id AND user_id = :user AND (claimed_until IS NULL OR claimed_until < now())
+                  AND (last_attempt_at IS NULL OR last_attempt_at <= now() - make_interval(secs => :age))
+                RETURNING\s""" + COLUMNS).param("id", id).param("user", user).param("age", minAgeSeconds)
+                .query(Connection.class).optional();
     }
 
     public Connection get(UUID user, UUID id) {
@@ -106,8 +129,13 @@ public class ConnectionService {
         db.sql("UPDATE external_connections SET sync_cursor = :cursor WHERE id = :id").param("cursor", cursor).param("id", id).update();
     }
 
+    /** Ends a claimed run. Only a run that worked moves last_synced_at. */
     public void finish(UUID id, String status) {
-        db.sql("UPDATE external_connections SET last_synced_at = now(), status = :status WHERE id = :id").param("status", status).param("id", id).update();
+        db.sql("""
+                UPDATE external_connections SET status = :status, claimed_until = NULL, last_attempt_at = now(),
+                    last_synced_at = CASE WHEN :status = 'OK' THEN now() ELSE last_synced_at END
+                WHERE id = :id
+                """).param("status", status).param("id", id).update();
     }
 
     /** Completed movie/episode keys with their last play, for pushing "watched" outward. */
@@ -143,8 +171,8 @@ public class ConnectionService {
     }
 
     /** All recent pushes for one connection, keyed by canonical key. */
-    public java.util.Map<String, Push> pushes(UUID connectionId) {
-        var out = new java.util.HashMap<String, Push>();
+    public Map<String, Push> pushes(UUID connectionId) {
+        var out = new HashMap<String, Push>();
         db.sql("SELECT canonical_key, action, pushed_at FROM media_server_pushes WHERE connection_id = :connection")
                 .param("connection", connectionId)
                 .query((rs, row) -> out.put(rs.getString("canonical_key"),

@@ -17,6 +17,7 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.web.bind.annotation.DeleteMapping;
+import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -25,6 +26,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.client.RestClientException;
 import tools.jackson.databind.json.JsonMapper;
 
 @RestController
@@ -70,7 +72,7 @@ class ConnectionsController {
     @PostMapping("/servers")
     @ResponseStatus(HttpStatus.CREATED)
     Connection create(@AuthenticationPrincipal Jwt jwt, @Valid @RequestBody CreateServer r) {
-        return connections.create(user(jwt), r.type(), r.baseUrl(), json.valueToTree(Map.of("token", r.token())), r.externalUserId(), r.syncDirection());
+        return connections.create(connectable(jwt), r.type(), r.baseUrl(), json.valueToTree(Map.of("token", pasted(r.token()))), r.externalUserId(), r.syncDirection());
     }
 
     @DeleteMapping("/servers/{id}")
@@ -81,14 +83,12 @@ class ConnectionsController {
 
     @PostMapping("/servers/{id}/sync")
     SyncReport sync(@AuthenticationPrincipal Jwt jwt, @PathVariable UUID id) {
-        UUID user = user(jwt);
-        var c = connections.get(user, id);
-        return syncService.sync(user, c);
+        return syncService.sync(user(jwt), id);
     }
 
     @PostMapping("/stremio/link")
     StremioSync.Link stremioLink(@AuthenticationPrincipal Jwt jwt) {
-        user(jwt);
+        connectable(jwt);
         return stremio.createLink();
     }
 
@@ -96,7 +96,7 @@ class ConnectionsController {
     @PostMapping("/stremio/link/{code}")
     ResponseEntity<?> stremioComplete(@AuthenticationPrincipal Jwt jwt, @PathVariable String code,
                                       @RequestParam(defaultValue = "TWO_WAY") @Pattern(regexp = DIRECTIONS) String syncDirection) {
-        UUID user = user(jwt);
+        UUID user = connectable(jwt);
         return stremio.readLink(code)
                 .<ResponseEntity<?>>map(authKey -> ResponseEntity.status(HttpStatus.CREATED)
                         .body(connections.create(user, "STREMIO", null, json.valueToTree(Map.of("authKey", authKey)), null, syncDirection)))
@@ -105,16 +105,15 @@ class ConnectionsController {
 
     @PostMapping("/trackers/{type:TRAKT|SIMKL|ANILIST}/start")
     TrackerBridge.Start trackerStart(@AuthenticationPrincipal Jwt jwt, @PathVariable String type) {
-        user(jwt);
+        connectable(jwt);
         return trackers.start(type);
     }
 
     /** Trakt/SIMKL: poll with the device code (202 while pending). AniList: send the pasted token. */
     @PostMapping("/trackers/{type:TRAKT|SIMKL|ANILIST}/complete")
     ResponseEntity<?> trackerComplete(@AuthenticationPrincipal Jwt jwt, @PathVariable String type, @Valid @RequestBody CompleteTracker r) {
-        UUID user = user(jwt);
-        if ("E2EE".equals(revisions.privacyMode(user))) throw new ApiException(HttpStatus.CONFLICT, "E2EE_ENABLED");
-        var token = type.equals("ANILIST") ? java.util.Optional.ofNullable(r.token()).filter(t -> !t.isBlank())
+        UUID user = connectable(jwt);
+        var token = type.equals("ANILIST") ? java.util.Optional.ofNullable(r.token()).filter(t -> !t.isBlank()).map(ConnectionsController::pasted)
                 : trackers.poll(type, java.util.Objects.requireNonNull(r.deviceCode(), "deviceCode"));
         return token.<ResponseEntity<?>>map(t -> ResponseEntity.status(HttpStatus.CREATED)
                         .body(connections.create(user, type, null, json.valueToTree(Map.of("token", t)), null, "TWO_WAY")))
@@ -123,17 +122,35 @@ class ConnectionsController {
 
     @PostMapping("/plex/pin")
     PlexConnector.Pin plexPin(@AuthenticationPrincipal Jwt jwt) {
-        user(jwt);
+        connectable(jwt);
         return plex.createPin();
     }
 
     @PostMapping("/plex/pin/{id}")
     ResponseEntity<?> plexComplete(@AuthenticationPrincipal Jwt jwt, @PathVariable long id, @Valid @RequestBody CompletePlex r) {
-        UUID user = user(jwt);
+        UUID user = connectable(jwt);
         String token = plex.pinToken(id);
         if (token == null) return ResponseEntity.accepted().body(Map.of("status", "PENDING"));
         return ResponseEntity.status(HttpStatus.CREATED)
                 .body(connections.create(user, "PLEX", r.baseUrl(), json.valueToTree(Map.of("token", token)), null, r.syncDirection()));
+    }
+
+    /** The user, unless Strict E2EE is on: the server cannot sync then, so it must not hold sign-ins either. */
+    private UUID connectable(Jwt jwt) {
+        UUID user = user(jwt);
+        if ("E2EE".equals(revisions.privacyMode(user))) throw new ApiException(HttpStatus.CONFLICT, "E2EE_ENABLED");
+        return user;
+    }
+
+    /** Tokens never hold spaces or line breaks; copying from a wrapped line adds them. */
+    private static String pasted(String token) {
+        return token.replaceAll("[\\s\\p{Cntrl}]", "");
+    }
+
+    /** Plex, Stremio or a tracker did not answer while the user was connecting it. */
+    @ExceptionHandler(RestClientException.class)
+    ResponseEntity<Map<String, String>> upstreamFailed() {
+        return ResponseEntity.status(HttpStatus.BAD_GATEWAY).body(Map.of("error", "UPSTREAM_ERROR"));
     }
 
     private static UUID user(Jwt jwt) {
