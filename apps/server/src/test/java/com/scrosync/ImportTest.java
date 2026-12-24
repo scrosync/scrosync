@@ -92,6 +92,19 @@ class ImportTest extends ApiTest {
         assertThat(state(access, "movie:tmdb:1").get("playCount").asInt()).isEqualTo(1);
     }
 
+    @Test
+    void aServerThatDatesAPlayByItsStartMatchesTheWebhookSentAtItsEnd() throws Exception {
+        String access = accessToken();
+        UUID user = userId(access);
+        scrobbles.scrobble(user, Scrobble.live("jellyfin", "movie:tmdb:1", Action.START, 0.0, null));
+        scrobbles.scrobble(user, Scrobble.live("jellyfin", "movie:tmdb:1", Action.STOP, 100.0, null));
+        scrobbles.apply(user, List.of(play("jellyfin", "movie:tmdb:1", OffsetDateTime.now().minusHours(2))));
+        assertThat(state(access, "movie:tmdb:1").get("playCount").asInt()).isEqualTo(1);
+        // Yesterday's play is another viewing.
+        scrobbles.apply(user, List.of(play("jellyfin", "movie:tmdb:1", OffsetDateTime.now().minusHours(30))));
+        assertThat(state(access, "movie:tmdb:1").get("playCount").asInt()).isEqualTo(2);
+    }
+
     private static Scrobble play(String source, String key, OffsetDateTime at) {
         return new Scrobble(source, key, Action.WATCHED, 100.0, at, "Title", "exact");
     }

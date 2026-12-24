@@ -12,7 +12,8 @@ your library, so the Stremio addon, webhooks, scrobble API and server connectors
 and trackers cannot be connected in that mode, and switching to it removes the ones you have.
 
 Plays follow the same rules everywhere: a stop at ≥ 80 % counts as watched, reports of the same title within
-5 minutes are one play, and progress pings that moved < 5 % are dropped.
+5 minutes are one play, and progress pings that moved < 5 % are dropped. A player that reports the end of one viewing
+more than once within 12 hours still adds one play; starting again before the 80 % mark counts as a rewatch.
 
 ## Stremio addon
 

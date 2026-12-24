@@ -25,7 +25,8 @@ import org.springframework.transaction.support.TransactionTemplate;
 /**
  * Server-side plays from live scrobblers, media-server webhooks and connector imports. Mirrors the client rules in
  * packages/core/src/aggregate.ts: a stop at >= 80% is a play, plays of one item within 5 minutes are one play, and the
- * canonical state is rebuilt from the item's events without touching user fields (rating, notes, hidden).
+ * canonical state is rebuilt from the item's events without touching user fields (rating, notes, hidden). A live source
+ * that reports the end of one viewing again within 12 hours does not add another play.
  */
 @Service
 public class ScrobbleService {
@@ -82,6 +83,10 @@ public class ScrobbleService {
     private record Stored(List<Event> events, MediaState state, Set<String> echoes) {
         boolean playedBetween(OffsetDateTime from, OffsetDateTime to) {
             return events.stream().anyMatch(e -> e.isPlay() && e.at().isAfter(from) && e.at().isBefore(to));
+        }
+
+        boolean playedBetween(String source, OffsetDateTime from, OffsetDateTime to) {
+            return events.stream().anyMatch(e -> e.isPlay() && source.equals(e.source()) && e.at().isAfter(from) && e.at().isBefore(to));
         }
     }
 
@@ -245,6 +250,13 @@ public class ScrobbleService {
                 .filter(e -> "in_progress".equals(e.status()) && !e.deleted() && s.source().equals(e.source()) && e.at().isAfter(since))
                 .max(Comparator.comparing(Event::at)).orElse(null);
 
+        // One viewing can report its end more than once: "watched" at 85% and "stop" in the credits, or stopped at 85%
+        // and finished an hour later. Only a report from before the end, which opens a session, starts another play.
+        // Plex drops the position once an item counts as watched, so an unknown position is the end unless playback starts.
+        boolean atEnd = completes || pct >= COMPLETION_THRESHOLD_PCT || (s.progressPct() == null && s.action() != Action.START);
+        if (live && atEnd && session == null && stored.playedBetween(s.source(), s.at().minus(SESSION_WINDOW), OffsetDateTime.MAX)) {
+            return new Plan("DEDUPED", Write.NONE, null);
+        }
         if (!completes) {
             if (session != null && s.action() != Action.STOP) {
                 double gain = pct - (session.progressPct() == null ? 0 : session.progressPct());
@@ -254,11 +266,11 @@ public class ScrobbleService {
             }
             return new Plan("RECORDED", Write.PROGRESS, session);
         }
-        if (isKnownPlay(s, stored, exact)) return new Plan("DEDUPED", session == null ? Write.NONE : Write.CLOSE_SESSION, session);
+        if (isKnownPlay(s, stored, exact, live)) return new Plan("DEDUPED", session == null ? Write.NONE : Write.CLOSE_SESSION, session);
         return new Plan("RECORDED", Write.PLAY, session);
     }
 
-    private static boolean isKnownPlay(Scrobble s, Stored stored, boolean exact) {
+    private static boolean isKnownPlay(Scrobble s, Stored stored, boolean exact, boolean live) {
         // Reports dedupe within 5 minutes; imports without a real timestamp only fill gaps and never add plays.
         if (!exact) return stored.events().stream().anyMatch(Event::isPlay);
         // Episode-level two-way reconciliation across media servers: a platform reporting an older (or equal) play
@@ -269,7 +281,9 @@ public class ScrobbleService {
             if (state != null && "completed".equals(state.status()) && !state.deleted() && state.lastWatchedAt() != null
                     && !s.at().isAfter(state.lastWatchedAt())) return true;
         }
-        return stored.playedBetween(s.at().minus(DEDUPE_WINDOW), s.at().plus(DEDUPE_WINDOW));
+        // A media server may date a play by its start, hours before the end its webhook reported.
+        return stored.playedBetween(s.at().minus(DEDUPE_WINDOW), s.at().plus(DEDUPE_WINDOW))
+                || (!live && isMediaServer(s.source()) && stored.playedBetween(s.source(), s.at(), s.at().plus(SESSION_WINDOW)));
     }
 
     private void execute(UUID user, long rev, Scrobble s, Plan plan) {
