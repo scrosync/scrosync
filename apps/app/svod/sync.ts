@@ -40,7 +40,7 @@ const CONNECTED = (provider: string) => `svod-connected:${provider}`;
  * Services this device should sync, of those the app offers. Web: the extension's host permissions. Native: every
  * adapter can run in the shared WebView, so only services the user signed in to here, or that synced successfully before.
  */
-export async function connectedProviders(s: Services): Promise<string[]> {
+export async function connectedProviders(s: Pick<Services, 'store'>): Promise<string[]> {
   const st = await transport.status();
   if (!st.available) return [];
   const granted = st.granted.filter((id) => STREAMING.includes(id));

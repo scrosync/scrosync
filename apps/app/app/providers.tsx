@@ -42,6 +42,7 @@ function reportText(r: SvodReport): string {
 
 export default function Providers() {
   const s = useServices();
+  const { api, store } = s;
   const [statuses, setStatuses] = useState<Map<string, ProviderStatus>>(new Map());
   const [bridge, setBridge] = useState<TransportStatus | null>(null);
   const [connected, setConnected] = useState<string[]>([]);
@@ -52,10 +53,10 @@ export default function Providers() {
 
   const refresh = useCallback(async () => {
     setBridge(await transport.status());
-    setConnected(await connectedProviders(s));
-    const r = await s.api.request('GET', '/api/v1/providers/status', undefined, Status);
+    setConnected(await connectedProviders({ store }));
+    const r = await api.request('GET', '/api/v1/providers/status', undefined, Status);
     setStatuses(new Map(r.map((p) => [p.provider, p])));
-  }, [s]);
+  }, [api, store]);
   const run = useCallback(
     async (f?: () => Promise<unknown>) => {
       try {
