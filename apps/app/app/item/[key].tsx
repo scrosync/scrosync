@@ -54,10 +54,10 @@ export default function Item() {
       void s.library.markUnwatched(k);
       toast({ message: 'Marked unwatched' });
     } else {
-      void s.library.markWatched({ ...ids, mediaType: 'episode', season: e.season, episode: e.episode });
+      const undo = s.library.markWatchedWithUndo({ ...ids, mediaType: 'episode', season: e.season, episode: e.episode });
       toast({
         message: `Marked S${e.season} · E${e.episode} watched`,
-        action: { label: 'Undo', onPress: () => void s.library.markUnwatched(k) },
+        action: { label: 'Undo', onPress: () => void undo.then((run) => run()) },
       });
     }
   };
@@ -138,11 +138,10 @@ export default function Item() {
           label={`Mark S${nextEp.season} · E${nextEp.episode} watched`}
           className="self-stretch"
           onPress={() => {
-            const k = epKey(nextEp);
-            void s.library.markWatched({ ...ids, mediaType: 'episode', season: nextEp.season, episode: nextEp.episode });
+            const undo = s.library.markWatchedWithUndo({ ...ids, mediaType: 'episode', season: nextEp.season, episode: nextEp.episode });
             toast({
               message: `Marked S${nextEp.season} · E${nextEp.episode} watched`,
-              action: { label: 'Undo', onPress: () => void s.library.markUnwatched(k) },
+              action: { label: 'Undo', onPress: () => void undo.then((run) => run()) },
             });
           }}
         />

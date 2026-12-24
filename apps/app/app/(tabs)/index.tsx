@@ -62,11 +62,10 @@ export default function Home() {
   const markNext = (e: (typeof next)[number]) => {
     const ids = idsOf(e.showKey, data.meta.get(e.showKey));
     if (!ids) return;
-    const k = `${e.showKey}:s${e.next.season}:e${e.next.episode}`;
-    void s.library.markWatched({ ...ids, mediaType: 'episode', season: e.next.season, episode: e.next.episode });
+    const undo = s.library.markWatchedWithUndo({ ...ids, mediaType: 'episode', season: e.next.season, episode: e.next.episode });
     toast({
       message: `Marked S${e.next.season} · E${e.next.episode} watched`,
-      action: { label: 'Undo', onPress: () => void s.library.markUnwatched(k) },
+      action: { label: 'Undo', onPress: () => void undo.then((run) => run()) },
     });
   };
 
@@ -75,10 +74,10 @@ export default function Home() {
     if (!hero) return;
     const ids = idsOf(hero.canonicalKey, data.meta.get(showKeyOf(hero.canonicalKey) ?? hero.canonicalKey));
     if (!ids) return;
-    void s.library.markWatched(ids);
+    const undo = s.library.markWatchedWithUndo(ids);
     toast({
       message: `${titleOf(hero.canonicalKey, hero, data.meta)} marked watched`,
-      action: { label: 'Undo', onPress: () => void s.library.markUnwatched(hero.canonicalKey) },
+      action: { label: 'Undo', onPress: () => void undo.then((run) => run()) },
     });
   };
 

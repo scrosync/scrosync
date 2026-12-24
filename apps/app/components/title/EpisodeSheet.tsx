@@ -38,22 +38,21 @@ export function EpisodeSheet({ showKey, season, episode, onClose, fromDetail }: 
 
   const markWatchedHere = async () => {
     if (!ids) return;
-    const marked: string[] = [];
+    const undo: (() => Promise<void>)[] = [];
     for (const e of meta?.episodes ?? []) {
       if (e.season <= 0) continue;
       if (e.airDate == null || e.airDate > today()) continue;
       if (e.season > season || (e.season === season && e.episode > episode)) continue;
       const key = `${showKey}:s${e.season}:e${e.episode}`;
       if (data.states.some((x) => x.canonicalKey === key && x.status === 'completed')) continue;
-      marked.push(key);
-      await s.library.markWatched({ ...ids, mediaType: 'episode', season: e.season, episode: e.episode });
+      undo.push(await s.library.markWatchedWithUndo({ ...ids, mediaType: 'episode', season: e.season, episode: e.episode }));
     }
     onClose();
-    if (marked.length === 0) toast({ message: 'Already up to date' });
+    if (undo.length === 0) toast({ message: 'Already up to date' });
     else {
       toast({
-        message: `Marked ${marked.length} episodes watched`,
-        action: { label: 'Undo', onPress: () => void Promise.all(marked.map((key) => s.library.markUnwatched(key))) },
+        message: `Marked ${undo.length} episodes watched`,
+        action: { label: 'Undo', onPress: () => void Promise.all(undo.map((run) => run())) },
       });
     }
   };
@@ -82,11 +81,11 @@ export function EpisodeSheet({ showKey, season, episode, onClose, fromDetail }: 
             toast({ message: 'Marked unwatched' });
           } else {
             if (!ids) return;
-            await s.library.markWatched({ ...ids, mediaType: 'episode', season, episode });
+            const undo = await s.library.markWatchedWithUndo({ ...ids, mediaType: 'episode', season, episode });
             onClose();
             toast({
               message: `Marked S${season} · E${episode} watched`,
-              action: { label: 'Undo', onPress: () => void s.library.markUnwatched(epKey) },
+              action: { label: 'Undo', onPress: () => void undo() },
             });
           }
         }}

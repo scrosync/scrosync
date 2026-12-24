@@ -63,6 +63,42 @@ describe('rewatch play counts', () => {
     expect(state?.userRating).toBe(9);
   });
 
+  it('undo takes back only the play it added and restores the state before it', async () => {
+    const { store, lib } = await fresh();
+    const ids = { mediaType: 'movie' as const, tmdbId: 603 };
+    const live = async () => (await store.eventsFor('movie:tmdb:603')).filter((e) => !e.deleted).map((e) => e.provider);
+    const shown = async () => {
+      const s = await store.get('canonical_media_state', 'movie:tmdb:603');
+      return [s?.status ?? null, s?.playCount, s?.maxProgressPct ?? null];
+    };
+    const halfWatched = { ...netflixPlay('2026-12-01T20:00:00Z'), clientEventId: 'half', canonicalKey: 'movie:tmdb:603', mediaType: 'movie' as const, status: 'in_progress' as const, progressPct: 45 };
+    await lib.recordEvents([halfWatched]);
+
+    // Tapped twice in a row: either undo leaves the film half watched.
+    const [first, second] = [await lib.markWatchedWithUndo(ids), await lib.markWatchedWithUndo(ids)];
+    expect(await shown()).toEqual(['completed', 1, 100]);
+    await second();
+    expect(await shown()).toEqual(['in_progress', 0, 45]);
+    await first();
+    expect(await shown()).toEqual(['in_progress', 0, 45]);
+    expect(await live()).toEqual(['netflix']);
+
+    // An older play, a watchlist choice and a rating all survive.
+    await lib.markWatched(ids, '2027-01-01T20:00:00Z', 'plex');
+    await (await lib.markWatchedWithUndo(ids))();
+    expect(await shown()).toEqual(['completed', 1, 100]);
+    await lib.setStatus({ mediaType: 'movie', tmdbId: 604 }, 'plan_to_watch');
+    const undo = await lib.markWatchedWithUndo({ mediaType: 'movie', tmdbId: 604 });
+    await lib.update('movie:tmdb:604', { userRating: 7 });
+    await undo();
+    expect(await store.get('canonical_media_state', 'movie:tmdb:604')).toMatchObject({ status: 'plan_to_watch', playCount: 0, userRating: 7 });
+
+    // Nothing was added next to a play from another source a moment ago, so nothing is taken back.
+    await lib.markWatched({ mediaType: 'movie', tmdbId: 605 }, new Date().toISOString(), 'plex');
+    await (await lib.markWatchedWithUndo({ mediaType: 'movie', tmdbId: 605 }))();
+    expect(await store.get('canonical_media_state', 'movie:tmdb:605')).toMatchObject({ status: 'completed', playCount: 1 });
+  });
+
   it('rating an unwatched title creates its row without pinning it unwatched', async () => {
     const { store, lib } = await fresh();
     await lib.update('movie:tmdb:27205', { userRating: 7 });

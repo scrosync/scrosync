@@ -4,6 +4,8 @@ import { canonicalKey, scrobbleEventId, uuid, type Ids } from './ids';
 import { deriveState, isDuplicatePlay } from './aggregate';
 
 const nowIso = () => new Date().toISOString();
+/** Now, but always later than the given stamps: an edit must win over the row it was made on. */
+const after = (...stamps: (string | null | undefined)[]) => new Date(Math.max(Date.now(), ...stamps.map((s) => (s ? Date.parse(s) + 1 : 0)))).toISOString();
 
 /** User-facing actions. Each one is a local, offline write that the outbox pushes later. */
 export class Library {
@@ -64,6 +66,26 @@ export class Library {
       updatedAt: nowIso(),
     }]);
     return key;
+  }
+
+  /** Marks watched for a button that offers Undo: the returned call takes back only that play and restores the state before it. */
+  async markWatchedWithUndo(ids: Ids & { title?: string | null }): Promise<() => Promise<void>> {
+    const at = nowIso();
+    const key = canonicalKey(ids);
+    if (!key) return async () => undefined;
+    const before = await this.store.get('canonical_media_state', key);
+    await this.markWatched(ids, at);
+    return async () => {
+      const play = await this.store.get('watch_events', scrobbleEventId('manual', key, at));
+      if (!play || play.deleted) return; // dropped as a repeat of another play, or already undone
+      const now = nowIso();
+      await this.store.write('watch_events', [{ ...play, deleted: true, updatedAt: after(play.updatedAt) }]);
+      const left = deriveState(key, await this.store.eventsFor(key), now);
+      // When the play count differs from before, another tap or a sync changed the plays: go by the ones that are left.
+      const { status, playCount, maxProgressPct } = before?.playCount === left.playCount ? before : left;
+      const cur = (await this.store.get('canonical_media_state', key))!;
+      await this.store.write('canonical_media_state', [{ ...cur, status, playCount, maxProgressPct, manualOverrideAt: after(cur.manualOverrideAt, play.watchedAt) }]);
+    };
   }
 
   /** Removes the item's plays and pins it unwatched; the manual override beats older automated reports. */
