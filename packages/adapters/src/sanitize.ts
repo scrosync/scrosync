@@ -130,7 +130,7 @@ function redact(value: unknown, ctx: Ctx, key = '', above: Above = null): unknow
       ]),
     );
   }
-  return typeof value === 'string' ? redactString(value, ctx) : value;
+  return typeof value === 'string' ? redactString(value, ctx, key, above) : value;
 }
 
 function redactField(key: string, value: unknown, ctx: Ctx, above: Above = null): unknown {
@@ -152,10 +152,10 @@ function redactField(key: string, value: unknown, ctx: Ctx, above: Above = null)
   return redact(value, ctx, key, PERSON_KEY.test(key) ? 'person' : CONTENT_KEY.test(key) ? null : above);
 }
 
-function redactString(s: string, ctx: Ctx): string {
+function redactString(s: string, ctx: Ctx, key = '', above: Above = null): string {
   if (/^\s*[[{]/.test(s)) {
     try {
-      return JSON.stringify(redact(JSON.parse(s), ctx)); // JSON in a string, such as GraphQL variables in a URL
+      return JSON.stringify(redact(JSON.parse(s), ctx, key, above)); // JSON in a string, such as GraphQL variables in a URL
     } catch {
       // Only looks like JSON.
     }

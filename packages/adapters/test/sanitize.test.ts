@@ -135,6 +135,7 @@ it('redacts people under short keys, ids used as keys, places, cards, IPv6 and J
     clean({
       me: { name: 'Alice', screenName: 'al' },
       profiles: { 'QX7PROFILE42': { name: 'Alice', profileId: 'QX7PROFILE42' } },
+      profile: { settings: '{"name":"Alice"}' },
       place: { latitude: 12.3, longitude: 76.6 },
       payment: { cardholder: 'Alice Doe', last4: '4242' },
       seenFrom: '2001:db8:0:1:2:3:4:5 and 2001:db8::7 at 12:30:45',
@@ -144,6 +145,7 @@ it('redacts people under short keys, ids used as keys, places, cards, IPv6 and J
   ).toEqual({
     me: { name: '[PII]', screenName: '[PII]' },
     profiles: { '[ID-1]': { name: '[PII]', profileId: '[ID-1]' } },
+    profile: { settings: '{"name":"[PII]"}' },
     place: { latitude: '[PII]', longitude: '[PII]' },
     payment: { cardholder: '[PII]', last4: '[PII]' },
     seenFrom: '[IP] and [IP] at 12:30:45',
