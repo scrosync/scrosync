@@ -1,5 +1,6 @@
 import { build } from 'esbuild';
 import { mkdirSync, writeFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 
 /** One self-contained ES2022 IIFE (global ScroSyncAdapters) with every dependency inlined. */
 export function bundle({ entry = 'src/entry.ts', outfile = 'dist/adapters.iife.js', write = true } = {}) {
@@ -18,7 +19,7 @@ export function bundle({ entry = 'src/entry.ts', outfile = 'dist/adapters.iife.j
   });
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (fileURLToPath(import.meta.url) === process.argv[1]) {
   const result = await bundle({ write: false });
   if (result.errors.length) process.exit(1);
   const code = result.outputFiles[0].text;

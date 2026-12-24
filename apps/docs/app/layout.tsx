@@ -3,7 +3,7 @@ import './global.css';
 
 export const metadata = {
   // Absolute links for share images; set NEXT_PUBLIC_DOCS_ORIGIN to the public origin, e.g. https://docs.example.com
-  metadataBase: new URL(process.env.NEXT_PUBLIC_DOCS_ORIGIN ?? 'http://localhost:3000'),
+  metadataBase: new URL(process.env.NEXT_PUBLIC_DOCS_ORIGIN || 'http://localhost:3000'),
   title: {
     default: 'ScroSync Docs',
     template: '%s · ScroSync Docs',
