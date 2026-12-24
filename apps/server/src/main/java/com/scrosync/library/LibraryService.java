@@ -6,6 +6,7 @@ import com.scrosync.catalog.MetadataService.Metadata;
 import com.scrosync.sync.CanonicalKeys;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
+import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -126,7 +127,9 @@ public class LibraryService {
         return Optional.of(keys.stream().filter(k -> kind(CanonicalKeys.parse(k)).equals(kind)).toList());
     }
 
-    public Stats stats(UUID user, Integer year) {
+    /** year: a calendar year in the caller's zone; null for all time. */
+    public Stats stats(UUID user, Integer year, ZoneId zone) {
+        var from = year == null ? null : LocalDate.of(Math.clamp(year, 1, 9999), 1, 1);
         var rows = db.sql("""
                 SELECT COALESCE(e.provider, 'unknown') AS provider, count(*) AS plays,
                        count(*) FILTER (WHERE e.canonical_key LIKE 'movie:%') AS movies,
@@ -137,9 +140,10 @@ public class LibraryService {
                    AND m.tmdb_id::text = split_part(e.canonical_key, ':', 3)
                    AND m.media_type = CASE WHEN e.canonical_key LIKE 'movie:%' THEN 'movie' ELSE 'tv' END
                 WHERE e.user_id = :user AND NOT e.deleted AND e.status = 'completed'
-                  AND (CAST(:year AS int) IS NULL OR extract(year FROM e.watched_at) = :year)
+                  AND e.watched_at >= COALESCE(CAST(:from AS timestamptz), '-infinity')
+                  AND e.watched_at < COALESCE(CAST(:to AS timestamptz), 'infinity')
                 GROUP BY 1
-                """).param("user", user).param("year", year)
+                """).param("user", user).param("from", startOf(from, zone)).param("to", startOf(from == null ? null : from.plusYears(1), zone))
                 .query((rs, row) -> new ProviderRow(rs.getString("provider"), rs.getLong("plays"),
                         rs.getLong("movies"), rs.getLong("minutes"))).list();
         Map<String, ProviderStats> byProvider = new LinkedHashMap<>();
@@ -151,6 +155,10 @@ public class LibraryService {
             minutes += r.minutes();
         }
         return new Stats(plays, movies, plays - movies, minutes, byProvider);
+    }
+
+    private static OffsetDateTime startOf(LocalDate day, ZoneId zone) {
+        return day == null ? null : day.atStartOfDay(zone).toOffsetDateTime();
     }
 
     /** The titles behind these keys, in the same order. */

@@ -17,7 +17,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
-/** tz: the caller's IANA zone, which decides what "today" (aired / upcoming) means. */
+/** tz: the caller's IANA zone, which decides what "today" (aired / upcoming) and a year of stats mean. */
 @RestController
 @RequestMapping("/api/v1/library")
 class LibraryController {
@@ -42,8 +42,9 @@ class LibraryController {
     }
 
     @GetMapping("/stats")
-    Stats stats(@AuthenticationPrincipal Jwt jwt, @RequestParam(required = false) Integer year) {
-        return library.stats(hybridUser(jwt), year);
+    Stats stats(@AuthenticationPrincipal Jwt jwt, @RequestParam(defaultValue = "UTC") String tz,
+                @RequestParam(required = false) Integer year) {
+        return library.stats(hybridUser(jwt), year, zone(tz));
     }
 
     private UUID hybridUser(Jwt jwt) {
@@ -53,8 +54,12 @@ class LibraryController {
     }
 
     private static LocalDate today(String tz) {
+        return LocalDate.now(zone(tz));
+    }
+
+    private static ZoneId zone(String tz) {
         try {
-            return LocalDate.now(ZoneId.of(tz));
+            return ZoneId.of(tz);
         } catch (RuntimeException e) {
             throw new ApiException(HttpStatus.BAD_REQUEST, "INVALID_TIMEZONE");
         }
