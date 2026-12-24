@@ -300,11 +300,13 @@ public class ScrobbleService {
     private static boolean unwatchedSince(Scrobble s, Stored stored) {
         var state = stored.state();
         if (state == null || state.manualOverrideAt() == null) return false;
-        // Watchlisted and dropped titles, and a mark undone right away, carry an override too, but older plays are still history.
-        boolean removed = stored.events().stream().anyMatch(e -> e.deleted() && (state.status() == null || "completed".equals(e.status()))
-                && !("manual".equals(e.source()) && e.at().isAfter(state.manualOverrideAt().minusMinutes(1))));
         // Unknown precision holds no time for this item (now, or that of the whole show); only Stremio dates its films.
         boolean dated = s.precision().equals("exact") || (s.source().equals("stremio") && s.key().startsWith("movie:"));
+        // Watchlisted and dropped titles, and a mark undone right away, carry an override too, but older plays are still
+        // history. Only the report of the undone mark itself, from a tracker that got it before the undo, stays away.
+        boolean removed = stored.events().stream().anyMatch(e -> e.deleted() && (state.status() == null || "completed".equals(e.status()))
+                && !("manual".equals(e.source()) && e.at().isAfter(state.manualOverrideAt().minusMinutes(1))
+                        && (!dated || s.at().isBefore(e.at().minus(DEDUPE_WINDOW)))));
         return removed && (!dated || !s.at().isAfter(state.manualOverrideAt()));
     }
 

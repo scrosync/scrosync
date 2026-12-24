@@ -141,13 +141,16 @@ class ImportTest extends ApiTest {
         scrobbles.watchlist(user, "movie:tmdb:1", true);
         scrobbles.watchlist(user, "movie:tmdb:1", false);
         // Marked by mistake, then Undo in the app: the play is removed and the title pinned.
+        var marked = OffsetDateTime.now();
         push(access, Map.of("deviceId", "phone", "watchEvents", List.of(Map.of("clientEventId", "oops", "canonicalKey", "movie:tmdb:2", "provider", "manual",
-                "status", "completed", "watchedAt", Instant.now().toString(), "updatedAt", Instant.now().toString()))));
+                "status", "completed", "watchedAt", marked.toString(), "updatedAt", marked.toString()))));
         unwatch(access, "movie:tmdb:2");
         // A play that was really there and removed.
         scrobbles.apply(user, List.of(play("trakt", "movie:tmdb:3", NOVEMBER)));
         unwatch(access, "movie:tmdb:3");
 
+        // A tracker that got the mark before the undo reports it back.
+        assertThat(scrobbles.apply(user, List.of(play("trakt", "movie:tmdb:2", marked))).getFirst().status()).isEqualTo("IGNORED_UNWATCHED");
         // Media servers get "unplayed" only for the last one, and only its old play stays away.
         assertThat(scrobbles.manuallyUnwatched(user)).containsOnlyKeys("movie:tmdb:3");
         var results = scrobbles.apply(user, List.of(play("trakt", "movie:tmdb:1", NOVEMBER), play("trakt", "movie:tmdb:2", NOVEMBER), play("trakt", "movie:tmdb:3", NOVEMBER)));
