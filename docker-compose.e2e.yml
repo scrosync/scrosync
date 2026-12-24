@@ -75,7 +75,7 @@ services:
       - "${E2E_MAILPIT_PORT:-18025}:8025"
 
   jellyfin:
-    image: jellyfin/jellyfin:latest
+    image: jellyfin/jellyfin:12.4
     environment:
       JELLYFIN_PublishedServerUrl: http://localhost:${E2E_JELLYFIN_PORT:-18096}
     ports:
