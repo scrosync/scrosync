@@ -107,14 +107,15 @@ public class ConnectionService {
     }
 
     /**
-     * Connections whose last run is older than the given interval, longest wait first. One that needs a new sign-in is
-     * tried once a day, in case the other service only refused it for a while.
+     * Connections that nobody runs and whose last run is older than the given interval, longest wait first. One that
+     * needs a new sign-in is tried once a day, in case the other service only refused it for a while.
      */
     public List<Due> dueForSync(long staleSeconds) {
         return db.sql("""
                 SELECT user_id, id FROM external_connections
-                WHERE last_attempt_at IS NULL OR last_attempt_at <= now() - GREATEST(make_interval(secs => :seconds),
-                    CASE WHEN status = 'NEEDS_REAUTH' THEN interval '1 day' END)
+                WHERE (claimed_until IS NULL OR claimed_until < now())
+                  AND (last_attempt_at IS NULL OR last_attempt_at <= now() - GREATEST(make_interval(secs => :seconds),
+                    CASE WHEN status = 'NEEDS_REAUTH' THEN interval '1 day' END))
                 ORDER BY last_attempt_at NULLS FIRST
                 """).param("seconds", staleSeconds)
                 .query((rs, row) -> new Due(rs.getObject("user_id", UUID.class), rs.getObject("id", UUID.class))).list();

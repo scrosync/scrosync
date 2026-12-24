@@ -15,6 +15,7 @@ import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.ApplicationContext;
 
 /** How connector runs are scheduled, kept apart from each other and ended, whatever the other service does. */
 class ConnectorSyncTest extends ApiTest {
@@ -24,6 +25,9 @@ class ConnectorSyncTest extends ApiTest {
 
     @Autowired
     DataSource dataSource;
+
+    @Autowired
+    ApplicationContext context;
 
     /** The scheduler takes every connection in the database, so other tests' connections must be gone. */
     @BeforeEach
@@ -214,5 +218,42 @@ class ConnectorSyncTest extends ApiTest {
         assertThat(db.sql("SELECT id FROM " + schema + ".external_connections WHERE type = 'TRAKT'").query(UUID.class).list()).containsExactly(newer);
         assertThat(db.sql("SELECT connection_id || ' ' || canonical_key || ' ' || action FROM " + schema + ".media_server_pushes ORDER BY 1").query(String.class).list())
                 .containsExactly(newer + " movie:tmdb:1 WATCHED", newer + " show:tmdb:3:s1:e1 PROGRESS");
+    }
+
+    @Test
+    void aConnectionClaimedElsewhereDoesNotTakeTheUsersTurn() throws Exception {
+        String access = accessToken();
+        UpstreamStub.route("GET /free/Items", ONE_MOVIE);
+        String claimed = jellyfin(access, "/claimed"), free = jellyfin(access, "/free");
+        db.sql("UPDATE external_connections SET last_attempt_at = now() - interval '1 hour'").update();
+        db.sql("UPDATE external_connections SET last_attempt_at = now() - interval '2 hours', claimed_until = now() + interval '1 minute' WHERE id = CAST(:id AS uuid)")
+                .param("id", claimed).update();
+        scheduler.syncDueConnections();
+        await("the free connection synced", () -> "OK".equals(row(free).get("status")));
+    }
+
+    @Test
+    void stoppingTheServerReleasesARunningConnection() throws Exception {
+        var started = new CountDownLatch(1);
+        var release = new CountDownLatch(1);
+        UpstreamStub.ROUTES.put("GET /hanging/Items", (q, b) -> {
+            started.countDown();
+            try {
+                release.await();
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+            return ONE_MOVIE;
+        });
+        String id = jellyfin(accessToken(), "/hanging");
+        // A scheduler of its own: the shared one must go on for the other tests.
+        var own = context.getAutowireCapableBeanFactory().createBean(IntegrationSyncScheduler.class);
+        own.syncDueConnections();
+        started.await();
+        Thread.sleep(1500); // the pool checks a database connection only after it was idle for a while
+        context.getAutowireCapableBeanFactory().destroyBean(own);
+        release.countDown();
+        assertThat(row(id).get("status")).isEqualTo("ERROR");
+        assertThat(row(id).get("claimed_until")).isNull();
     }
 }

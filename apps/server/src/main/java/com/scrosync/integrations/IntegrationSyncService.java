@@ -66,6 +66,7 @@ public class IntegrationSyncService {
             return new SyncReport(0, 0, 0, "NEEDS_REAUTH");
         } catch (Throwable e) {
             // Whatever went wrong, even running out of memory: release the claim, or nobody can sync this again.
+            Thread.interrupted(); // set when the server stops, and an interrupted thread cannot use the database
             connections.finish(c.id(), "ERROR");
             if (e instanceof RestClientException) throw new ApiException(HttpStatus.BAD_GATEWAY, "UPSTREAM_ERROR");
             throw e;
