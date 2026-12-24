@@ -133,6 +133,9 @@ You → Import and export, on the device:
   already cover many Asian dramas live.
 - ScroSync JSON (round trip of the local library; damaged rows are left out and counted)
 
+Undated plays only fill gaps: an IMDb rating, `watched.csv` or a drama without dates adds a play only when the title
+has none, and a play with a date from another file replaces it.
+
 Titles are matched with the same resolver as streaming services; weak matches go to the Match Review inbox.
 `GET /api/v1/export/json` returns the server copy (Hybrid mode only).
 

@@ -1,5 +1,6 @@
 import type { SvodItem } from '@scrosync/adapters';
 import { svodEventId, type Library, type LocalStore, type MediaState, type WatchEvent } from '@scrosync/core';
+import type { ImportSource } from './importers';
 import { titleKey, type Candidate, type Resolution, type Resolver } from './resolver';
 
 /** One Match Review inbox entry per provider title, holding every unresolved play of it. */
@@ -13,6 +14,23 @@ export interface ReviewEntry {
 }
 
 export const reviewKey = (i: SvodItem) => `${titleKey(i).provider}|${titleKey(i).providerItemId}`;
+
+/** Sources that are files. Their undated plays only say "watched at some time". */
+const FILES = new Set<string | null | undefined>(['trakt', 'letterboxd', 'imdb', 'mydramalist'] satisfies ImportSource[]);
+
+/** Undated plays from files only fill gaps: one is left out when its title has a play or the user removed it, and makes way for a dated one. */
+export async function fillGaps(store: LocalStore, events: WatchEvent[]): Promise<WatchEvent[]> {
+  const out: WatchEvent[] = [];
+  for (const e of events) {
+    const others = e.canonicalKey && FILES.has(e.provider) ? (await store.eventsFor(e.canonicalKey)).filter((o) => o.clientEventId !== e.clientEventId) : [];
+    const undated = others.filter((o) => FILES.has(o.provider) && o.timestampPrecision === 'unknown');
+    if (e.timestampPrecision !== 'unknown') {
+      await store.write('watch_events', undated.filter((o) => !o.deleted).map((o) => ({ ...o, deleted: true, updatedAt: store.now(o.updatedAt) })));
+    } else if (others.some((o) => !o.deleted && o.status === 'completed') || undated.some((o) => o.deleted && o.provider === e.provider)) continue;
+    out.push(e);
+  }
+  return out;
+}
 
 /**
  * Writes resolved adapter output into the local store (and so the outbox). Every play becomes a watch event, keyed or
@@ -46,7 +64,7 @@ export async function ingest(library: Library, store: LocalStore, results: Resol
       updatedAt: now,
     });
   }
-  const recorded = await library.recordEvents(events);
+  const recorded = await library.recordEvents(await fillGaps(store, events));
   // After the plays, so a title watched in this same batch never turns back into plan_to_watch.
   let watchlisted = 0;
   for (const r of results) {

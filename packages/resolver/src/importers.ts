@@ -14,7 +14,7 @@ import {
   type WatchEvent,
 } from '@scrosync/core';
 import { parseCsv } from './csv';
-import { ingest } from './ingest';
+import { fillGaps, ingest } from './ingest';
 import type { Resolver } from './resolver';
 
 export type ImportSource = 'trakt' | 'letterboxd' | 'imdb' | 'mydramalist';
@@ -101,7 +101,9 @@ export function parseLetterboxd(fileName: string, text: string): ImportRow[] {
     const title = r['Name']?.trim();
     const at = iso(r['Watched Date'] || r['Date']);
     if (!title || !at) continue;
-    const base = { mediaType: 'movie' as const, title, year: int(r['Year']), ref: r['Letterboxd URI'] || `${title}|${r['Year']}`, at, precision: 'day_only' as const };
+    // Only the diary says when a film was watched; the date in watched.csv is when it was logged.
+    const precision: Precision = kind === 'play' && !r['Watched Date'] ? 'unknown' : 'day_only';
+    const base = { mediaType: 'movie' as const, title, year: int(r['Year']), ref: r['Letterboxd URI'] || `${title}|${r['Year']}`, at, precision };
     const stars = r['Rating'] ? Number(r['Rating']) : NaN;
     if (kind === 'play') rows.push({ ...base, kind: 'play' });
     if (kind === 'watchlist') rows.push({ ...base, kind: 'watchlist' });
@@ -270,7 +272,7 @@ export async function applyImport(
       deleted: false,
       updatedAt: now,
     }));
-  report.plays += await library.recordEvents(events);
+  report.plays += await library.recordEvents(await fillGaps(store, events));
   for (const { row, key } of keyed) {
     if (row.kind === 'rating' && row.rating != null) {
       await library.update(key, { userRating: Math.min(10, Math.max(1, row.rating)) });

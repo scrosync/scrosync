@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Library, LocalStore } from '@scrosync/core';
 import { nodeDriver } from '../../core/test/nodeDriver';
 import { Resolver, applyImport, exportScroSync, importScroSync, parseCsv, parseImdb, parseImportFile, parseLetterboxd, parseMyDramaList, parseTrakt, type SearchHit, type TmdbSource } from '../src';
@@ -152,6 +152,40 @@ describe('applying imports', () => {
     expect(await store.get('canonical_media_state', 'show:tmdb:900:s1:e1')).toMatchObject({ status: 'completed' });
     expect((await store.get('canonical_media_state', 'show:tmdb:900:s1:e16'))?.status).toBe('completed');
     expect(await store.get('canonical_media_state', 'movie:tmdb:500')).toMatchObject({ status: 'plan_to_watch' });
+  });
+
+  describe('undated plays only fill gaps', () => {
+    afterEach(() => void vi.useRealTimers());
+    const LB_WATCHED = 'Date,Name,Year,Letterboxd URI\n2026-11-09,"Amélie",2001,https://boxd.it/f1\n2026-11-09,"Parasite",2019,https://boxd.it/p1\n';
+    const live = async (store: LocalStore, key: string) => (await store.eventsFor(key)).filter((e) => !e.deleted);
+
+    it('an IMDb rating adds no second play', async () => {
+      const { store, library } = await fresh();
+      await library.markWatched({ mediaType: 'movie', tmdbId: 603 }, '2026-10-01T20:00:00Z');
+      await applyImport(library, store, 'imdb', parseImdb(IMDB), { resolver: resolver(), timeZone: 'UTC', findImdb: async (id) => (id === 'tt0133093' ? 603 : null) });
+      expect(await store.get('canonical_media_state', 'movie:tmdb:603')).toMatchObject({ userRating: 10, playCount: 1 });
+      expect(await live(store, 'movie:tmdb:603')).toHaveLength(1);
+    });
+
+    it.each([['diary.csv', 'watched.csv'], ['watched.csv', 'diary.csv']])('Letterboxd %s then %s counts one viewing once, on its diary date', async (...files) => {
+      const { store, library } = await fresh();
+      const text: Record<string, string> = { 'diary.csv': LB_DIARY, 'watched.csv': LB_WATCHED };
+      for (const f of [...files, ...files]) await applyImport(library, store, 'letterboxd', parseLetterboxd(f, text[f]!), { resolver: resolver(), timeZone: 'UTC' });
+      expect((await live(store, 'movie:tmdb:194')).map((e) => [e.watchedAt, e.timestampPrecision])).toEqual([['2026-11-05T00:00:00.000Z', 'day_only']]);
+      expect((await store.get('canonical_media_state', 'movie:tmdb:194'))?.playCount).toBe(1);
+    });
+
+    it('undated dramas are not added again by a later import, even after the user removed them', async () => {
+      vi.useFakeTimers({ toFake: ['Date'], now: Date.parse('2026-12-01T12:00:00Z') });
+      const { store, library } = await fresh();
+      const r = new Resolver({ l1: { get: async () => undefined, put: async () => undefined }, l3: { search: async (title) => [{ tmdbId: 900, mediaType: 'series', title, year: 2016 }], details: async () => ({ imdbId: null, tvdbId: null, episodes: [] }) } });
+      const run = () => applyImport(library, store, 'mydramalist', parseMyDramaList('Title,Status,Episodes watched,Total episodes,Show type,Rating,Started on,Ended on\nGoblin,Watching,2,16,Drama,,,\n'), { resolver: r, timeZone: 'UTC' });
+      await run();
+      await library.markUnwatched('show:tmdb:900:s1:e2');
+      vi.setSystemTime(Date.parse('2026-12-08T12:00:00Z'));
+      expect((await run()).plays).toBe(0);
+      expect((await store.all('watch_events')).filter((e) => !e.deleted).map((e) => e.canonicalKey)).toEqual(['show:tmdb:900:s1:e1']);
+    });
   });
 
   it('ScroSync backup round-trips into another device', async () => {
