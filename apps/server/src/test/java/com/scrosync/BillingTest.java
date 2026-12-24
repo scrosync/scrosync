@@ -289,6 +289,21 @@ class BillingTest extends ApiTest {
     }
 
     @Test
+    void aDeclinedCardChangesNothing() throws Exception {
+        var user = new Buyer();
+        DodoTime now = DodoTime.now();
+        user.dodo("subscription.failed", user.subscription("declined", "pdt_monthly", now.plusMonths(1)), now);
+        var pending = user.subscription("pending", "pdt_monthly", now.plusMonths(1));
+        pending.put("status", "pending");
+        user.dodo("subscription.updated", pending, now);
+        assertThat(user.status().get("state").asString()).isEqualTo("TRIALING");
+
+        user.dodo("subscription.active", user.subscription("paid", "pdt_annual", now.plusMonths(12)), now.plusSeconds(1));
+        user.dodo("subscription.failed", user.subscription("declined2", "pdt_monthly", now.plusMonths(1)), now.plusSeconds(2));
+        assertThat(user.status().get("state").asString()).isEqualTo("ACTIVE");
+    }
+
+    @Test
     void manyCheckoutsAtOnceDoNotExhaustTheDatabasePool() throws Exception {
         var user = new Buyer();
         try (var pool = Executors.newFixedThreadPool(30)) {

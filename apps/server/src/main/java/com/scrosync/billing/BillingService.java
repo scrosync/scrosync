@@ -253,7 +253,7 @@ public class BillingService {
                 return new SubscriptionState("on_hold", nextBilling, false);
             case "subscription.paused":
                 return new SubscriptionState("paused", nextBilling, false);
-            case "subscription.failed", "subscription.expired":
+            case "subscription.expired":
                 return new SubscriptionState("expired", eventAt, false);
             case "subscription.cancelled":
                 if (cancelNext && nextBilling != null && nextBilling.isAfter(eventAt)) {
@@ -263,6 +263,7 @@ public class BillingService {
             case "subscription.updated":
                 return mapRawSubscriptionStatus(rawStatus, nextBilling, pastDueEnd, cancelNext, eventAt);
             default:
+                // Includes subscription.failed: the first payment did not go through, so nothing started or ended.
                 return null;
         }
     }
@@ -281,7 +282,9 @@ public class BillingService {
                 }
                 yield new SubscriptionState("cancelled", eventAt, false);
             }
-            default -> new SubscriptionState("expired", eventAt, false);
+            case "expired" -> new SubscriptionState("expired", eventAt, false);
+            // pending and failed: the subscription never started.
+            default -> null;
         };
     }
 
