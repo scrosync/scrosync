@@ -12,3 +12,11 @@ msgstr ""
 msgctxt "#32002"
 msgid "Scrobble token"
 msgstr ""
+
+msgctxt "#32003"
+msgid "The server URL uses http, so others on the way can read your token. Use https."
+msgstr ""
+
+msgctxt "#32004"
+msgid "Plays are not saved: the server URL redirects. Set the address it leads to."
+msgstr ""
