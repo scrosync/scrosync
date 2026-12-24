@@ -36,11 +36,22 @@ describe('read-only fetch guard', () => {
     await expect(g('/graphql', { method: 'POST', body: history, headers: { 'User-Agent': 'Mozilla/5.0 spoof' } })).rejects.toBeInstanceOf(SecurityViolationError);
     await expect(g('/graphql', { method: 'POST', body: history, headers: { Cookie: 'a=b' } })).rejects.toBeInstanceOf(SecurityViolationError);
     const max = guardedFetch(gql, unlimited, 'https://play.max.com', fetch);
-    await expect(max('/graphql', { method: 'POST', body: JSON.stringify({ query: 'mutation { removeFromHistory(id: 1) }' }) })).rejects.toBeInstanceOf(SecurityViolationError);
-    await expect(max('/graphql', { method: 'POST', body: JSON.stringify({ query: 'query Q { a } mutation M { b }' }) })).rejects.toBeInstanceOf(SecurityViolationError);
+    const send = (query: string) => max('/graphql', { method: 'POST', body: JSON.stringify({ query }) });
+    for (const query of [
+      'mutation { removeFromHistory(id: 1) }',
+      'query Q { a } mutation M { b }',
+      'query Q { a } mutation M($id: ID!) { b(id: $id) }',
+      'fragment F on T { a { b } } mutation M($id: ID!) { c(id: $id) }',
+      'query Q { a(x: "{") } mutation M($id: ID!) { b }',
+      'query Q { a # {\r} mutation M($id: ID!) { b }',
+      'query Q { a(x: """one " two""") } mutation M($id: ID!) { b }',
+    ]) {
+      await expect(send(query), query).rejects.toBeInstanceOf(SecurityViolationError);
+    }
     expect(calls).toHaveLength(0);
-    await max('/graphql', { method: 'POST', body: JSON.stringify({ query: '# history\nquery History { continueWatching { id } }' }) });
-    expect(calls).toHaveLength(1);
+    await send('# history, no mutation\nquery History($q: String = "mutation {") { continueWatching { id mutation } }');
+    await send('fragment F on T { a { b } } query Q { c { ...F } }');
+    expect(calls).toHaveLength(2);
   });
 
   it('sends allowed reads in-origin with the page credentials', async () => {

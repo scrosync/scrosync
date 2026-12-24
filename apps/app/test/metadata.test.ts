@@ -135,3 +135,20 @@ it('keeps the good copy when TMDB fails, here and on the server', async () => {
   tmdb = () => 503;
   expect(await run(refreshMetadata(s, 'movie:tmdb:9', 'movie', 9))).toMatchObject({ title: 'Poor copy' });
 });
+
+it('shows a TVmaze summary as plain text', async () => {
+  device.keychain.delete('secret.tmdbToken');
+  wikidata = {
+    query: { search: [{ title: 'Q1' }] },
+    entities: { Q1: { claims: { P8600: [{ mainsnak: { datavalue: { value: '5' } } }] } } },
+  };
+  const others = server.intercept!;
+  let summary = '';
+  server.intercept = (url, init) => (url.startsWith('https://api.tvmaze.com/shows/5?') ? new Response(JSON.stringify({ id: 5, summary })) : others(url, init));
+  const overview = async (html: string) => {
+    summary = html;
+    return (await run(fetchTitleDetails(1, 'tv'))).overview;
+  };
+  expect(await overview('<p><b>Show</b> &amp; &quot;tell&quot;, it&#39;s on.</p>')).toBe('Show & "tell", it\'s on.');
+  expect(await overview('Write &amp;quot; for a quote <img src=x')).toBe('Write &quot; for a quote');
+});

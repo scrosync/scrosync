@@ -127,14 +127,14 @@ function field(entity: Json, group: string, lang: string): string | null {
   return firstNonNull(text(entity?.[group]?.[lang], 'value'), firstNonNull(text(entity?.[group]?.en, 'value'), text(entity?.[group]?.mul, 'value')));
 }
 
+const CHARACTERS: Record<string, string> = { '&amp;': '&', '&quot;': '"', '&#39;': "'" };
+
 function plain(html: string | null): string | null {
   if (!html) return null;
-  const s = html
-    .replace(/<[^>]+>/g, '')
-    .replace(/&amp;/g, '&')
-    .replace(/&quot;/g, '"')
-    .replace(/&#39;/g, "'")
-    .trim();
+  // Each part after a "<" starts with the rest of a tag, up to its ">" if it has one.
+  const words = html.split('<').map((part, i) => (i === 0 ? part : part.split('>').slice(1).join('>'))).join('');
+  // In one pass, so that "&amp;quot;" stays the "&quot;" it stands for.
+  const s = words.replace(/&(?:amp|quot|#39);/g, (c) => CHARACTERS[c]!).trim();
   return s || null;
 }
 
