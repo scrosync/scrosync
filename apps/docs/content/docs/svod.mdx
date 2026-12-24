@@ -22,7 +22,7 @@ zero-retry circuit breaker. Results are matched to TMDB/IMDb by `packages/resolv
 | --- | --- | --- |
 | Netflix, Prime Video | Full history with times | No: every entry counts as watched |
 | Crunchyroll | Full history with times | Yes |
-| YouTube | The History page, by day, without Shorts | Yes |
+| YouTube | The History page, by day, without Shorts. YouTube must be set to English | Yes |
 | JioHotstar, Apple TV+ | From the day you connect | Yes |
 
 A service syncs every 6 to 12 hours while ScroSync is open, or when you tap Sync now. A long history, or
@@ -41,7 +41,7 @@ their real pages.
 | JioHotstar | Tier 2: Continue Watching tray (`CWTrayWidget` via `/api/internal/bff/v2/pages/…/widgets/…`), headers built in-page from the site's own cookies (`sessionUserUP`, `userCountryCode`); exact last-watched times from the cards; live, sport and clips ignored. The profile picker counts as no active profile | **Yes** (2026-12-13) — `jiohotstar.json` (three days, captured shape, synthetic values); live run on desktop: 1 request, 7 items, no drift. |
 | Disney+ | Tier 2: Continue Watching rail diff; live, sport and extras ignored | **No** — `disneyplus.synthetic.json`; endpoint is a placeholder. In India `disneyplus.com` redirects to JioHotstar, so it could not be captured there; use JioHotstar. |
 | Crunchyroll | Tier 1: watch history; one in-page token mint (`/auth/v1/token`, `grant_type=etp_rt_cookie` with the page's own `device_id` cookie and `device_type=ScroSync`), then `/content/v2/{account}/watch-history` pages (100 per page) following the page's opaque cursor. The checkpoint stores only that cursor. The displayed episode number is used as an absolute number in season 1 or when it runs ahead of the in-season position; otherwise the resolver matches by episode title. Entries whose title left the catalog are skipped. The page exposes no profile id, so profiles of one account share a checkpoint | **Yes** (2026-12-13) — `crunchyroll.json` (captured shape, synthetic values); live incremental run on desktop: 2 requests, 99 items, no drift. |
-| YouTube | Reads `ytInitialData` already on the History page (`lockupViewModel` tiles, zero requests); Shorts (≤ 60 s) and previews (< 15 %) dropped; day precision from section headers | **Yes** (2026-12-13) — `youtube.json` (captured shape, synthetic values); live run on desktop: 0 requests, 16 items. |
+| YouTube | Reads `ytInitialData` already on the History page (`lockupViewModel` tiles, zero requests); Shorts (≤ 60 s) and previews (< 15 %) dropped; day precision from the English section headers, in the browser's own time zone. A header it cannot read pauses the run | **Yes** (2026-12-13) — `youtube.json` (captured shape, synthetic values); live run on desktop: 0 requests, 16 items. |
 | Apple TV+ | Tier 2: Up Next shelf (`/api/uts/v3/shelves/uts.col.ChannelUpNext…`) with the page's own MusicKit developer and user tokens; exact last-played time and progress from each item's play event | **Yes** (2026-12-13) — `appletv.json` (captured shape, synthetic values); live run on desktop: 1 request, 7 items, no drift. The run waits up to 5 s for MusicKit to finish signing in. |
 | SonyLIV, ZEE5, Max | Generic Tier 2 rail adapter | **No** — no fixture; endpoints are placeholders. A capture plus a mapper is needed before use. |
 

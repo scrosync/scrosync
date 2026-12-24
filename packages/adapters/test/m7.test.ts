@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import crunchyFixture from '../__fixtures__/crunchyroll.json';
 import appleFixture from '../__fixtures__/appletv.json';
 import ytFixture from '../__fixtures__/youtube.json';
@@ -59,6 +59,8 @@ describe('Crunchyroll (captured shape)', () => {
 
 describe('YouTube (captured shape)', () => {
   const now = new Date('2026-12-04T10:00:00Z'); // a Friday
+  beforeEach(() => void vi.stubEnv('TZ', 'UTC'));
+  afterEach(() => void vi.unstubAllEnvs());
 
   it('parses durations and English day headers', () => {
     expect([seconds('1:02:03'), seconds('0:45'), seconds('LIVE'), seconds(undefined)]).toEqual([3723, 45, null, null]);
@@ -70,6 +72,28 @@ describe('YouTube (captured shape)', () => {
     expect(sectionDay('Dec 25', now)?.toISOString().slice(0, 10)).toBe('2025-12-25');
     expect(sectionDay('28 Nov 2024', now)?.toISOString().slice(0, 10)).toBe('2024-11-28');
     expect(sectionDay('Heute', now)).toBeNull();
+  });
+
+  it('dates a header by the calendar of the browser, so every run of one day agrees', () => {
+    const today = (iso: string, header = 'Today') => sectionDay(header, new Date(iso))?.toISOString();
+    vi.stubEnv('TZ', 'America/Los_Angeles');
+    // Friday 10:00 and 20:00, then Saturday 09:00.
+    expect([today('2026-12-04T18:00:00Z'), today('2026-12-05T04:00:00Z'), today('2026-12-05T17:00:00Z', 'Yesterday')]).toEqual(Array(3).fill('2026-12-04T00:00:00.000Z'));
+    expect(today('2026-12-05T04:00:00Z', 'Thursday')).toBe('2026-12-03T00:00:00.000Z');
+    expect(today('2027-01-01T04:00:00Z', 'Dec 31')).toBe('2026-12-31T00:00:00.000Z');
+    expect(today('2027-01-01T04:00:00Z', 'Jan 1')).toBe('2026-01-01T00:00:00.000Z');
+    vi.stubEnv('TZ', 'Asia/Kolkata');
+    expect(today('2026-12-04T22:30:00Z')).toBe('2026-12-05T00:00:00.000Z');
+  });
+
+  it('pauses as drift instead of dating plays by a header it cannot read', async () => {
+    g.location = { pathname: '/feed/history' };
+    g.ytInitialData = JSON.parse(JSON.stringify(ytFixture.ytInitialData).replaceAll('"Today"', '"Heute"'));
+    let emitted = 0;
+    const r = await runAdapter(youtube, { ...base, origin: 'https://www.youtube.com', mode: 'incremental', now: () => now, fetch: (async () => json({})) as never, emit: (c) => void (emitted += c.length) });
+    expect(r.release.status).toBe('SCHEMA_DRIFT_PAUSED');
+    expect(emitted).toBe(0);
+    expect(JSON.stringify(r.drift)).not.toMatch(/Heute|Synthetic/);
   });
 
   it('drops Shorts (<= 60 s) and previews (< 15 %) and reads the page with zero requests', async () => {
