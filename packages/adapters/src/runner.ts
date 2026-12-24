@@ -98,7 +98,10 @@ export async function runAdapter(adapter: Adapter, opts: RunOptions): Promise<Ru
   let newest = base.lastWatchedAt ?? null;
   let buffer: SvodItem[] = [];
   let snapshot: RailSnapshot | null = null;
-  let cursor = { backfillCursor: base.backfillCursor ?? null, backfillDone: base.backfillDone };
+  // Incremental stops at the newest play it knows, a backfill at the end of history or where the gap it fills ends.
+  const cut = (opts.mode === 'incremental' ? base.lastWatchedAt : base.backfillUntil) ?? null;
+  let cursor: Pick<Checkpoint, 'backfillCursor' | 'backfillDone' | 'backfillUntil'> = { backfillCursor: base.backfillCursor, backfillDone: base.backfillDone, backfillUntil: base.backfillUntil };
+  let older: string | null = null;
   const flush = async () => {
     while (buffer.length) {
       const chunk = buffer.splice(0, CHUNK);
@@ -121,15 +124,15 @@ export async function runAdapter(adapter: Adapter, opts: RunOptions): Promise<Ru
   try {
     if (adapter.tier === 1) {
       for await (const { items: page, next } of adapter.history(ctx)) {
-        // Incremental: stop once a page reaches past the checkpoint (pages are newest first). The checkpoint's own
-        // timestamp is re-read because day_only rows share it; deterministic event ids make the overlap harmless.
-        const cut = opts.mode === 'incremental' ? base.lastWatchedAt : null;
+        // Stop once a page reaches past the cut (pages are newest first). The cut's own timestamp is re-read because
+        // day_only rows share it; deterministic event ids make the overlap harmless.
         const fresh = cut ? page.filter((i) => i.watchedAt >= cut) : page;
         accept(fresh);
         await flush();
-        if (opts.mode === 'backfill') cursor = { backfillCursor: next, backfillDone: next == null };
+        older = next;
         if (fresh.length < page.length) break;
       }
+      if (opts.mode === 'backfill') cursor = { backfillCursor: null, backfillDone: true, backfillUntil: null };
     } else {
       const diff = diffRails(opts.prevSnapshot ?? null, await adapter.rail(ctx), { provider: adapter.provider, profileHash: opts.profileHash, now, excludeKinds: config.excludeKinds ?? [] });
       accept(diff.items);
@@ -140,6 +143,8 @@ export async function runAdapter(adapter: Adapter, opts: RunOptions): Promise<Ru
     if (e instanceof BudgetExhausted) {
       event = { type: 'budget_exhausted' };
       await flush();
+      // Unread plays remain between here and the cut: the next sessions read them as a backfill.
+      if (older) cursor = { backfillCursor: older, backfillDone: false, backfillUntil: cut };
     } else if (e instanceof ProviderResponseError) {
       event = { type: e.kind, ...(e.retryAfterSec != null ? { retryAfterSec: e.retryAfterSec } : {}) };
       error = e.message;

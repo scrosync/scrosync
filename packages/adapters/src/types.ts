@@ -54,6 +54,8 @@ export const CheckpointSchema = z.object({
   /** Backfill resumes here next session (adapter-defined, e.g. a page number); null once history is exhausted. */
   backfillCursor: z.string().nullish(),
   backfillDone: z.boolean().default(false),
+  /** Set while a backfill fills a gap: plays older than this are already read. Unset reads to the end of history. */
+  backfillUntil: z.string().nullish(),
   strikes: z.number().int().min(0).default(0),
 });
 export type Checkpoint = z.infer<typeof CheckpointSchema>;
