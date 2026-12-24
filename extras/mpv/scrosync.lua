@@ -50,7 +50,7 @@ local function movie_title(base)
     local y = tonumber(year)
     if from > 1 and y >= 1900 and y <= latest and (not cut or from == stop + 1) then cut, stop = from, to end
   end
-  local title = cut and base:sub(1, cut - 1) or base:match('^(%S.-)%s+%d%d%d%d?[ipx]') or base
+  local title = cut and base:sub(1, cut - 1) or base:match('^(%S.-)[%s%-]+[%(%[]?%d%d%d%d?[ipx]') or base
   return (title:gsub('[%s%(%[%-]+$', ''))
 end
 
