@@ -10,6 +10,7 @@ const THROTTLE_MS = 60 * 60 * 1000;
 export function useAutoSvodSync(): void {
   const s = useServices();
   const running = useRef(false);
+  const again = useRef(false);
   const latest = useRef(s);
   useEffect(() => {
     latest.current = s;
@@ -19,7 +20,10 @@ export function useAutoSvodSync(): void {
   useEffect(() => {
     if (!signedIn) return;
     const pass = async () => {
-      if (running.current) return;
+      if (running.current) {
+        again.current = true; // for example: another account signed in while the pass of the earlier one ends
+        return;
+      }
       running.current = true;
       try {
         const cur = latest.current;
@@ -43,6 +47,10 @@ export function useAutoSvodSync(): void {
         }
       } finally {
         running.current = false;
+        if (again.current) {
+          again.current = false;
+          void pass();
+        }
       }
     };
     void pass();
