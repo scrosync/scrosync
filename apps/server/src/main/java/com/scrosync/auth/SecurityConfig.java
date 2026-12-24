@@ -9,10 +9,12 @@ import java.security.spec.PKCS8EncodedKeySpec;
 import java.security.spec.RSAPublicKeySpec;
 import com.nimbusds.jose.jwk.gen.RSAKeyGenerator;
 import com.nimbusds.jose.jwk.source.ImmutableJWKSet;
+import jakarta.servlet.http.HttpServletRequest;
 import java.util.List;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.http.HttpHeaders;
 import org.springframework.security.config.Customizer;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configurers.AbstractHttpConfigurer;
@@ -71,7 +73,14 @@ class SecurityConfig {
             config.setAllowCredentials(true);
             source.registerCorsConfiguration("/api/**", config);
         }
-        return source;
+        // A proxy may not forward the public port. Origin equal to Host is the same site whatever the port.
+        return request -> sameSite(request) ? null : source.getCorsConfiguration(request);
+    }
+
+    private static boolean sameSite(HttpServletRequest request) {
+        String origin = request.getHeader(HttpHeaders.ORIGIN);
+        String host = request.getHeader(HttpHeaders.HOST);
+        return origin != null && host != null && origin.replaceFirst("^https?://", "").equalsIgnoreCase(host);
     }
 
     /**

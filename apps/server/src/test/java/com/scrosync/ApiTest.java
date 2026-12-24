@@ -22,7 +22,9 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
 /** Real HTTP against a random port and a Testcontainers Postgres shared by all test classes. */
-@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
+@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
+        // The suite creates many accounts from one test IP in a few seconds.
+        properties = "scrosync.auth-rate-limit-per-minute=1000")
 @Import(TestcontainersConfig.class)
 abstract class ApiTest {
 
@@ -71,8 +73,6 @@ abstract class ApiTest {
         registry.add("scrosync.billing.iapkit.product-monthly", () -> "dev.scrosync.hosted.monthly");
         registry.add("scrosync.billing.iapkit.product-lifetime", () -> "dev.scrosync.hosted.lifetime");
         registry.add("scrosync.billing.iapkit.accept-sandbox", () -> "true");
-        // The suite creates many accounts from one test IP in a few seconds.
-        registry.add("scrosync.auth-rate-limit-per-minute", () -> "1000");
         // Disable the periodic connector worker during unit/integration tests.
         registry.add("scrosync.integrations.sync-interval-ms", () -> "3600000");
         registry.add("scrosync.integrations.sync-initial-delay-ms", () -> "3600000");

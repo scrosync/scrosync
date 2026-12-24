@@ -74,6 +74,9 @@ to add. Three rules:
 3. Allow request bodies of 10 MB, for webhooks with artwork.
 
 `SCROSYNC_TRUSTED_PROXIES=private_ranges` is safe only while port 8080 stays local. Do not open it to the internet.
+If a CDN such as Cloudflare connects to your server from public addresses, add its ranges, separated by spaces:
+`SCROSYNC_TRUSTED_PROXIES=private_ranges 198.51.100.0/24 2001:db8::/32`. Otherwise all your users share one sign-in rate
+limit.
 Do not use `docker-compose.hosted.yml` here: it turns on billing and locks accounts after 7 days.
 
 **Caddy**
@@ -192,6 +195,9 @@ SCROSYNC_JWT_KEY_B64=       # openssl genpkey -algorithm RSA -pkeyopt rsa_keygen
   `SCROSYNC_CORS_ALLOWED_ORIGINS=https://app.example.com` on the server and build the app with
   `EXPO_PUBLIC_SERVER_URL=https://api.example.com`. Both must share the same parent domain, or the browser drops the
   sign-in cookie.
+- The server believes `X-Forwarded-For` only from private addresses, which covers most platforms. If your load balancer
+  or CDN adds public addresses of its own to that header, list them in `SCROSYNC_TRUSTED_PROXIES`, separated by spaces.
+  Otherwise all your users share one sign-in rate limit and see *Too many tries*.
 - A platform that puts the server to sleep also stops the 15-minute sync with media servers and trackers.
 
 `docker-compose.hosted.yml` is for running the paid service. It has no web container, sets `SCROSYNC_HOSTED=true` and
@@ -212,7 +218,8 @@ repository, for each `v*` tag. Point `SCROSYNC_SERVER_IMAGE` and `SCROSYNC_WEB_I
   `SCROSYNC_KMS_PROVIDER=AWS` uses AWS KMS.
 - To change a `LOCAL` key, set `SCROSYNC_MASTER_KEYS=1:<old>,2:<new>` and `SCROSYNC_ACTIVE_KEY_ID=2`. Each user's key is
   re-encrypted the next time it is used, so keep the old key in the list.
-- Sign-in and password reset are limited to 30 tries a minute for each address (`SCROSYNC_AUTH_RATE_LIMIT_PER_MINUTE`).
+- Sign-in, sign-up, password reset and account deletion are each limited to 30 tries a minute for each address
+  (`SCROSYNC_AUTH_RATE_LIMIT_PER_MINUTE`). For IPv6, a whole `/64` network counts as one address.
 - Password reset needs an SMTP server. Set `SCROSYNC_SMTP_HOST`, `SCROSYNC_SMTP_USERNAME`, `SCROSYNC_SMTP_PASSWORD` and
   `SCROSYNC_MAIL_FROM`; reset links point at `SCROSYNC_APP_URL` (compose uses `https://SCROSYNC_DOMAIN`), never at the
   request's own address. Without SMTP, *Forgot password?* tells the user to ask you. A link works once for 1 hour,
@@ -286,7 +293,7 @@ and share it. Single-container hosted/simple self-host keeps `SCROSYNC_ROLE=ALL`
 | `SCROSYNC_ROLE` | API | `ALL` (default), `CORE` or `WORKER` for split deployment |
 | `SCROSYNC_REGISTRATION_MODE` | API | `OPEN` (default), `INVITE` or `CLOSED` |
 | `SCROSYNC_INVITE_CODES` | API | Comma-separated codes required when mode is `INVITE` |
-| `SCROSYNC_AUTH_RATE_LIMIT_PER_MINUTE` | API | Sign-in, sign-up and password reset limit per IP per minute (default `30`, `0` disables) |
+| `SCROSYNC_AUTH_RATE_LIMIT_PER_MINUTE` | API | Limit per address per minute for sign-in, sign-up, password reset and account deletion (default `30`, `0` disables) |
 | `SCROSYNC_CORS_ALLOWED_ORIGINS` | API | Comma-separated extra browser origins |
 | `SCROSYNC_APP_URL` | API | Public address of the app. Password reset links and checkout returns point here |
 | `SCROSYNC_SMTP_HOST` / `_PORT` | API | SMTP server for password reset emails (port default `587`). Empty turns reset off |
@@ -301,7 +308,7 @@ and share it. Single-container hosted/simple self-host keeps `SCROSYNC_ROLE=ALL`
 | `SCROSYNC_ANILIST_CLIENT_ID` | API | Turns on AniList |
 | `SCROSYNC_DOMAIN` | `docker-compose.yml` | Public hostname for automatic HTTPS, or `:80` behind your own proxy |
 | `HTTP_PORT` / `HTTPS_PORT` | `docker-compose.yml` | Host ports (default `80` / `443`). `127.0.0.1:8080` keeps a port local |
-| `SCROSYNC_TRUSTED_PROXIES` | `docker-compose.yml` | Whose `X-Forwarded-*` headers to believe. `private_ranges` behind your own proxy |
+| `SCROSYNC_TRUSTED_PROXIES` | API and `docker-compose.yml` | Whose `X-Forwarded-*` headers to believe: address ranges separated by spaces. `private_ranges` behind your own proxy, plus the ranges of a CDN or load balancer with public addresses. The API always trusts private ranges |
 | `SCROSYNC_SERVER_IMAGE` / `SCROSYNC_WEB_IMAGE` | both compose files | Prebuilt images to pull instead of building |
 | `SCROSYNC_HOSTED` | API | `true` turns on billing and the 7-day trial. Leave it unset on your own server |
 | `EXPO_PUBLIC_SERVER_URL` | Expo web build | API URL when web and API use different origins |
