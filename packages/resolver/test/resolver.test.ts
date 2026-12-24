@@ -114,6 +114,21 @@ describe('3-tier resolver', () => {
     expect(twins!.candidates.map((c) => c.tmdbId)).toEqual([8001, 8002]);
   });
 
+  it('sequels: the exact title wins over its neighbours, and another part is never taken for certain', async () => {
+    const decide = async (title: string, ...hits: string[]) => {
+      const search = async () => hits.map((t, i) => ({ tmdbId: i + 1, mediaType: 'movie' as const, title: t, year: 1980 + i }));
+      const [res] = await new Resolver({ l1: memoryL1().cache, l3: { search, details: async () => null } }).resolve([item({ title })]);
+      return res!.decision === 'auto' ? hits[res!.ids!.tmdbId - 1] : res!.decision;
+    };
+    expect(await decide('Synthetic Fighter II', 'Synthetic Fighter III', 'Synthetic Fighter II', 'Synthetic Fighter')).toBe('Synthetic Fighter II');
+    expect(await decide('Synthetic Agent: Chapter 2', 'Synthetic Agent: Chapter 3', 'Synthetic Agent: Chapter 2')).toBe('Synthetic Agent: Chapter 2');
+    expect(await decide('Keepers of the Synthetic Nebula', 'Keepers of the Synthetic Nebula 2')).toBe('review');
+    expect(await decide('Keepers of the Synthetic Nebula V', 'Keepers of the Synthetic Nebula')).toBe('review');
+    expect(await decide('Synthetic Dunes: Part One', 'Synthetic Dunes: Part Two')).toBe('review');
+    expect(await decide('Synthetic Dunes: Part One', 'Synthetic Dunes: Part 1')).toBe('Synthetic Dunes: Part 1');
+    expect(await decide('Synthetic Fighter II', 'Synthetic Fighter II', 'The Synthetic Fighter II')).toBe('review');
+  });
+
   it('< 0.60 keeps the raw title without guessing', async () => {
     const [res] = await new Resolver({ l1: memoryL1().cache, l3: tmdb().source }).resolve([item({ title: 'Completely Unknown Title' })]);
     expect(res).toMatchObject({ decision: 'unmatched', canonicalKey: null, candidates: [] });
