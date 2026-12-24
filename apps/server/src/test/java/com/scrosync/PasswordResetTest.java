@@ -2,8 +2,10 @@ package com.scrosync;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
 
+import com.scrosync.auth.IntegrationTokenService;
 import com.scrosync.crypto.KeyRing;
 import com.zaxxer.hikari.HikariDataSource;
 import java.net.URI;
@@ -13,11 +15,15 @@ import java.net.http.HttpResponse.BodyHandlers;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import java.util.regex.Pattern;
 import javax.sql.DataSource;
 import org.junit.jupiter.api.Test;
 import org.mockito.stubbing.Answer;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
@@ -41,6 +47,12 @@ class PasswordResetTest extends ApiTest {
 
     @Autowired
     DataSource dataSource;
+
+    @Autowired
+    IntegrationTokenService tokens;
+
+    @MockitoSpyBean
+    PasswordEncoder passwords;
 
     @MockitoSpyBean
     KeyRing keyRing;
@@ -92,6 +104,75 @@ class PasswordResetTest extends ApiTest {
     }
 
     @Test
+    void aResetEndsOldAccessTokensAndKeepsIntegrations() throws Exception {
+        String email = email();
+        var session = register(email);
+        String old = session.get("accessToken").asString();
+        String webhook = integrationToken(old, "WEBHOOK_PLEX");
+        assertThat(call("GET", "/api/v1/account", old, null).status()).isEqualTo(200);
+
+        reset(session, "a brand new passphrase");
+
+        assertThat(call("GET", "/api/v1/account", old, null).status()).isEqualTo(401);
+        assertThat(call("POST", "/api/v1/tokens", old, Map.of("scope", "SCROBBLE_API")).status()).isEqualTo(401);
+        assertThat(call("POST", "/api/v1/scrobble/start", old, Map.of("canonicalKey", "movie:tmdb:603")).status()).isEqualTo(401);
+        var login = call("POST", "/api/v1/auth/login", null, Map.of("email", email, "password", "a brand new passphrase"));
+        assertThat(call("GET", "/api/v1/account", login.body().get("accessToken").asString(), null).status()).isEqualTo(200);
+        var refreshed = call("POST", "/api/v1/auth/refresh", null, Map.of("refreshToken", login.body().get("refreshToken").asString()));
+        assertThat(call("GET", "/api/v1/account", refreshed.body().get("accessToken").asString(), null).status()).isEqualTo(200);
+        assertThat(tokens.resolve(webhook, IntegrationTokenService.Scope.WEBHOOK_PLEX)).isPresent();
+        assertThat(call("GET", "/api/v1/account", accessToken(), null).status()).as("other users").isEqualTo(200);
+    }
+
+    @Test
+    void aLoginInFlightDoesNotSurviveAReset() throws Exception {
+        String email = email();
+        var session = register(email);
+        var checked = new CountDownLatch(1);
+        var resetDone = new CountDownLatch(1);
+        doAnswer(call -> {
+            Object matches = call.callRealMethod();
+            checked.countDown();
+            resetDone.await(20, TimeUnit.SECONDS);
+            return matches;
+        }).when(passwords).matches(eq(PASSWORD), any());
+
+        try (var pool = Executors.newVirtualThreadPerTaskExecutor()) {
+            var login = pool.submit(() -> call("POST", "/api/v1/auth/login", null, Map.of("email", email, "password", PASSWORD)));
+            assertThat(checked.await(20, TimeUnit.SECONDS)).isTrue();
+            reset(session, "a brand new passphrase");
+            resetDone.countDown();
+            assertThat(login.get().status()).isEqualTo(401);
+        }
+        assertThat(liveSessions(session)).isZero();
+    }
+
+    /** Runs the reset in the middle of a refresh: both wait on a row this test holds, the refresh first. */
+    @Test
+    void aRefreshInFlightDoesNotSurviveAReset() throws Exception {
+        var session = register(email());
+        try (var pool = Executors.newVirtualThreadPerTaskExecutor(); var held = dataSource.getConnection()) {
+            held.setAutoCommit(false);
+            try (var lock = held.prepareStatement("SELECT id FROM refresh_tokens WHERE user_id = ? FOR UPDATE")) {
+                lock.setObject(1, UUID.fromString(session.get("userId").asString()));
+                lock.executeQuery();
+            }
+            var refresh = pool.submit(() -> call("POST", "/api/v1/auth/refresh", null, Map.of("refreshToken", session.get("refreshToken").asString())));
+            awaitBlocked(1);
+            var reset = pool.submit(() -> reset(session, "a brand new passphrase"));
+            awaitBlocked(2);
+            held.rollback();
+
+            var refreshed = refresh.get(20, TimeUnit.SECONDS);
+            reset.get(20, TimeUnit.SECONDS);
+            assertThat(refreshed.status()).as("the refresh came first").isEqualTo(200);
+            assertThat(call("POST", "/api/v1/auth/refresh", null, Map.of("refreshToken", refreshed.body().get("refreshToken").asString())).status()).isEqualTo(401);
+            assertThat(call("GET", "/api/v1/account", refreshed.body().get("accessToken").asString(), null).status()).isEqualTo(401);
+        }
+        assertThat(liveSessions(session)).isZero();
+    }
+
+    @Test
     void theKeyStoreIsNeverCalledWithADatabaseConnectionInHand() throws Exception {
         var pool = dataSource.unwrap(HikariDataSource.class).getHikariPoolMXBean();
         var busy = new CopyOnWriteArrayList<Integer>();
@@ -109,6 +190,28 @@ class PasswordResetTest extends ApiTest {
                 "token", "jf-secret", "externalUserId", "u1")).status()).isEqualTo(201);
         assertThat(call("POST", "/api/v1/auth/register", null, Map.of("email", email, "password", PASSWORD)).status()).isEqualTo(409);
         assertThat(busy).hasSizeGreaterThanOrEqualTo(3).containsOnly(0);
+    }
+
+    /** Resets through the real endpoint, with a link stored the way the emailed ones are. */
+    private Void reset(JsonNode session, String password) throws Exception {
+        String token = UUID.randomUUID().toString();
+        db.sql("INSERT INTO password_resets (token_hash, user_id, expires_at) VALUES (encode(sha256(convert_to(:token, 'UTF8')), 'hex'), :user, now() + interval '1 hour')")
+                .param("token", token).param("user", UUID.fromString(session.get("userId").asString())).update();
+        assertThat(call("POST", "/api/v1/auth/password/reset", null, Map.of("token", token, "password", password)).status()).isEqualTo(204);
+        return null;
+    }
+
+    private int liveSessions(JsonNode session) {
+        return db.sql("SELECT count(*) FROM refresh_tokens WHERE user_id = :u AND NOT revoked")
+                .param("u", UUID.fromString(session.get("userId").asString())).query(Integer.class).single();
+    }
+
+    private void awaitBlocked(int queries) throws Exception {
+        for (int i = 0; i < 200; i++) {
+            if (db.sql("SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock'").query(Integer.class).single() >= queries) return;
+            Thread.sleep(50);
+        }
+        throw new AssertionError("Fewer than " + queries + " blocked queries");
     }
 
     /** Waits until the inbox holds count messages for this address and returns the newest one's text. */

@@ -90,7 +90,7 @@ public class AuthService {
             if (inserted == 0) throw new ApiException(HttpStatus.CONFLICT, "EMAIL_TAKEN");
             db.sql("INSERT INTO user_sync_state (user_id) VALUES (:id)").param("id", id).update();
             dataKeys.store(key);
-            return issue(id, UUID.randomUUID());
+            return issue(id, 0, UUID.randomUUID(), UUID.randomUUID());
         });
     }
 
@@ -120,7 +120,14 @@ public class AuthService {
                 .query((rs, row) -> new Credential(rs.getObject("id", UUID.class), rs.getString("password_hash"))).optional();
         boolean ok = passwords.matches(password, credential.map(Credential::passwordHash).orElse(dummyHash));
         if (credential.isEmpty() || !ok) throw new ApiException(HttpStatus.UNAUTHORIZED, "INVALID_CREDENTIALS");
-        return issue(credential.get().id(), UUID.randomUUID());
+        UUID user = credential.get().id();
+        return tx.execute(status -> {
+            // A password reset may have finished since the check above. The lock makes a later one wait, and then end this session.
+            long changed = db.sql("SELECT " + PasswordChanges.MICROS + " FROM users WHERE id = :id AND password_hash = :hash FOR SHARE")
+                    .param("id", user).param("hash", credential.get().passwordHash()).query(Long.class).optional()
+                    .orElseThrow(() -> new ApiException(HttpStatus.UNAUTHORIZED, "INVALID_CREDENTIALS"));
+            return issue(user, changed, UUID.randomUUID(), UUID.randomUUID());
+        });
     }
 
     /**
@@ -133,6 +140,12 @@ public class AuthService {
      */
     @Transactional(noRollbackFor = ApiException.class)
     public Session refresh(String rawToken) {
+        // The user row first, then the token, in the order a password reset takes them: the new token is either
+        // revoked by the reset or never issued.
+        long changed = db.sql("SELECT " + PasswordChanges.MICROS
+                        + " FROM users WHERE id = (SELECT user_id FROM refresh_tokens WHERE token_hash = :hash) FOR NO KEY UPDATE")
+                .param("hash", Tokens.sha256(rawToken)).query(Long.class).optional()
+                .orElseThrow(() -> new ApiException(HttpStatus.UNAUTHORIZED, "INVALID_REFRESH_TOKEN"));
         // FOR UPDATE serializes concurrent use of one token: the loser sees revoked=true and trips reuse detection.
         var token = db.sql("""
                         SELECT t.id, t.user_id, t.family_id, t.expires_at, t.revoked,
@@ -144,7 +157,7 @@ public class AuthService {
                         rs.getObject("id", UUID.class), rs.getObject("user_id", UUID.class), rs.getObject("family_id", UUID.class),
                         rs.getObject("expires_at", OffsetDateTime.class), rs.getBoolean("revoked"), rs.getBoolean("just_rotated"))).optional()
                 .orElseThrow(() -> new ApiException(HttpStatus.UNAUTHORIZED, "INVALID_REFRESH_TOKEN"));
-        if (token.justRotated() && token.expiresAt().isAfter(OffsetDateTime.now())) return issue(token.userId(), token.familyId());
+        if (token.justRotated() && token.expiresAt().isAfter(OffsetDateTime.now())) return issue(token.userId(), changed, token.familyId(), UUID.randomUUID());
         if (token.revoked()) {
             db.sql("UPDATE refresh_tokens SET revoked = true WHERE family_id = :family").param("family", token.familyId()).update();
             throw new ApiException(HttpStatus.UNAUTHORIZED, "TOKEN_REUSE_DETECTED");
@@ -155,7 +168,7 @@ public class AuthService {
         UUID nextId = UUID.randomUUID();
         db.sql("UPDATE refresh_tokens SET revoked = true, replaced_by_id = :next WHERE id = :id")
                 .param("next", nextId).param("id", token.id()).update();
-        return issue(token.userId(), token.familyId(), nextId);
+        return issue(token.userId(), changed, token.familyId(), nextId);
     }
 
     /** Revokes the token's whole family (this device's login). Unknown tokens are ignored. */
@@ -164,11 +177,7 @@ public class AuthService {
                 .param("hash", Tokens.sha256(rawToken)).update();
     }
 
-    private Session issue(UUID userId, UUID familyId) {
-        return issue(userId, familyId, UUID.randomUUID());
-    }
-
-    private Session issue(UUID userId, UUID familyId, UUID tokenId) {
+    private Session issue(UUID userId, long passwordChanged, UUID familyId, UUID tokenId) {
         String refresh = Tokens.random();
         db.sql("INSERT INTO refresh_tokens (id, user_id, token_hash, family_id, expires_at) VALUES (:id, :user, :hash, :family, :expires)")
                 .param("id", tokenId).param("user", userId).param("hash", Tokens.sha256(refresh))
@@ -178,6 +187,7 @@ public class AuthService {
         var claims = JwtClaimsSet.builder()
                 .issuer("scrosync").subject(userId.toString())
                 .issuedAt(now).expiresAt(now.plus(ACCESS_TTL))
+                .claim(PasswordChanges.CLAIM, passwordChanged)
                 .build();
         String access = jwt.encode(JwtEncoderParameters.from(claims)).getTokenValue();
         return new Session(userId, access, ACCESS_TTL.toSeconds(), refresh);

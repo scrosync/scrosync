@@ -223,7 +223,8 @@ repository, for each `v*` tag. Point `SCROSYNC_SERVER_IMAGE` and `SCROSYNC_WEB_I
 - Password reset needs an SMTP server. Set `SCROSYNC_SMTP_HOST`, `SCROSYNC_SMTP_USERNAME`, `SCROSYNC_SMTP_PASSWORD` and
   `SCROSYNC_MAIL_FROM`; reset links point at `SCROSYNC_APP_URL` (compose uses `https://SCROSYNC_DOMAIN`), never at the
   request's own address. Without SMTP, *Forgot password?* tells the user to ask you. A link works once for 1 hour,
-  each account gets at most 3 emails an hour, and a reset signs out every device.
+  each account gets at most 3 emails an hour, and a reset signs out every device. Webhook, Stremio and scrobbler tokens
+  keep working; users can revoke them in the app.
 - Users delete their account and all server data in Settings.
 - The containers write no logs. Your own proxy may: turn off its access log for this hostname, because Stremio and
   webhook addresses contain tokens.
