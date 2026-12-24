@@ -87,9 +87,47 @@ describe('HAR sanitizer', () => {
   });
 });
 
+/** One synthetic response body through the sanitizer. */
+const clean = (body: unknown) =>
+  sanitizeHar({ log: { entries: [{ request: { method: 'GET', url: 'https://www.netflix.com/api/x' }, response: { status: 200, content: { mimeType: 'application/json', text: JSON.stringify(body) } } }] } }, { provider: 'netflix', hosts: ['www.netflix.com'] }).fixture.entries[0]!.body;
+
 it('redacts every value of an array under a private key', () => {
   const body = { profileNames: ['Alice Doe'], userIds: ['u-123'], accessTokens: ['short'], titleIds: [81234567] };
-  const har = { log: { entries: [{ request: { method: 'GET', url: 'https://www.netflix.com/api/x' }, response: { status: 200, content: { mimeType: 'application/json', text: JSON.stringify(body) } } }] } };
-  const { fixture } = sanitizeHar(har, { provider: 'netflix', hosts: ['www.netflix.com'] });
-  expect(fixture.entries[0]!.body).toEqual({ profileNames: ['[PII]'], userIds: ['[ID-1]'], accessTokens: ['[REDACTED]'], titleIds: [81234567] });
+  expect(clean(body)).toEqual({ profileNames: ['[PII]'], userIds: ['[ID-1]'], accessTokens: ['[REDACTED]'], titleIds: [81234567] });
+});
+
+it('redacts everything inside a private list or object, and the names of people and devices', () => {
+  expect(
+    clean({
+      phoneNumbers: [{ country: 91, number: '98450', main: true }],
+      address: { line1: '1 Main Road', city: 'Mysuru', geo: { lat: 12.3 }, note: null },
+      shipping: { line1: '1 Main Road', city: 'Mysuru' },
+      authTokens: [{ kind: 'video', value: 'short' }],
+      actions: { REMOVE: { query: { token: 'short', titleIds: ['t1'] } } },
+      profiles: [{ id: 'p-9', name: 'Alice', displayName: 'Al', info: { names: ['Alice'] }, isKid: false }],
+      userInfo: { data: { name: 'Alice', surname: 'Doe' } },
+      devices: [{ name: "Alice's phone", model: 'TV-1' }],
+      members: ['Alice', 'Bob'],
+    }),
+  ).toEqual({
+    phoneNumbers: [{ country: '[PII]', number: '[PII]', main: '[PII]' }],
+    address: { line1: '[PII]', city: '[PII]', geo: { lat: '[PII]' }, note: null },
+    shipping: { line1: '[PII]', city: '[PII]' },
+    authTokens: [{ kind: '[REDACTED]', value: '[REDACTED]' }],
+    actions: { REMOVE: { query: { token: '[REDACTED]', titleIds: ['t1'] } } },
+    profiles: [{ id: '[ID-1]', name: '[PII]', displayName: '[PII]', info: { names: ['[PII]'] }, isKid: false }],
+    userInfo: { data: { name: '[PII]', surname: '[PII]' } },
+    devices: [{ name: '[PII]', model: 'TV-1' }],
+    members: ['[PII]', '[PII]'],
+  });
+});
+
+it('keeps what an adapter is written from: titles, genres and content ids, also below a profile', () => {
+  const body = {
+    genres: [{ id: 'g1', name: 'Drama' }],
+    template: { name: 'TrayWidget' },
+    query: 'query History { items }',
+    profile: { __typename: 'Profile', favoriteGenres: [{ name: 'Drama' }], history: { edges: [{ node: { id: 7, video: { id: 8, name: 'Some Movie', title: 'Some Movie' } } }] } },
+  };
+  expect(clean(body)).toEqual(body);
 });

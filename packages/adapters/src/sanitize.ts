@@ -21,12 +21,17 @@ export interface SanitizeStats {
   redacted: number;
 }
 
-/** Keys whose values are credentials: dropped outright. */
+/** Keys whose values are credentials: dropped outright, with everything below them. */
 const SECRET_KEY = /pass(word)?|secret|token|auth|cookie|session|csrf|xsrf|signature|api_?key|bearer|credential|nonce|otp|pin$/i;
-/** Keys holding personal data. */
-const PII_KEY = /e-?mail|phone|mobile|msisdn|first_?name|last_?name|full_?name|user_?name|profile_?name|nick_?name|address|street|zip|postal|birth|dob|gender|avatar|ip_?addr/i;
+/** Keys holding personal data: dropped the same way. */
+const PII_KEY = /e-?mail|phone|mobile|msisdn|(first|last|full|given|family|middle|sur|user|profile|nick)_?name|address|street|^line_?\d$|^city$|zip|post_?code|postal|birth|dob|gender|avatar|ip_?addr/i;
 /** Account-scoped identifiers: replaced by stable pseudonyms so relationships inside the fixture survive. */
 const ID_KEY = /^(guid|esn|uuid)$|(account|profile|user|customer|device|member|household|subscriber|owner)_?(id|guid|uuid)s?$/i;
+/** A person, or a device of theirs: names below it are personal data... */
+const PERSON_KEY = /(account|profile|user|customer|device|member|household|subscriber|owner|viewer)(s|_?(info|data|details|settings|list))?$/i;
+const NAME_KEY = /^(?!__type).*names?$|^(alias|initials|label)$/i;
+/** ...until a title or a part of the page begins, whose name an adapter needs. */
+const CONTENT_KEY = /(title|genre|movie|show|series|season|episode|video|program|template|widget)s?$/i;
 /** Content needed to write adapters; never treated as secret even if the key looks like one. */
 const KEEP_KEY = /^(sha256Hash|operationName|query)$/;
 
@@ -107,30 +112,35 @@ interface Ctx {
   pseudonyms: Map<string, string>;
 }
 
-function redact(value: unknown, ctx: Ctx, key = ''): unknown {
-  if (Array.isArray(value)) return value.map((v) => redactField(key, v, ctx));
+/** What the keys above a value say about it: replace it by this mark, or it belongs to a person. */
+type Above = '[REDACTED]' | '[PII]' | 'person' | null;
+
+function redact(value: unknown, ctx: Ctx, key = '', above: Above = null): unknown {
+  if (Array.isArray(value)) return value.map((v) => redactField(key, v, ctx, above));
   if (value && typeof value === 'object') {
-    return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, redactField(k, v, ctx)]));
+    // A person's own "id" is an account id like "userId".
+    return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, redactField(k === 'id' && PERSON_KEY.test(key) ? 'userId' : k, v, ctx, above)]));
   }
   return typeof value === 'string' ? redactString(value, ctx) : value;
 }
 
-function redactField(key: string, value: unknown, ctx: Ctx): unknown {
-  if (KEEP_KEY.test(key)) return value;
+function redactField(key: string, value: unknown, ctx: Ctx, above: Above = null): unknown {
   if (value === null || value === undefined) return value;
-  if (SECRET_KEY.test(key) && typeof value !== 'object') {
+  const scalar = typeof value !== 'object';
+  if (KEEP_KEY.test(key) && scalar && (above === null || above === 'person')) return value;
+  let mark = above === 'person' ? null : above;
+  if (!mark && SECRET_KEY.test(key)) mark = '[REDACTED]';
+  if (!mark && (PII_KEY.test(key) || (above === 'person' && NAME_KEY.test(key)) || (scalar && typeof value !== 'boolean' && PERSON_KEY.test(key)))) mark = '[PII]';
+  if (mark && scalar) {
     ctx.stats.redacted++;
-    return '[REDACTED]';
+    return mark;
   }
-  if (PII_KEY.test(key) && typeof value !== 'object') {
-    ctx.stats.redacted++;
-    return '[PII]';
-  }
+  if (mark) return redact(value, ctx, key, mark);
   if (ID_KEY.test(key) && (typeof value === 'string' || typeof value === 'number')) {
     ctx.stats.redacted++;
     return pseudonym(String(value), ctx);
   }
-  return redact(value, ctx, key);
+  return redact(value, ctx, key, PERSON_KEY.test(key) ? 'person' : CONTENT_KEY.test(key) ? null : above);
 }
 
 function redactString(s: string, ctx: Ctx): string {
