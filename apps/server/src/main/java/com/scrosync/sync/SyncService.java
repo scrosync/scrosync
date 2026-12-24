@@ -288,8 +288,8 @@ public class SyncService {
                 sync_rev = EXCLUDED.sync_rev
             """;
 
-    // shortcut: rating/hidden/notes use row-level LWW on updated_at, so a client pushing a stale row can undo a newer
-    // rating from another device. Clients pull before push; move to per-field timestamps if that proves insufficient.
+    // shortcut: rating/hidden/notes use row-level LWW on updated_at. Clients push before they pull, so an edit to one of
+    // them can undo a newer edit to another from a second device; move to per-field timestamps if that proves insufficient.
     static final String UPSERT_STATE = """
             INSERT INTO canonical_media_state AS c (user_id, canonical_key, media_type, tmdb_id, imdb_id, tvdb_id, season, episode,
                 status, play_count, max_progress_pct, first_watched_at, last_watched_at, user_rating, hidden_from_progress,
