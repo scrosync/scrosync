@@ -499,6 +499,33 @@ class BillingTest extends ApiTest {
     }
 
     @Test
+    void expiredAccountsCanRevokeAndDisconnectButNotSync() throws Exception {
+        var user = new Buyer();
+        String scrobble = integrationToken(user.access, "SCROBBLE_API");
+        String plex = integrationToken(user.access, "WEBHOOK_PLEX");
+        db.sql("UPDATE users SET created_at = now() - interval '8 days' WHERE id = CAST(:id AS uuid)").param("id", user.id).update();
+
+        var listed = call("GET", "/api/v1/tokens", user.access, null);
+        assertThat(listed.status()).isEqualTo(200);
+        assertThat(call("POST", "/api/v1/tokens", user.access, Map.of("scope", "SCROBBLE_API", "label", "new")).status()).isEqualTo(402);
+        assertThat(call("GET", "/api/v1/integrations/servers", user.access, null).status()).isEqualTo(200);
+        assertThat(call("DELETE", "/api/v1/integrations/servers/" + UUID.randomUUID(), user.access, null).status()).isNotEqualTo(402);
+        assertThat(call("POST", "/api/v1/integrations/servers/" + UUID.randomUUID() + "/sync", user.access, null).status()).isEqualTo(402);
+
+        // A working token of an expired account says what is wrong instead of looking invalid.
+        for (var r : List.of(
+                call("POST", "/api/v1/scrobble/stop", scrobble, Map.of("canonicalKey", "movie:tmdb:603", "progress", 95)),
+                call("POST", "/api/v1/integrations/webhook/plex/" + plex, null, Map.of()))) {
+            assertThat(r.status()).isEqualTo(402);
+            assertThat(r.body().get("error").asString()).isEqualTo("BILLING_REQUIRED");
+        }
+        for (var token : listed.body()) {
+            assertThat(call("DELETE", "/api/v1/tokens/" + token.get("id").asString(), user.access, null).status()).isEqualTo(204);
+        }
+        assertThat(call("POST", "/api/v1/scrobble/stop", scrobble, Map.of("canonicalKey", "movie:tmdb:603")).status()).isEqualTo(401);
+    }
+
+    @Test
     void manyCheckoutsAtOnceDoNotExhaustTheDatabasePool() throws Exception {
         var user = new Buyer();
         try (var pool = Executors.newFixedThreadPool(30)) {

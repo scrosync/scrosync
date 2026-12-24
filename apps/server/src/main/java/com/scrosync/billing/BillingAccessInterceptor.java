@@ -12,7 +12,8 @@ import org.springframework.web.servlet.HandlerInterceptor;
 
 /**
  * Hosted-only paywall gate for authenticated APIs. Billing, auth, account management and export stay available
- * so expired users can pay, delete their account or take their data. Self-hosted servers skip this entirely.
+ * so expired users can pay, delete their account or take their data. They can also list and remove tokens and media
+ * servers, which hold credentials. Self-hosted servers skip this entirely.
  */
 @Component
 class BillingAccessInterceptor implements HandlerInterceptor {
@@ -29,7 +30,7 @@ class BillingAccessInterceptor implements HandlerInterceptor {
     public boolean preHandle(HttpServletRequest request, HttpServletResponse response, Object handler) throws Exception {
         if (!settings.hosted() || "OPTIONS".equalsIgnoreCase(request.getMethod())) return true;
         String path = request.getRequestURI();
-        if (isExempt(path)) return true;
+        if (isExempt(path) || isCleanup(request.getMethod(), path)) return true;
         Authentication auth = SecurityContextHolder.getContext().getAuthentication();
         if (auth == null || !(auth.getPrincipal() instanceof Jwt jwt)) return true;
         UUID userId;
@@ -52,6 +53,11 @@ class BillingAccessInterceptor implements HandlerInterceptor {
                 || starts(path, "/api/v1/account") || starts(path, "/api/v1/export")
                 || starts(path, "/api/v1/integrations/webhook")
                 || path.startsWith("/stremio/") || starts(path, "/api/v1/scrobble");
+    }
+
+    private static boolean isCleanup(String method, String path) {
+        return (method.equals("GET") || method.equals("DELETE"))
+                && (starts(path, "/api/v1/tokens") || starts(path, "/api/v1/integrations/servers"));
     }
 
     private static boolean starts(String path, String prefix) {
