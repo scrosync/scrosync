@@ -237,9 +237,10 @@ export class LocalStore {
     return Number(rows[0]?.n ?? 0);
   }
 
-  /** Queues every local row again (privacy mode switch: the server dropped its copy). */
+  /** Queues every local row again and pulls from the start (the server dropped or lost its copy). */
   async requeueAll(): Promise<void> {
     await this.db.tx(async (db) => {
+      await this.setMetaRaw('sinceRev', '0', db);
       for (const entity of ENTITIES) await db.run(`INSERT INTO sync_outbox (entity, key) SELECT '${entity}', key FROM ${entity}`);
     });
   }

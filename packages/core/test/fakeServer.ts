@@ -11,6 +11,8 @@ import { nodeDriver } from './nodeDriver';
 export class FakeServer {
   rev = 0;
   mode: 'HYBRID' | 'E2EE' = 'HYBRID';
+  email = 'u@example.com';
+  pulls = 0;
   /** What the server's clock says; null sends no Date header. */
   now: (() => number) | null = null;
   metadataKey: string | null = null;
@@ -37,6 +39,7 @@ export class FakeServer {
   }
 
   private pull(since: number, limit: number) {
+    this.pulls++;
     const revs = [this.events, this.states, this.lists, this.items].flatMap((t) => [...t.values()].map((r) => r.syncRev!)).filter((r) => r > since).sort((a, b) => a - b);
     const to = revs.length > limit ? revs[limit - 1]! : Math.max(since, this.rev);
     const rows = <T extends { syncRev?: number | null }>(t: Map<string, T>) => [...t.values()].filter((r) => r.syncRev! > since && r.syncRev! <= to);
@@ -49,7 +52,7 @@ export class FakeServer {
     const answer = (value: unknown, status = 200) =>
       new Response(JSON.stringify(value), { status, headers: this.now ? { Date: new Date(this.now()).toUTCString() } : {} });
     if (pathname === '/api/v1/auth/refresh') return answer({ userId: 'u', accessToken: 'a', expiresIn: 900, refreshToken: 'r' });
-    if (pathname === '/api/v1/account') return answer({ id: 'u', email: 'u@example.com', privacyMode: this.mode });
+    if (pathname === '/api/v1/account') return answer({ id: 'u', email: this.email, privacyMode: this.mode });
     if (pathname === '/api/v1/account/metadata-keys') return answer({ sealed: this.metadataKey });
     if (pathname === '/api/v1/account/secrets') return answer(this.secrets);
     if (pathname === '/api/v1/sync/push') {

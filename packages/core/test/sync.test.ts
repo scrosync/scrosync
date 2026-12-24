@@ -154,3 +154,54 @@ describe('rows the server cannot store', () => {
     expect(await phone.store.outboxSize()).toBe(0);
   });
 });
+
+describe('a server restored from a backup', () => {
+  const movie = (d: Device, tmdbId: number) => d.lib.markWatched({ mediaType: 'movie', tmdbId }, '2026-12-01T20:00:00Z');
+
+  it.each([0, 1, 3])('gets back what it lost, and devices miss nothing new (%i changes waiting)', async (waiting) => {
+    const server = new FakeServer();
+    const [phone, web] = [await server.device('phone'), await server.device('web')];
+    await movie(phone, 1);
+    await phone.engine.sync();
+    const backup = server.rev;
+    await movie(phone, 2);
+    await phone.engine.sync();
+    await web.engine.sync();
+    server.restoreTo(backup);
+    for (let i = 0; i < waiting; i++) await movie(phone, 10 + i);
+    await phone.engine.sync();
+    await web.engine.sync();
+    await phone.engine.sync();
+    const all = ['movie:tmdb:1', 'movie:tmdb:2', ...Array.from({ length: waiting }, (_, i) => `movie:tmdb:${10 + i}`)].sort();
+    expect([...server.states.keys()].sort()).toEqual(all);
+    for (const d of [phone, web]) expect((await d.store.states()).map((s) => s.canonicalKey).sort()).toEqual(all);
+    expect(await phone.store.outboxSize()).toBe(0);
+  });
+
+  it('is not mistaken for another account, which gets its own rows and none of the old ones', async () => {
+    const server = new FakeServer();
+    const phone = await server.device('phone');
+    for (const id of [1, 2]) {
+      await movie(phone, id);
+      await phone.engine.sync();
+    }
+    const other = new FakeServer();
+    const tv = await other.device('tv');
+    await movie(tv, 7);
+    await tv.engine.sync();
+    Object.assign(server, { email: 'other@example.com', rev: other.rev, events: other.events, states: other.states });
+    await phone.engine.sync();
+    expect([...server.states.keys()]).toEqual(['movie:tmdb:7']);
+    expect(await state(phone, 'movie:tmdb:7')).toMatchObject({ status: 'completed' });
+  });
+
+  it('is looked for without a second download when nothing changed', async () => {
+    const server = new FakeServer();
+    const phone = await server.device('phone');
+    await movie(phone, 1);
+    await phone.engine.sync();
+    server.pulls = 0;
+    expect(await phone.engine.sync()).toMatchObject({ pushed: 0, pulled: 0, rev: server.rev });
+    expect(server.pulls).toBe(1);
+  });
+});

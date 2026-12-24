@@ -52,20 +52,41 @@ export class SyncEngine {
   }
 
   async sync(releaseLease?: LeaseRelease): Promise<SyncReport> {
-    const { privacyMode } = await this.account();
+    const { privacyMode, email } = await this.account();
     const known = await this.store.getMeta('privacyMode');
-    if (known !== privacyMode) {
+    const syncedAs = await this.store.getMeta('syncedAs');
+    const sameAccount = (syncedAs ?? email) === email;
+    if (known !== privacyMode || !sameAccount) {
       // The server dropped its copy on the switch: push everything again and pull from scratch.
-      if (known != null) await this.store.requeueAll();
+      if (known != null && sameAccount) await this.store.requeueAll();
       await this.store.setMeta('sinceRev', '0');
       await this.store.setMeta('privacyMode', privacyMode);
     }
+    if (syncedAs !== email) await this.store.setMeta('syncedAs', email);
     const keys = this.opts.keys();
     if (privacyMode === 'E2EE' && !keys) throw new Error('E2EE_LOCKED');
+    const since = Number((await this.store.getMeta('sinceRev')) ?? 0);
+    // Look before the push raises it: a server behind this device was restored from a backup.
+    const currentRev = await this.serverRev(since);
+    if (currentRev < since) await this.refill(currentRev, since, privacyMode, keys);
     const pushed = await this.push(privacyMode, keys, releaseLease);
-    const { pulled, rev } = await this.pull(privacyMode, keys);
+    const { pulled, rev } = pushed === 0 && currentRev === since ? { pulled: 0, rev: since } : await this.pull(privacyMode, keys);
     await this.store.setMeta('lastSyncAt', new Date().toISOString());
     return { pushed, pulled, rev, privacyMode };
+  }
+
+  private async serverRev(since: number): Promise<number> {
+    return (await this.api.request('GET', `/api/v1/sync/pull?sinceRev=${since}&limit=1`, undefined, PullResponseSchema.pick({ currentRev: true }))).currentRev;
+  }
+
+  /** Sends everything until one full round landed above `since`: the other devices read on from about there. */
+  private async refill(rev: number, since: number, mode: 'HYBRID' | 'E2EE', keys: Keys | null): Promise<void> {
+    for (let before = -1; before < since && rev > before; ) {
+      before = rev;
+      await this.store.requeueAll();
+      await this.push(mode, keys);
+      rev = await this.serverRev(since);
+    }
   }
 
   async push(mode: 'HYBRID' | 'E2EE', keys: Keys | null, releaseLease?: LeaseRelease): Promise<number> {
