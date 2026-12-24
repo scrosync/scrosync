@@ -28,7 +28,9 @@ class KeyRingTest {
         assertThatThrownBy(() -> ring.unwrap("1", wrapped, "user-2".getBytes(StandardCharsets.UTF_8)))
                 .isInstanceOf(ApiException.class);
         assertThatThrownBy(() -> ring.unwrap("3", wrapped, aad)).isInstanceOf(ApiException.class);
-        assertThat(ring.installationId()).startsWith("scrosync-").hasSize(9 + 24);
+        var user = java.util.UUID.randomUUID();
+        assertThat(ring.plexClientId(user)).startsWith("scrosync-").hasSize(9 + 24).isEqualTo(ring.plexClientId(user))
+                .isNotEqualTo(ring.plexClientId(java.util.UUID.randomUUID()));
     }
 
     @Test

@@ -122,14 +122,13 @@ class ConnectionsController {
 
     @PostMapping("/plex/pin")
     PlexConnector.Pin plexPin(@AuthenticationPrincipal Jwt jwt) {
-        connectable(jwt);
-        return plex.createPin();
+        return plex.createPin(connectable(jwt));
     }
 
     @PostMapping("/plex/pin/{id}")
     ResponseEntity<?> plexComplete(@AuthenticationPrincipal Jwt jwt, @PathVariable long id, @Valid @RequestBody CompletePlex r) {
         UUID user = connectable(jwt);
-        String token = plex.pinToken(id);
+        String token = plex.pinToken(user, id);
         if (token == null) return ResponseEntity.accepted().body(Map.of("status", "PENDING"));
         return ResponseEntity.status(HttpStatus.CREATED)
                 .body(connections.create(user, "PLEX", r.baseUrl(), json.valueToTree(Map.of("token", token)), null, r.syncDirection()));

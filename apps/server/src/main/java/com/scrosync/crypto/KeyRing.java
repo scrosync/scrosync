@@ -9,6 +9,7 @@ import java.util.Base64;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.UUID;
 import javax.crypto.Cipher;
 import javax.crypto.Mac;
 import javax.crypto.spec.GCMParameterSpec;
@@ -206,12 +207,12 @@ public class KeyRing {
         }
     }
 
-    /** Stable per installation derived from the email pepper (not reversible to the key). */
-    public String installationId() {
+    /** Stable per user, derived from the email pepper (not reversible to the key). */
+    public String plexClientId(UUID user) {
         try {
             Mac mac = Mac.getInstance("HmacSHA256");
             mac.init(new SecretKeySpec(emailPepper, "HmacSHA256"));
-            return "scrosync-" + java.util.HexFormat.of().formatHex(mac.doFinal("plex-client-id".getBytes(StandardCharsets.UTF_8))).substring(0, 24);
+            return "scrosync-" + java.util.HexFormat.of().formatHex(mac.doFinal(("plex-client-id:" + user).getBytes(StandardCharsets.UTF_8))).substring(0, 24);
         } catch (GeneralSecurityException e) {
             throw new IllegalStateException(e);
         }

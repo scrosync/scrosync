@@ -300,6 +300,35 @@ class ConnectorsTest extends ApiTest {
     }
 
     @Test
+    void plexSignInsAreSeparatePerUserAndBigSectionsAreReadInPages() throws Exception {
+        String alice = accessToken(), mallory = accessToken();
+        UpstreamStub.route("POST /plextv/api/v2/pins", "{\"id\":78,\"code\":\"WXYZ\"}");
+        UpstreamStub.route("GET /plextv/api/v2/pins/78", "{\"id\":78,\"authToken\":\"plex-token\"}");
+        String url = call("POST", "/api/v1/integrations/plex/pin", alice, null).body().get("authUrl").asString();
+        String client = url.replaceAll(".*clientID=([^&]+)&.*", "$1");
+        assertThat(client).startsWith("scrosync-");
+        assertThat(UpstreamStub.sent("POST", "/plextv/api/v2/pins").getLast().headers().getFirst("X-Plex-Client-Identifier")).isEqualTo(client);
+        assertThat(call("POST", "/api/v1/integrations/plex/pin", mallory, null).body().get("authUrl").asString()).doesNotContain(client);
+        call("POST", "/api/v1/integrations/plex/pin/78", mallory, Map.of("baseUrl", UpstreamStub.baseUrl() + "/plex3"));
+        assertThat(UpstreamStub.sent("GET", "/plextv/api/v2/pins/78").getLast().headers().getFirst("X-Plex-Client-Identifier")).isNotEqualTo(client);
+
+        String id = call("POST", "/api/v1/integrations/plex/pin/78", alice, Map.of("baseUrl", UpstreamStub.baseUrl() + "/plex3")).body().get("id").asString();
+        assertThat(UpstreamStub.sent("GET", "/plextv/api/v2/pins/78").getLast().headers().getFirst("X-Plex-Client-Identifier")).isEqualTo(client);
+        UpstreamStub.route("GET /plex3/library/sections", "{\"MediaContainer\":{\"Directory\":[{\"key\":\"1\",\"type\":\"movie\"}]}}");
+        UpstreamStub.ROUTES.put("GET /plex3/library/sections/1/all", (q, b) -> {
+            int start = q.contains("X-Plex-Container-Start=0") ? 0 : 2;
+            return """
+                    {"MediaContainer":{"totalSize":4,"Metadata":[
+                      {"ratingKey":"%1$d","title":"A","Guid":[{"id":"tmdb://%2$d"}],"viewCount":1,"lastViewedAt":1764000000},
+                      {"ratingKey":"%1$d1","title":"B","Guid":[{"id":"imdb://not:an:id"}],"viewCount":1,"lastViewedAt":1764000000}]}}"""
+                    .formatted(start, 80_000 + start);
+        });
+        var report = call("POST", "/api/v1/integrations/servers/" + id + "/sync", alice, null);
+        assertThat(report.body().get("imported").asInt()).as(String.valueOf(report.body())).isEqualTo(2);
+        assertThat(report.body().get("skipped").asInt()).isEqualTo(2);
+    }
+
+    @Test
     void oneSeriesWithoutCinemetaDetailsStopsNothingAndUnchangedItemsAreNotWritten() throws Exception {
         String access = accessToken();
         seedMetadata(access);

@@ -31,6 +31,8 @@ import tools.jackson.databind.JsonNode;
 @Component
 class PlexConnector {
 
+    private static final int PAGE = 1000;
+
     record Pin(long id, String code, String authUrl) {}
 
     private record TrackContext(List<Scrobble> plays, List<Scrobble> progressPlays, Map<String, String> unwatched,
@@ -54,22 +56,22 @@ class PlexConnector {
         this.plexTv = plexTv;
     }
 
-    Pin createPin() {
-        String client = cipher.installationId();
-        var pin = plexTv().post().uri("/api/v2/pins?strong=true").retrieve().body(JsonNode.class);
+    Pin createPin(UUID user) {
+        String client = cipher.plexClientId(user);
+        var pin = plexTv(client).post().uri("/api/v2/pins?strong=true").retrieve().body(JsonNode.class);
         String code = pin.path("code").asString();
         String url = "https://app.plex.tv/auth#?clientID=" + client + "&code=" + code + "&context%5Bdevice%5D%5Bproduct%5D=ScroSync";
         return new Pin(pin.path("id").asLong(), code, url);
     }
 
     /** The account token once the user approved the PIN in the browser; null while pending. */
-    String pinToken(long id) {
-        var pin = plexTv().get().uri("/api/v2/pins/{id}", id).retrieve().body(JsonNode.class);
+    String pinToken(UUID user, long id) {
+        var pin = plexTv(cipher.plexClientId(user)).get().uri("/api/v2/pins/{id}", id).retrieve().body(JsonNode.class);
         return Webhooks.str(pin.path("authToken"));
     }
 
-    private RestClient plexTv() {
-        return Http.client(plexTv, Map.of("X-Plex-Product", "ScroSync", "X-Plex-Client-Identifier", cipher.installationId()));
+    private RestClient plexTv(String client) {
+        return Http.client(plexTv, Map.of("X-Plex-Product", "ScroSync", "X-Plex-Client-Identifier", client));
     }
 
     SyncReport sync(UUID user, Connection c, JsonNode creds) {
@@ -188,9 +190,17 @@ class PlexConnector {
         return a != null && b != null && Math.abs(Duration.between(a, b).toMinutes()) <= 10;
     }
 
-    private static Iterable<JsonNode> all(RestClient http, String section, int type) {
-        return http.get().uri(b -> b.path("/library/sections/{key}/all").queryParam("type", type).queryParam("includeGuids", 1).build(section))
-                .retrieve().body(JsonNode.class).path("MediaContainer").path("Metadata");
+    /** Read in pages, so a big section stays under the size limit of one answer. A server that ignores them sends everything at once. */
+    private static List<JsonNode> all(RestClient http, String section, int type) {
+        List<JsonNode> items = new ArrayList<>();
+        while (true) {
+            int start = items.size();
+            var page = http.get().uri(b -> b.path("/library/sections/{key}/all").queryParam("type", type).queryParam("includeGuids", 1)
+                            .queryParam("X-Plex-Container-Start", start).queryParam("X-Plex-Container-Size", PAGE).build(section))
+                    .retrieve().body(JsonNode.class).path("MediaContainer");
+            page.path("Metadata").forEach(items::add);
+            if (items.size() == start || items.size() >= page.path("totalSize").asInt(0)) return items;
+        }
     }
 
     private record Guids(Integer tmdb, String imdb, Integer tvdb) {}
