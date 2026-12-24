@@ -97,7 +97,7 @@ public class StremioSync {
         for (var item : items) {
             String id = item.path("_id").asString();
             String type = item.path("type").asString();
-            if (!id.matches("tt\\d{1,14}")) continue;
+            if (!id.matches("tt\\d{1,12}")) continue;
             var state = item.path("state");
             OffsetDateTime last = time(state.path("lastWatched"));
             if (type.equals("movie")) {

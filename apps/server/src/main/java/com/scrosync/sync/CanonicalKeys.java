@@ -45,7 +45,7 @@ public final class CanonicalKeys {
         if (!m.matches()) return null;
         Integer season = number(m.group(4)), episode = number(m.group(5));
         if (m.group(4) != null && (season == null || episode == null)) return null;
-        if (!m.group(2).equals("imdb") && number(m.group(3)) == null) return null;
+        if (m.group(2).equals("imdb") ? !IMDB.matcher(m.group(3)).matches() : number(m.group(3)) == null) return null;
         return new Parsed(m.group(1), m.group(2), m.group(3), season, episode);
     }
 

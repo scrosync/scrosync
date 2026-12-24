@@ -134,7 +134,8 @@ describe('canonical keys', () => {
     expect(canonicalKey({ mediaType: 'episode', tvdbId: 121361 })).toBeNull();
     // Numbers must fit the server's INTEGER columns, in both directions.
     expect(parseCanonicalKey('show:tmdb:2147483647:s2147483647:e0')).toMatchObject({ id: '2147483647', season: 2147483647, episode: 0 });
-    for (const key of ['movie:tmdb:2147483648', 'show:tvdb:99999999999', 'movie:tmdb:abc', 'show:tmdb:1:s2147483648:e1', 'show:tmdb:1:s1:e2147483648']) expect(parseCanonicalKey(key)).toBeNull();
+    for (const key of ['movie:tmdb:2147483648', 'show:tvdb:99999999999', 'movie:tmdb:abc', 'show:tmdb:1:s2147483648:e1', 'show:tmdb:1:s1:e2147483648', 'movie:imdb:tt1234567890123', 'movie:imdb:0133093']) expect(parseCanonicalKey(key)).toBeNull();
+    expect(canonicalKey({ mediaType: 'movie', imdbId: 'nonsense', tvdbId: 7 })).toBe('movie:tvdb:7');
     expect(canonicalKey({ mediaType: 'movie', tmdbId: 2147483648 })).toBeNull();
     expect(canonicalKey({ mediaType: 'episode', tmdbId: 1, season: -1, episode: 1 })).toBeNull();
   });

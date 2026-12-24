@@ -17,7 +17,7 @@ class CanonicalKeysTest {
 
     @ParameterizedTest
     @ValueSource(strings = {"movie:tmdb:2147483648", "movie:tmdb:99999999999999999999", "movie:tmdb:abc", "movie:tmdb:-1", "show:tvdb:2147483648:s1:e1",
-            "show:tmdb:1399:s2147483648:e1", "show:tmdb:1399:s1:e99999999999", "tmdb:movie:603", ""})
+            "show:tmdb:1399:s2147483648:e1", "show:tmdb:1399:s1:e99999999999", "tmdb:movie:603", "movie:imdb:tt1234567890123", "movie:imdb:0133093", ""})
     void refusesKeysWhoseNumbersDoNotFit(String key) {
         assertThat(CanonicalKeys.parse(key)).isNull();
     }
