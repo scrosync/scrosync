@@ -90,6 +90,18 @@ it('titles no database knows do not hold back the others, and are asked again a 
   expect(asked()).toBe(before + 2);
 });
 
+it('makes way for a change the user makes meanwhile', async () => {
+  await library(keys(1, 10));
+  tmdb = (path) => {
+    if (path === '/movie/3') void s.library.markWatched({ mediaType: 'movie', tmdbId: 99 });
+    return { title: 'Known' };
+  };
+  await run(ensureMetadata(s));
+  expect((await cached()).size).toBeLessThan(6);
+  await run(ensureMetadata(s));
+  expect((await cached()).size).toBe(11);
+});
+
 it('titles a database keeps refusing do not hold back the others', async () => {
   tmdb = (path) => (Number(path.split('/').at(-1)) <= 4 ? 500 : { title: 'Known' });
   wikidata = 503;

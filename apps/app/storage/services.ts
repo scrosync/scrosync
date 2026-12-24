@@ -208,8 +208,11 @@ export async function ensureMetadata(s: Services, limit = 25): Promise<void> {
   const waiting = await waitingTitles(s, version);
   const due = [...wanted].filter((key) => !waiting[key] && !(Date.now() - Date.parse(at(key)) < DAY)).sort((a, b) => at(a).localeCompare(at(b)));
   let refused = 0;
+  const unsent = await s.store.outboxSize();
   try {
     for (const key of due.slice(0, limit)) {
+      // Without a TMDB token this takes a second per title. A change made meanwhile goes first; the sync that sends it carries on here.
+      if ((await s.store.outboxSize()) > unsent) return;
       const p = parseCanonicalKey(key)!;
       try {
         const meta = await refreshMetadata(s, key, p.kind === 'movie' ? 'movie' : 'tv', Number(p.id));
