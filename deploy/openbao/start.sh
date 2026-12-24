@@ -33,7 +33,7 @@ if ! printf '%s' "$status_json" | grep -q '"initialized"'; then
 fi
 
 if ! printf '%s' "$status_json" | grep -q '"initialized": true'; then
-  if [ -s "$KEY_DIR/app-token" ]; then
+  if [ -s "$KEY_DIR/unseal" ] || [ -s "$KEY_DIR/app-token" ]; then
     echo "$KEY_DIR belongs to an openbao store that is missing. Restore the data volume, or empty both volumes to start over" >&2
     exit 1
   fi
