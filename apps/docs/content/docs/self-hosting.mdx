@@ -220,6 +220,7 @@ repository, for each `v*` tag. Point `SCROSYNC_SERVER_IMAGE` and `SCROSYNC_WEB_I
   re-encrypted the next time it is used, so keep the old key in the list.
 - Sign-in, sign-up, password reset and account deletion are each limited to 30 tries a minute for each address
   (`SCROSYNC_AUTH_RATE_LIMIT_PER_MINUTE`). For IPv6, a whole `/64` network counts as one address.
+- The server refuses request bodies above 16 MB, and above 1 MB before sign-in.
 - Password reset needs an SMTP server. Set `SCROSYNC_SMTP_HOST`, `SCROSYNC_SMTP_USERNAME`, `SCROSYNC_SMTP_PASSWORD` and
   `SCROSYNC_MAIL_FROM`; reset links point at `SCROSYNC_APP_URL` (compose uses `https://SCROSYNC_DOMAIN`), never at the
   request's own address. Without SMTP, *Forgot password?* tells the user to ask you. A link works once for 1 hour,

@@ -8,6 +8,7 @@ const BY_CODE: Record<string, string> = {
   INVALID_INVITE: 'This server needs a valid invite code.',
   REGISTRATION_CLOSED: 'This server is not accepting new accounts.',
   RATE_LIMITED: 'Too many tries. Wait a minute, then try again.',
+  PAYLOAD_TOO_LARGE: 'This is too much data for one request. Make your largest list or note smaller, then sync again.',
   PASSWORD_RESET_UNAVAILABLE: 'This server cannot send email. Ask the person who runs it to reset your password.',
   INVALID_RESET_TOKEN: 'This link has expired or was already used. Ask for a new one.',
   UNAUTHORIZED: 'Your session ended. Sign in again.',

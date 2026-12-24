@@ -2,11 +2,14 @@ package com.scrosync;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import java.io.ByteArrayInputStream;
+import java.net.Socket;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpRequest.BodyPublishers;
 import java.net.http.HttpResponse.BodyHandlers;
+import java.nio.charset.StandardCharsets;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
 import org.springframework.test.context.DynamicPropertyRegistry;
@@ -93,9 +96,57 @@ class RequestLimitsTest extends ApiTest {
         }
     }
 
+    @Test
+    void bodiesThatAreTooLargeAreRefused() throws Exception {
+        // Chunked, so no length is announced: the server has to count.
+        byte[] login = "{\"email\":\"%s\",\"password\":\"x\"}".formatted("a".repeat(1_500_000)).getBytes(StandardCharsets.UTF_8);
+        for (String path : new String[] {LOGIN, "/api/v1/auth/%6Cogin", "/api/v1/scrobble/start", "/api/v1/billing/webhook/dodo"}) {
+            var r = http(path, BodyPublishers.ofInputStream(() -> new ByteArrayInputStream(login)), "X-Forwarded-For", "203.0.113.60");
+            assertThat(r.statusCode()).as(path).isEqualTo(413);
+            assertThat(json.readTree(r.body()).get("error").asString()).isEqualTo("PAYLOAD_TOO_LARGE");
+        }
+
+        assertThat(announce("/api/v1/auth/login", 2_000_000)).startsWith("HTTP/1.1 413");
+        assertThat(announce("/api/v1/sync/push", 20_000_000)).startsWith("HTTP/1.1 413");
+        assertThat(announce("/api/v1/integrations/webhook/plex/token", 20_000_000)).startsWith("HTTP/1.1 413");
+    }
+
+    @Test
+    void theLargestRealBodiesStillPass() throws Exception {
+        String access = call("POST", "/api/v1/auth/register", null, Map.of("email", email(), "password", PASSWORD), "X-Forwarded-For", "203.0.113.70")
+                .body().get("accessToken").asString();
+        // A Strict E2EE push carries whole lists as sealed payloads: far above the limit for signed-out requests.
+        var event = Map.of("clientEventId", "e1", "watchedAt", "2026-01-01T00:00:00Z", "updatedAt", "2026-01-01T00:00:00Z",
+                "encryptedPayload", java.util.Base64.getEncoder().encodeToString(new byte[9_000_000]));
+        byte[] push = json.writeValueAsBytes(Map.of("deviceId", "d", "watchEvents", java.util.List.of(event)));
+        assertThat(push.length).isGreaterThan(12_000_000);
+        var sent = http("/api/v1/sync/push", BodyPublishers.ofInputStream(() -> new ByteArrayInputStream(push)), "Authorization", "Bearer " + access);
+        assertThat(sent.statusCode()).as(sent.body()).isEqualTo(200);
+
+        String token = integrationToken(access, "WEBHOOK_PLEX");
+        String part = "--b\r\nContent-Disposition: form-data; name=\"payload\"\r\n\r\n{\"event\":\"library.new\"}\r\n";
+        var webhook = new StringBuilder(part);
+        for (int i = 0; i < 9; i++) {
+            webhook.append("--b\r\nContent-Disposition: form-data; name=\"thumb").append(i).append("\"; filename=\"thumb.jpg\"\r\nContent-Type: image/jpeg\r\n\r\n")
+                    .append("x".repeat(1_000_000)).append("\r\n");
+        }
+        var plex = http("/api/v1/integrations/webhook/plex/" + token, BodyPublishers.ofString(webhook + "--b--\r\n"), "Content-Type", "multipart/form-data; boundary=b");
+        assertThat(plex.statusCode()).as(plex.body()).isEqualTo(200);
+    }
+
     private java.net.http.HttpResponse<String> http(String path, HttpRequest.BodyPublisher body, String... headers) throws Exception {
         var request = HttpRequest.newBuilder(URI.create("http://localhost:" + port + path)).POST(body).headers(headers);
         if (request.build().headers().firstValue("Content-Type").isEmpty()) request.header("Content-Type", "application/json");
         return HttpClient.newHttpClient().send(request.build(), BodyHandlers.ofString());
+    }
+
+    /** Announces a body of this size without sending it and returns the status line. */
+    private String announce(String path, long length) throws Exception {
+        try (var socket = new Socket("localhost", port)) {
+            socket.setSoTimeout(5_000);
+            socket.getOutputStream().write(("POST " + path + " HTTP/1.1\r\nHost: localhost\r\nX-Forwarded-For: 203.0.113.61\r\nContent-Type: application/json\r\nContent-Length: "
+                    + length + "\r\n\r\n").getBytes(StandardCharsets.US_ASCII));
+            return new java.io.BufferedReader(new java.io.InputStreamReader(socket.getInputStream(), StandardCharsets.US_ASCII)).readLine();
+        }
     }
 }
