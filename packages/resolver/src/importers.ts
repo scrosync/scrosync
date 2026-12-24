@@ -14,7 +14,7 @@ import {
   type WatchEvent,
 } from '@scrosync/core';
 import { parseCsv } from './csv';
-import { fillGaps, ingest } from './ingest';
+import { wantedPlays, ingest } from './ingest';
 import type { Resolver } from './resolver';
 
 export type ImportSource = 'trakt' | 'letterboxd' | 'imdb' | 'mydramalist';
@@ -272,7 +272,7 @@ export async function applyImport(
       deleted: false,
       updatedAt: now,
     }));
-  report.plays += await library.recordEvents(await fillGaps(store, events));
+  report.plays += await library.recordEvents(await wantedPlays(store, events));
   for (const { row, key } of keyed) {
     if (row.kind === 'rating' && row.rating != null) {
       await library.update(key, { userRating: Math.min(10, Math.max(1, row.rating)) });

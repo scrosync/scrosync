@@ -188,6 +188,20 @@ describe('applying imports', () => {
     });
   });
 
+  it('a play the user removed stays removed when its file is read again', async () => {
+    const { store, library } = await fresh();
+    const [trakt, lb] = [parseTrakt(TRAKT_HISTORY), parseLetterboxd('diary.csv', LB_DIARY)];
+    const both = async () => {
+      await applyImport(library, store, 'trakt', trakt, { resolver: resolver(), timeZone: 'UTC' });
+      await applyImport(library, store, 'letterboxd', lb, { resolver: resolver(), timeZone: 'UTC' });
+      return (await store.all('watch_events')).filter((e) => !e.deleted).map((e) => e.canonicalKey).sort();
+    };
+    expect(await both()).toHaveLength(4);
+    await library.markUnwatched('movie:tmdb:603');
+    await library.markUnwatched('movie:tmdb:194');
+    expect(await both()).toEqual(['movie:tmdb:496243', 'show:tmdb:1399:s1:e2']);
+  });
+
   it('ScroSync backup round-trips into another device', async () => {
     const a = await fresh();
     await applyImport(a.library, a.store, 'trakt', parseTrakt(TRAKT_HISTORY), { resolver: resolver(), timeZone: 'UTC' });

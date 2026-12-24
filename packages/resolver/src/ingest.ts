@@ -18,10 +18,15 @@ export const reviewKey = (i: SvodItem) => `${titleKey(i).provider}|${titleKey(i)
 /** Sources that are files. Their undated plays only say "watched at some time". */
 const FILES = new Set<string | null | undefined>(['trakt', 'letterboxd', 'imdb', 'mydramalist'] satisfies ImportSource[]);
 
-/** Undated plays from files only fill gaps: one is left out when its title has a play or the user removed it, and makes way for a dated one. */
-export async function fillGaps(store: LocalStore, events: WatchEvent[]): Promise<WatchEvent[]> {
+/**
+ * The plays worth recording. One the user removed stays removed until it is watched again. Undated plays from files only
+ * fill gaps: one is left out when its title has a play or the user removed it, and makes way for a dated one.
+ */
+export async function wantedPlays(store: LocalStore, events: WatchEvent[]): Promise<WatchEvent[]> {
   const out: WatchEvent[] = [];
   for (const e of events) {
+    const stored = await store.get('watch_events', e.clientEventId);
+    if (stored?.deleted && Date.parse(e.watchedAt) <= Date.parse(stored.updatedAt)) continue;
     const others = e.canonicalKey && FILES.has(e.provider) ? (await store.eventsFor(e.canonicalKey)).filter((o) => o.clientEventId !== e.clientEventId) : [];
     const undated = others.filter((o) => FILES.has(o.provider) && o.timestampPrecision === 'unknown');
     if (e.timestampPrecision !== 'unknown') {
@@ -64,7 +69,7 @@ export async function ingest(library: Library, store: LocalStore, results: Resol
       updatedAt: now,
     });
   }
-  const recorded = await library.recordEvents(await fillGaps(store, events));
+  const recorded = await library.recordEvents(await wantedPlays(store, events));
   // After the plays, so a title watched in this same batch never turns back into plan_to_watch.
   let watchlisted = 0;
   for (const r of results) {

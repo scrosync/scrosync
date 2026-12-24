@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { SvodItem } from '@scrosync/adapters';
 import { Library, LocalStore, type Mapping } from '@scrosync/core';
 import { nodeDriver } from '../../core/test/nodeDriver';
@@ -169,6 +169,23 @@ describe('ingest', () => {
     const wlState = await store2.get('canonical_media_state', 'movie:tmdb:603');
     expect(wlState?.status).toBe('plan_to_watch');
     expect(wlState?.manualOverrideAt ?? null).toBeNull();
+  });
+
+  it('a play the user removed stays removed when it is read again, but watching it later that day counts', async () => {
+    const store = await new LocalStore(nodeDriver()).init();
+    const library = new Library(store);
+    const r = new Resolver({ l1: memoryL1().cache, l3: tmdb().source });
+    const read = async (at: string, watchedAt: string) => {
+      vi.useFakeTimers({ toFake: ['Date'], now: Date.parse(at) });
+      await ingest(library, store, await r.resolve([item({ providerItemId: 'm', title: 'The Matrix', watchedAt, precision: 'exact' })]), 'UTC');
+      return [(await store.all('watch_events')).filter((e) => !e.deleted).length, (await store.get('canonical_media_state', 'movie:tmdb:603'))?.status];
+    };
+    expect(await read('2026-12-03T12:00:00Z', '2026-12-03T08:00:00Z')).toEqual([1, 'completed']);
+    vi.setSystemTime(Date.parse('2026-12-03T12:05:00Z'));
+    await library.markUnwatched('movie:tmdb:603');
+    expect(await read('2026-12-03T13:00:00Z', '2026-12-03T08:00:00Z')).toEqual([0, null]);
+    expect(await read('2026-12-03T22:00:00Z', '2026-12-03T20:00:00Z')).toEqual([1, 'completed']);
+    vi.useRealTimers();
   });
 
   it('a confirmed review re-keys the same plays instead of duplicating them', async () => {
