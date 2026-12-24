@@ -26,7 +26,7 @@ const SECRET_KEY = /pass(word)?|secret|token|auth|cookie|session|csrf|xsrf|signa
 /** Keys holding personal data. */
 const PII_KEY = /e-?mail|phone|mobile|msisdn|first_?name|last_?name|full_?name|user_?name|profile_?name|nick_?name|address|street|zip|postal|birth|dob|gender|avatar|ip_?addr/i;
 /** Account-scoped identifiers: replaced by stable pseudonyms so relationships inside the fixture survive. */
-const ID_KEY = /^(guid|esn|uuid)$|(account|profile|user|customer|device|member|household|subscriber|owner)_?(id|guid|uuid)$/i;
+const ID_KEY = /^(guid|esn|uuid)$|(account|profile|user|customer|device|member|household|subscriber|owner)_?(id|guid|uuid)s?$/i;
 /** Content needed to write adapters; never treated as secret even if the key looks like one. */
 const KEEP_KEY = /^(sha256Hash|operationName|query)$/;
 
@@ -108,7 +108,7 @@ interface Ctx {
 }
 
 function redact(value: unknown, ctx: Ctx, key = ''): unknown {
-  if (Array.isArray(value)) return value.map((v) => redact(v, ctx, key));
+  if (Array.isArray(value)) return value.map((v) => redactField(key, v, ctx));
   if (value && typeof value === 'object') {
     return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, redactField(k, v, ctx)]));
   }

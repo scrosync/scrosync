@@ -86,3 +86,10 @@ describe('HAR sanitizer', () => {
     expect(existsSync(join(dir, 'netflix.json'))).toBe(false);
   });
 });
+
+it('redacts every value of an array under a private key', () => {
+  const body = { profileNames: ['Alice Doe'], userIds: ['u-123'], accessTokens: ['short'], titleIds: [81234567] };
+  const har = { log: { entries: [{ request: { method: 'GET', url: 'https://www.netflix.com/api/x' }, response: { status: 200, content: { mimeType: 'application/json', text: JSON.stringify(body) } } }] } };
+  const { fixture } = sanitizeHar(har, { provider: 'netflix', hosts: ['www.netflix.com'] });
+  expect(fixture.entries[0]!.body).toEqual({ profileNames: ['[PII]'], userIds: ['[ID-1]'], accessTokens: ['[REDACTED]'], titleIds: [81234567] });
+});
