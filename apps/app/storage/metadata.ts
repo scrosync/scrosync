@@ -131,8 +131,10 @@ const CHARACTERS: Record<string, string> = { '&amp;': '&', '&quot;': '"', '&#39;
 
 function plain(html: string | null): string | null {
   if (!html) return null;
+  // Each part after a "<" starts with the rest of a tag, up to its ">" if it has one.
+  const words = html.split('<').map((part, i) => (i === 0 ? part : part.split('>').slice(1).join('>'))).join('');
   // In one pass, so that "&amp;quot;" stays the "&quot;" it stands for.
-  const s = html.replace(/<[^>]*>?/g, '').replace(/&(?:amp|quot|#39);/g, (c) => CHARACTERS[c]!).trim();
+  const s = words.replace(/&(?:amp|quot|#39);/g, (c) => CHARACTERS[c]!).trim();
   return s || null;
 }
 
