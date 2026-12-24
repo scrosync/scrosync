@@ -17,10 +17,14 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.Executors;
+import java.util.regex.Pattern;
+import java.util.stream.IntStream;
 import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+import tools.jackson.databind.JsonNode;
 
 class BillingTest extends ApiTest {
 
@@ -43,11 +47,15 @@ class BillingTest extends ApiTest {
                          "transactionId":"tx-life","originalTransactionId":"orig-life"}
                         """.formatted(store);
             }
+            // Apple keeps one original id. Google sends its order id, which is new after every renewal.
+            var own = Pattern.compile("own:[0-9a-f-]+").matcher(body);
+            String original = own.find() ? own.group() : "orig-monthly";
             return """
                     {"store":"%s","isValid":true,"state":"ENTITLED","productId":"dev.scrosync.hosted.monthly",
                      "environment":"Production","commerceEnvironment":"production",
-                     "transactionId":"tx-monthly","originalTransactionId":"orig-monthly","expiresAt":%d}
-                    """.formatted(store, expires);
+                     "transactionId":"%s",%s"expiresAt":%d}
+                    """.formatted(store, UUID.randomUUID(),
+                    store.equals("apple") ? "\"originalTransactionId\":\"" + original + "\"," : "", expires);
         });
         UpstreamStub.ROUTES.put("POST /iapkit/v1/subscriptions/bind-user", (q, body) ->
                 body.contains("other-user-token")
@@ -278,6 +286,99 @@ class BillingTest extends ApiTest {
         var stale = rawIapkit(body, String.valueOf(now - 600), "v1=" + "0".repeat(64));
         assertThat(stale.status()).isEqualTo(401);
         assertThat(stale.body().get("error").asString()).isEqualTo("WEBHOOK_TIMESTAMP_EXPIRED");
+    }
+
+    @Test
+    void manyCheckoutsAtOnceDoNotExhaustTheDatabasePool() throws Exception {
+        var user = new Buyer();
+        try (var pool = Executors.newFixedThreadPool(30)) {
+            var calls = IntStream.range(0, 30).mapToObj(i -> pool.submit(() -> user.checkout("monthly").status())).toList();
+            for (var c : calls) assertThat(c.get()).isEqualTo(200);
+        }
+    }
+
+    /** A new account and the provider events about it. Ids are unique per account: all tests share one database. */
+    private final class Buyer {
+        final String access;
+        final String id;
+
+        Buyer() throws Exception {
+            var session = register(email());
+            access = session.get("accessToken").asString();
+            id = session.get("userId").asString();
+        }
+
+        String key(String name) {
+            return name + "_" + id;
+        }
+
+        JsonNode status() throws Exception {
+            return call("GET", "/api/v1/billing/status", access, null).body();
+        }
+
+        Res checkout(String plan) throws Exception {
+            return call("POST", "/api/v1/billing/checkout", access, Map.of("plan", plan));
+        }
+
+        Res delete() throws Exception {
+            return call("DELETE", "/api/v1/account", access, Map.of("password", PASSWORD));
+        }
+
+        boolean exists() {
+            return db.sql("SELECT count(*) FROM users WHERE id = CAST(:id AS uuid)").param("id", id).query(Integer.class).single() == 1;
+        }
+
+        Map<String, Object> subscription(String name, String product, DodoTime next) {
+            Map<String, Object> data = new LinkedHashMap<>();
+            data.put("subscription_id", key(name));
+            data.put("status", "active");
+            data.put("product_id", product);
+            data.put("customer", Map.of("customer_id", key("cus")));
+            data.put("metadata", Map.of("user_id", id, "plan", product.equals("pdt_annual") ? "annual" : "monthly"));
+            data.put("next_billing_date", next.toString());
+            data.put("cancel_at_next_billing_date", false);
+            return data;
+        }
+
+        Map<String, Object> payment(String name, Map<String, Object> extra) {
+            Map<String, Object> data = new LinkedHashMap<>(extra);
+            data.put("payment_id", key(name));
+            data.put("customer", Map.of("customer_id", key("cus")));
+            data.put("metadata", Map.of("user_id", id, "plan", "lifetime"));
+            return data;
+        }
+
+        void buyLifetime(String name, DodoTime at) throws Exception {
+            dodo("payment.succeeded", payment(name, Map.of("product_cart", List.of(Map.of("product_id", "pdt_lifetime", "quantity", 1)))), at);
+        }
+
+        void dodo(String type, Map<String, Object> data, DodoTime at) throws Exception {
+            var r = dodoWebhook("evt_" + UUID.randomUUID(), type, data, at);
+            assertThat(r.status()).as(r.body().toString()).isEqualTo(200);
+        }
+
+        /** The stub derives the store transaction from the token, so every account buys its own. */
+        JsonNode confirm(String store, String plan) throws Exception {
+            var r = call("POST", "/api/v1/billing/iap/confirm", access,
+                    Map.of("store", store, "purchaseToken", "own:" + id, "productId", "dev.scrosync.hosted." + plan));
+            assertThat(r.status()).as(r.body().toString()).isEqualTo(200);
+            return r.body();
+        }
+
+        void iapkit(String store, String type, Map<String, Object> subscription) throws Exception {
+            Map<String, Object> event = new LinkedHashMap<>();
+            event.put("eventId", "evt_" + UUID.randomUUID());
+            event.put("eventType", type);
+            event.put("eventVersion", "1.0");
+            event.put("occurredAt", System.currentTimeMillis());
+            event.put("store", store);
+            event.put("environment", "production");
+            event.put("userId", id);
+            event.put("productId", "dev.scrosync.hosted.monthly");
+            event.put("subscription", subscription);
+            var r = iapkitWebhook(json.writeValueAsString(event), "unused");
+            assertThat(r.status()).as(r.body().toString()).isEqualTo(200);
+        }
     }
 
     private Res dodoWebhook(String eventId, String type, Map<String, Object> data, DodoTime at) throws Exception {

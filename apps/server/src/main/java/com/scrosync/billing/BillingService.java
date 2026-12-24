@@ -50,6 +50,8 @@ public class BillingService {
                        String plan, String status, OffsetDateTime currentPeriodEnd, boolean cancelAtPeriodEnd,
                        OffsetDateTime lastEventAt) {}
 
+    private record StoredEmail(String plain, byte[] encrypted) {}
+
     private record SubscriptionState(String status, OffsetDateTime periodEnd, boolean cancelAtPeriodEnd) {}
 
     private record ProviderReply(int status, JsonNode body, long retryAfterMs) {}
@@ -610,12 +612,11 @@ public class BillingService {
     }
 
     private String accountEmail(UUID userId) {
+        // Decrypt after the query: it needs a database connection of its own.
         return db.sql("SELECT email, email_encrypted FROM users WHERE id = :id")
                 .param("id", userId)
-                .query((rs, row) -> {
-                    byte[] encrypted = rs.getBytes("email_encrypted");
-                    return encrypted != null ? dataKeys.decryptEmail(userId, encrypted) : rs.getString("email");
-                }).optional().orElse(null);
+                .query((rs, row) -> new StoredEmail(rs.getString("email"), rs.getBytes("email_encrypted"))).optional()
+                .map(e -> e.encrypted() != null ? dataKeys.decryptEmail(userId, e.encrypted()) : e.plain()).orElse(null);
     }
 
     // ------------------------------------------------------------------ outbound HTTP
