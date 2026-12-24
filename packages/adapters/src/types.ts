@@ -43,6 +43,8 @@ export const RailItemSchema = z.object({
 export type RailItem = z.infer<typeof RailItemSchema>;
 
 export interface RailSnapshot {
+  /** Whose rail this is; another profile's snapshot says nothing about this one. */
+  profileHash: string;
   takenAt: string;
   items: RailItem[];
 }

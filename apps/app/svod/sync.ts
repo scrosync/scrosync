@@ -1,6 +1,6 @@
 import { CheckpointSchema, registry, successCooldownMs, type RailSnapshot, type RunResult, type SvodItem } from '@scrosync/adapters';
 import { LeaseResultSchema, type LeaseRelease } from '@scrosync/core';
-import { ingest } from '@scrosync/resolver';
+import { ingest, type Resolution } from '@scrosync/resolver';
 import { transport } from '@/bridge/transport';
 import { TransportError } from '@/bridge/protocol';
 import { errorText } from '@/lib/errors';
@@ -105,10 +105,23 @@ export async function syncProvider(s: Services, provider: string, timeZone: stri
   const prevSnapshot = (await s.store.getDoc<RailSnapshot>('rail_snapshots', provider)) ?? null;
   const resolver = await makeResolver(s);
   const totals = { ...empty };
+  /**
+   * Drops finishes the rail gives no time for when a play since this device's last look already covers them. A play the
+   * user removed counts too: it must not come back.
+   */
+  const unrecorded = async (found: Resolution[]) => {
+    const guessed = (i: SvodItem) => i.status === 'completed' && i.confidence != null && i.precision !== 'exact';
+    if (!prevSnapshot || !found.some((r) => guessed(r.item))) return found;
+    await s.engine.sync().catch(() => undefined); // another device may have recorded them; without its plays, go on with ours
+    const since = (await s.store.all('watch_events')).filter((e) => e.status === 'completed' && e.watchedAt > prevSnapshot.takenAt);
+    return found.filter(
+      (r) => !guessed(r.item) || !since.some((e) => (e.canonicalKey != null && e.canonicalKey === r.canonicalKey) || (e.provider === r.item.provider && e.providerItemId === r.item.providerItemId)),
+    );
+  };
   let chain: Promise<void> = Promise.resolve();
   const onChunk = (items: SvodItem[]) => {
     chain = chain.then(async () => {
-      const r = await ingest(s.library, s.store, await resolver.resolve(items), timeZone);
+      const r = await ingest(s.library, s.store, await unrecorded(await resolver.resolve(items)), timeZone);
       totals.recorded += r.recorded;
       totals.review += r.review;
       totals.unmatched += r.unmatched;

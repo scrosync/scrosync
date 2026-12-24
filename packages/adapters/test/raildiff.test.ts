@@ -9,7 +9,7 @@ const day = (d: number) => new Date(`2026-12-0${d}T20:00:00Z`);
 const opts = (d: number) => ({ provider: 'jiohotstar', profileHash: 'p1', now: day(d), excludeKinds: ['live', 'sport', 'clip'] });
 const ep = (id: string, season: number, episode: number, progressPct: number): RailItem => ({ id, kind: 'episode', title: `Ep ${episode}`, seriesId: 'show1', seriesTitle: 'Show', season, episode, progressPct });
 const movie = (id: string, progressPct: number): RailItem => ({ id, kind: 'movie', title: id, progressPct });
-const snap = (items: RailItem[]): RailSnapshot => ({ takenAt: day(1).toISOString(), items });
+const snap = (items: RailItem[]): RailSnapshot => ({ profileHash: 'p1', takenAt: day(1).toISOString(), items });
 
 describe('Tier 2 rail diff', () => {
   it('rule 1: present at >= 85 % is completed with high confidence', () => {
@@ -45,6 +45,14 @@ describe('Tier 2 rail diff', () => {
 
   it('rule 4: vanished below 20 % was dismissed; 20–70 % is unknowable; both emit nothing', () => {
     expect(diffRails(snap([movie('m1', 10), movie('m2', 50)]), [], opts(2)).items).toEqual([]);
+  });
+
+  it('ignores a snapshot of another profile, and one that does not say whose it is', () => {
+    const { items, snapshot } = diffRails({ ...snap([movie('m1', 75)]), profileHash: 'p2' }, [], opts(2));
+    expect(items).toEqual([]);
+    expect(snapshot.profileHash).toBe('p1');
+    const { profileHash: _, ...old } = snap([movie('m1', 75)]);
+    expect(diffRails(old as RailSnapshot, [], opts(2)).items).toEqual([]);
   });
 
   it('live, sport and clip tiles never produce plays', () => {

@@ -50,7 +50,9 @@ capture usually means a config change, not code.
 
 Tier 2 rules (a play is dated the day of the sync unless the rail carries the provider's own last-watched time, as JioHotstar and Apple TV+ do): present at ≥ 85 % → completed (once);
 vanished after 70–84 % → completed (inferred); series moved to the next episode → the previous one completed
-(inferred) unless it was already completed; vanished below 20 % → dismissed.
+(inferred) unless it was already completed; vanished below 20 % → dismissed. A finish without a time from the service is
+left out when the title already has a play since this device last read the rail, for example from your other device. Each
+profile is compared only with its own last rail.
 
 If a service changes its page, the run stops with `SCHEMA_DRIFT_PAUSED` instead of guessing. The app then says that the
 service changed something. The library keeps everything it already has.
