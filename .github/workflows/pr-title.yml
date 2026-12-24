@@ -6,7 +6,10 @@ on:
 permissions: {}
 jobs:
   title:
+    # Dependabot writes its own titles, some over 72 characters. A skipped job still satisfies a required check.
+    if: github.event.pull_request.user.login != 'dependabot[bot]'
     runs-on: ubuntu-24.04
+    timeout-minutes: 2
     steps:
       - env:
           TITLE: ${{ github.event.pull_request.title }}

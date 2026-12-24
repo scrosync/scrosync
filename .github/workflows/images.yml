@@ -6,19 +6,44 @@ on:
     tags: ['v*']
 permissions:
   contents: read
-  packages: write
 env:
   TAG: ${{ github.ref_name }}
 jobs:
+  test:
+    uses: ./.github/workflows/ci.yml # zizmor: ignore[self-repository] a job-level path always means this commit
   build:
+    needs: test
+    permissions:
+      contents: read
+      packages: write
     strategy:
       matrix:
         image: [server, web]
         arch: [amd64, arm64]
     runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
     steps:
-      - uses: actions/checkout@v5
-      - name: Build and push
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build
+        env:
+          IMAGE: ${{ matrix.image }}
+        run: |
+          if [ "$IMAGE" = server ]; then
+            docker build -t built apps/server
+          else
+            docker build -t built -f apps/app/Dockerfile .
+          fi
+      # The JVM tests cannot see a class the native image left out, so run the real binary before anybody can pull it.
+      - if: matrix.image == 'server'
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          no-cache: true
+      - if: matrix.image == 'server'
+        run: |
+          bun run e2e:stack
+          docker tag scrosync-server:e2e built
+      - name: Push
         env:
           GH_TOKEN: ${{ github.token }}
           IMAGE: ${{ matrix.image }}
@@ -26,14 +51,12 @@ jobs:
         run: |
           repo="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/scrosync-$IMAGE"
           echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
-          if [ "$IMAGE" = server ]; then
-            docker build -t "$repo:$TAG-$ARCH" apps/server
-          else
-            docker build -t "$repo:$TAG-$ARCH" -f apps/app/Dockerfile .
-          fi
+          docker tag built "$repo:$TAG-$ARCH"
           docker push "$repo:$TAG-$ARCH"
   tag:
     needs: build
+    permissions:
+      packages: write
     runs-on: ubuntu-24.04
     steps:
       - name: Join both architectures under one tag
@@ -41,7 +64,11 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          # latest is the highest full release: never v2.0.0-rc.1, never v1.4.1 made after v2.0.0.
+          newest=$(git ls-remote --tags --refs "https://github.com/$GITHUB_REPOSITORY" 'v*' | sed 's|.*/||' | grep -v -- - | sort -V | tail -1)
           for image in server web; do
             repo="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/scrosync-$image"
-            docker buildx imagetools create -t "$repo:$TAG" -t "$repo:latest" "$repo:$TAG-amd64" "$repo:$TAG-arm64"
+            tags=(-t "$repo:$TAG")
+            if [ "$TAG" = "$newest" ]; then tags+=(-t "$repo:latest"); fi
+            docker buildx imagetools create "${tags[@]}" "$repo:$TAG-amd64" "$repo:$TAG-arm64"
           done

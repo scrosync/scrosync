@@ -1,0 +1,91 @@
+# Checks every pull request and every push to main. images.yml also runs it before it publishes a release.
+name: CI
+on:
+  pull_request:
+  push:
+    branches: [main]
+  schedule:
+    - cron: '17 5 * * 1'
+  workflow_call:
+permissions:
+  contents: read
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+env:
+  NEXT_TELEMETRY_DISABLED: 1
+  TURBO_TELEMETRY_DISABLED: 1
+jobs:
+  js:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+      - run: bun install --frozen-lockfile
+      - run: bun run lint
+      - run: bunx turbo run typecheck test --filter='!@scrosync/server'
+
+  builds:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      # The landing page refuses to build without these. The values are placeholders; nothing is published from here.
+      NEXT_PUBLIC_SITE_URL: https://scrosync.example
+      NEXT_PUBLIC_APP_URL: https://app.scrosync.example
+      NEXT_PUBLIC_DOCS_URL: https://docs.scrosync.example/docs
+      NEXT_PUBLIC_LEGAL_NAME: CI
+      NEXT_PUBLIC_CONTACT_EMAIL: ci@scrosync.example
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+      - run: bun install --frozen-lockfile
+      - run: bunx turbo run build --filter='!@scrosync/server'
+
+  server:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: 25
+      # Also checks that gradle-wrapper.jar is an official one.
+      - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
+        with:
+          cache-provider: basic
+      - run: ./gradlew test
+        working-directory: apps/server
+
+  # Weekly and not required: GitHub sends no alerts for bun.lock, so this is the only warning about a bad package.
+  audit:
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+      # Ignored: domutils under react-native-svg/css, which the app never imports. Remove when react-native-svg updates css-select.
+      - run: bun audit --audit-level=high --ignore=GHSA-42h4-gpjh-8xhf --ignore=GHSA-67qx-9g9r-35qr
+
+  # The one check branch protection requires. A skipped or cancelled job counts as a failure.
+  gate:
+    if: always()
+    needs: [js, builds, server]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    steps:
+      - env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "$RESULTS"
+          [ "$RESULTS" = "success success success" ]
